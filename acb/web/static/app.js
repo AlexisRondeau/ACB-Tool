@@ -1,0 +1,238 @@
+// ACB Tracker front-end: plain JS, no build step.
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+function toast(msg, err = false) {
+  const t = $("#toast"); t.textContent = msg; t.className = "show" + (err ? " err" : "");
+  clearTimeout(t._h); t._h = setTimeout(() => (t.className = ""), err ? 6000 : 2500);
+}
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: body ? { "content-type": "application/json" } : {},
+                               body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(j.error || `Error ${r.status}`, true); throw new Error(j.error || r.status); }
+  return j;
+}
+const fmtMoney = v => Number(v).toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtQty = v => Number(v).toLocaleString("en-CA", { maximumFractionDigits: 4 });
+
+/* ---------------- uploads ---------------- */
+async function uploadFiles(files, symbol = "") {
+  let last = null;
+  for (const f of files) {
+    toast(`Uploading ${f.name}…`);
+    const r = await fetch("/api/upload", { method: "POST", body: f,
+      headers: { "x-filename": encodeURIComponent(f.name), "x-symbol": symbol } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(`${f.name}: ${j.error || r.status}`, true); continue; }
+    last = j;
+  }
+  if (files.length === 1 && last) location.href = last.url; else location.reload();
+}
+function initDropzone() {
+  const dz = $("#dropzone"); if (!dz) return;
+  const input = $("#fileinput");
+  dz.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => uploadFiles([...input.files], $("#defsym")?.value || ""));
+  ["dragenter", "dragover"].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.add("over"); }));
+  ["dragleave", "drop"].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.remove("over"); }));
+  dz.addEventListener("drop", ev => uploadFiles([...ev.dataTransfer.files], $("#defsym")?.value || ""));
+}
+
+/* ---------------- transaction form ---------------- */
+const HINTS = {
+  BUY: "Market purchase. Price per share in the trade currency; commission in Fees.",
+  SELL: "Sale. Price per share (gross) and commission in Fees. Tick 'Superficial' only to force a full denial.",
+  VEST: "RSU vest: shares you actually received and the fair market value per share on the vest date (from the release confirmation). For sell-to-cover, enter all vested shares and the number sold in 'Sold to cover'.",
+  ESPP: "ESPP purchase: Price = fair market value on the purchase date (not the discounted price). Amount = what you paid (information only).",
+  DRIP: "Reinvested dividend: shares bought and price per share. Record the dividend itself separately as DIVIDEND.",
+  DIVIDEND: "Cash dividend: gross Amount before withholding. Income only, no effect on ACB.",
+  WITHHOLDING: "Foreign tax withheld: positive Amount (negative for a refund).",
+  ROC: "Return of capital: Amount reduces the ACB (from the T3 / tax breakdown).",
+  RCGD: "Reinvested capital gains distribution ('phantom'): Amount increases the ACB, shares unchanged.",
+  SPLIT: "Split: Quantity = new shares per old share (10 for 10-for-1, 0.5 for 1-for-2).",
+  TRANSFER: "Move between your own accounts: no effect on ACB (kept for the record).",
+  OPENING: "Opening balance: Quantity = shares held, Amount = total ACB on that date (in the currency chosen; use CAD if known in CAD).",
+};
+const FIELDS = ["date", "kind", "symbol", "qty", "price", "fees", "amount", "currency", "fx", "account", "lot",
+                "sell_to_cover_qty", "dividend_type", "note"];
+
+function txnDialog() { return $("#txn-dialog"); }
+async function openTxn(source = null, preset = {}) {
+  const d = txnDialog(); if (!d) return;
+  const form = $("form", d); form.reset();
+  form.dataset.source = source || "";
+  $("#txn-title").textContent = source ? "Edit transaction" : "Add transaction";
+  $("#txn-delete").hidden = !source;
+  $("#txn-docs").textContent = "";
+  let row = { currency: "USD", kind: "BUY", ...preset };
+  if (source) {
+    const j = await api("GET", "/api/txns/" + encodeURIComponent(source));
+    row = j.row;
+    for (const doc of j.docs) {
+      const a = document.createElement("a"); a.href = "/documents/" + doc.sha256; a.target = "_blank";
+      a.textContent = doc.name; $("#txn-docs").append(a, document.createTextNode("  "));
+    }
+    $("#txn-source").textContent = source;
+  } else { $("#txn-source").textContent = "new"; }
+  for (const f of FIELDS) { const el = form.elements[f]; if (el) { el.value = row[f] ?? ""; form.dataset["orig_" + f] = el.value.trim(); } }
+  form.elements.superficial.checked = String(row.superficial || "") === "yes";
+  form.dataset.orig_superficial = form.elements.superficial.checked ? "yes" : "";
+  if (form.elements.doc) form.elements.doc.value = "";
+  form.elements.reason.value = "";
+  showHint(); d.showModal();
+}
+function showHint() { const k = $("#txn-dialog form").elements.kind.value; $("#kind-hint").textContent = HINTS[k] || ""; }
+async function saveTxn(ev) {
+  ev.preventDefault();
+  const form = ev.target, source = form.dataset.source;
+  const row = {}; for (const f of FIELDS) row[f] = form.elements[f].value.trim();
+  row.superficial = form.elements.superficial.checked ? "yes" : "";
+  if (!row.date || !row.symbol) return toast("Date and symbol are required", true);
+  const reason = form.elements.reason.value.trim();
+  if (source) {
+    const doc = form.elements.doc?.value || "";
+    const unchanged = FIELDS.every(f => (form.dataset["orig_" + f] ?? "") === row[f]) &&
+                      (form.dataset.orig_superficial ?? "") === row.superficial;
+    if (unchanged && doc) {
+      await api("POST", "/api/link", { doc, sources: [source] });
+      txnDialog().close(); toast("Document linked"); return setTimeout(() => location.reload(), 300);
+    }
+    if (!reason) return toast("Please give a reason for the change (kept in the change log)", true);
+    await api("PUT", "/api/txns/" + encodeURIComponent(source), { row, reason });
+    if (doc) await api("POST", "/api/link", { doc, sources: [source] });
+  } else {
+    await api("POST", "/api/txns", { row, reason: reason || "manual entry", doc: form.elements.doc?.value || "" });
+  }
+  txnDialog().close(); toast("Saved"); setTimeout(() => location.reload(), 300);
+}
+async function deleteTxn() {
+  const source = $("#txn-dialog form").dataset.source;
+  const reason = prompt("Why delete this transaction? (kept in the change log)");
+  if (!reason) return;
+  await api("DELETE", "/api/txns/" + encodeURIComponent(source) + "?reason=" + encodeURIComponent(reason));
+  txnDialog().close(); toast("Deleted"); setTimeout(() => location.reload(), 300);
+}
+
+/* ---------------- import review ---------------- */
+function initReview() {
+  const tbl = $("#review-table"); if (!tbl) return;
+  const rows = JSON.parse($("#rows-json").textContent);
+  const cols = ["date", "kind", "symbol", "qty", "price", "fees", "amount", "currency", "account", "note"];
+  const tbody = $("tbody", tbl);
+  const STATUS = { new: ["ok", "New"], already_imported: ["gray", "Already imported"],
+                   before_opening: ["gray", "Covered by history"], possible_duplicate: ["warn", "Possible duplicate"] };
+  rows.forEach((r, i) => {
+    const tr = document.createElement("tr"); if (!r.include) tr.className = "skip";
+    const c0 = document.createElement("td"); const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = r.include; cb.dataset.i = i; cb.style.minWidth = "auto";
+    cb.addEventListener("change", () => tr.classList.toggle("skip", !cb.checked)); c0.append(cb); tr.append(c0);
+    const cs = document.createElement("td"); const pill = document.createElement("span");
+    const [cls, label] = STATUS[r.status] || ["gray", r.status]; pill.className = "pill " + cls; pill.textContent = label;
+    pill.title = r.why || ""; cs.append(pill); tr.append(cs);
+    for (const c of cols) {
+      const td = document.createElement("td"); const inp = document.createElement("input");
+      inp.value = r.row[c] ?? ""; inp.dataset.col = c; inp.dataset.i = i; td.append(inp); tr.append(td);
+    }
+    tbody.append(tr);
+  });
+  $("#accept-btn")?.addEventListener("click", async () => {
+    const picked = [];
+    for (const cb of $$("input[type=checkbox][data-i]", tbody)) {
+      if (!cb.checked) continue;
+      const i = +cb.dataset.i, row = { ...rows[i].row };
+      for (const inp of $$(`input[data-i="${i}"][data-col]`, tbody)) row[inp.dataset.col] = inp.value.trim();
+      picked.push(row);
+    }
+    const j = await api("POST", location.pathname.replace("/import/", "/api/import/") + "/accept", { rows: picked });
+    toast(`${j.added} transaction(s) added`); setTimeout(() => (location.href = "/transactions"), 600);
+  });
+  $("#discard-btn")?.addEventListener("click", async () => {
+    if (!confirm("Discard this import? The file stays stored as a document.")) return;
+    await api("POST", location.pathname.replace("/import/", "/api/import/") + "/discard"); location.href = "/import";
+  });
+}
+
+/* ---------------- charts: step line, crosshair + tooltip, table view ---------------- */
+function stepChart(el, pts, key, label, fmt, axisFmt = fmt) {
+  if (!pts.length) { el.textContent = "No data"; return; }
+  const W = el.clientWidth || 600, H = 190, m = { l: 64, r: 12, t: 10, b: 22 };
+  const xs = pts.map(p => new Date(p.date + "T00:00:00").getTime());
+  const now = Date.now(); const x0 = xs[0], x1 = Math.max(now, xs[xs.length - 1]);
+  const vals = pts.map(p => p[key]);
+  const raw = Math.max(...vals) || 1, mag = 10 ** Math.floor(Math.log10(raw / 3));
+  const step = [1, 2, 2.5, 5, 10].map(f => f * mag).find(st => st * 3 >= raw) || mag * 10;
+  const vmax = step * 3;
+  const X = t => m.l + (t - x0) / (x1 - x0 || 1) * (W - m.l - m.r);
+  const Y = v => H - m.b - v / vmax * (H - m.t - m.b);
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", label);
+  const mk = (tag, attrs) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); svg.append(e); return e; };
+  for (let i = 0; i <= 3; i++) {
+    const v = step * i, y = Y(v);
+    mk("line", { x1: m.l, x2: W - m.r, y1: y, y2: y, class: "gridline" });
+    const t = mk("text", { x: m.l - 8, y: y + 4, "text-anchor": "end", class: "axis-label" }); t.textContent = axisFmt(v);
+  }
+  const y0 = new Date(x0).getFullYear(), yEnd = new Date(x1).getFullYear();
+  for (let y = y0 + 1; y <= yEnd; y++) {
+    const t = mk("text", { x: X(new Date(`${y}-01-01T00:00:00`).getTime()), y: H - 4, "text-anchor": "middle", class: "axis-label" });
+    t.textContent = y;
+  }
+  let d = `M${X(xs[0])},${Y(vals[0])}`;
+  for (let i = 1; i < pts.length; i++) d += `H${X(xs[i])}V${Y(vals[i])}`;
+  d += `H${X(x1)}`;
+  mk("path", { d, class: "line" });
+  const cross = mk("line", { y1: m.t, y2: H - m.b, class: "crosshair", visibility: "hidden" });
+  const dot = mk("circle", { r: 4, class: "dot", visibility: "hidden" });
+  el.textContent = ""; el.append(svg);
+  const tip = document.createElement("div"); tip.className = "tooltip"; el.append(tip);
+  const hit = mk("rect", { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: "transparent" });
+  const show = clientX => {
+    const r = svg.getBoundingClientRect(); const px = (clientX - r.left) * W / r.width;
+    let i = 0; for (let k = 0; k < xs.length; k++) if (X(xs[k]) <= px) i = k;
+    const p = pts[i], x = X(xs[i]), y = Y(vals[i]);
+    cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("visibility", "visible");
+    tip.textContent = "";
+    const v = document.createElement("div"); v.className = "v"; v.textContent = fmt(p[key]);
+    const k = document.createElement("div"); k.className = "k"; const key_ = document.createElement("span"); key_.className = "key";
+    k.append(key_, document.createTextNode(`${label} · after ${p.event} on ${p.date}`));
+    tip.append(v, k); tip.style.display = "block";
+    const left = x / W * r.width; tip.style.left = Math.min(left + 12, r.width - tip.offsetWidth - 4) + "px"; tip.style.top = "6px";
+  };
+  hit.addEventListener("pointermove", e => show(e.clientX));
+  hit.addEventListener("pointerleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
+}
+function initCharts() {
+  const holder = $("#series-json"); if (!holder) return;
+  const series = JSON.parse(holder.textContent);
+  for (const el of $$("[data-chart]")) {
+    const pts = series[el.dataset.symbol] || [];
+    const isMoney = el.dataset.chart === "acb_per_share";
+    const axisFmt = v => Number(v).toLocaleString("en-CA", { maximumFractionDigits: 0 });
+    stepChart(el, pts, el.dataset.chart, el.dataset.label, isMoney ? v => fmtMoney(v) : v => fmtQty(v), axisFmt);
+  }
+}
+
+/* ---------------- year page ---------------- */
+async function saveYear(year) {
+  await api("POST", `/api/years/${year}`, { status: $("#year-status").value, notes: $("#year-notes").value });
+  toast("Saved");
+}
+async function saveSettings(ev) {
+  ev.preventDefault(); const f = ev.target;
+  await api("POST", "/api/settings", { designate_47_3: f.designate_47_3.checked, superficial_loss: f.superficial_loss.checked,
+    marginal_rate: f.marginal_rate.value, inclusion_rate: f.inclusion_rate.value, province: f.province.value });
+  toast("Settings saved");
+}
+async function saveLock(ev) {
+  ev.preventDefault(); const f = ev.target;
+  await api("POST", "/api/locks", { symbol: f.symbol.value, until: f.until.value }); location.reload();
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  initDropzone(); initReview(); initCharts();
+  $("#txn-dialog form")?.addEventListener("submit", saveTxn);
+  $("#txn-dialog form")?.elements.kind.addEventListener("change", showHint);
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(initCharts, 200); });
+});

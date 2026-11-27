@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Documents</h1>
+<p class="sub">Every uploaded file, stored unchanged. The SHA-256 fingerprint proves a file wasn't altered after upload.
+  Upload more on the <a href="/import">Import</a> page.</p>
+<div class="tablewrap"><table>
+  <tr><th>File</th><th>Uploaded</th><th class="n">Size</th><th class="n">Linked transactions</th><th>SHA-256</th><th></th></tr>
+  {% for d in docs %}<tr>
+    <td><a href="/documents/{{ d.sha256 }}" target="_blank">{{ d.name }}</a>{% if d.note %}<div class="muted" style="font-size:12px">{{ d.note }}</div>{% endif %}</td>
+    <td>{{ d.uploaded_at[:16].replace("T", " ") }}</td><td class="n">{{ "{:,}".format(d.size) }} B</td>
+    <td class="n">{% if d.links %}{{ d.links|length }}{% else %}<span class="pill warn">none</span>{% endif %}</td>
+    <td><code class="muted">{{ d.sha256[:16] }}…</code></td>
+    <td><a class="btn small" href="/documents/{{ d.sha256 }}?download=1">Download</a></td></tr>
+  {% else %}<tr><td colspan="6" class="muted">No documents yet.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

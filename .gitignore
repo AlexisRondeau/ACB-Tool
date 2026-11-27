@@ -1,0 +1,10 @@
+# Personal financial data: never commit or share
+private_samples/
+data/
+demo-data/
+*.xlsx
+# NAS / macOS metadata
+@eaDir/
+.DS_Store
+__pycache__/
+.pytest_cache/

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if demo %}[DEMO] {% endif %}{% block title %}ACB Tracker{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+{% if demo %}<div class="demo-banner">DEMO MODE · fictional companies and numbers, safe to present · your real data is not loaded</div>{% endif %}
+<header class="topbar">
+  <a class="brand" href="/">ACB Tracker</a>
+  <nav>
+    <a href="/">Dashboard</a>
+    <a href="/transactions">Transactions</a>
+    <a href="/import">Import{% if pending %} <span class="badge">{{ pending }}</span>{% endif %}</a>
+    <a href="/documents">Documents</a>
+    <a href="/history">Change log</a>
+    <a href="/settings">Settings</a>
+  </nav>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+<footer class="muted">Runs locally · data stays in your <code>data/</code> folder · not tax advice: review with your accountant</footer>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

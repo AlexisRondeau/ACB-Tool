@@ -1,0 +1,268 @@
+"""ACB engine: average-cost pooling per security, in CAD.
+
+Rules implemented (see SPEC.md §2):
+- Pooled average cost across all of the taxpayer's non-registered accounts.
+- Each transaction converted to CAD at its own date's FX rate.
+- Superficial loss (s.54): denied = loss x min(S, P, B) / S, added to the pool's ACB.
+- Optional s.47(3) designation for sell-to-cover shares sold within 30 days of vesting.
+- ROC lowers ACB; any excess below zero becomes an immediate capital gain.
+- Splits change share count only.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from decimal import Decimal
+
+from .fx import FxProvider
+from .models import ZERO, Disposition, Kind, LedgerRow, Txn
+
+EPS = Decimal("0.000001")
+WINDOW = timedelta(days=30)
+T1_START = date(2024, 5, 28)  # North American markets moved from T+2 to T+1
+
+# Same-day processing order: corporate actions, then acquisitions, then dispositions.
+ORDER = {
+    Kind.OPENING: 0, Kind.SPLIT: 1,
+    Kind.BUY: 2, Kind.VEST: 2, Kind.ESPP: 2, Kind.DRIP: 2,
+    Kind.ROC: 3, Kind.RCGD: 3,
+    Kind.SELL: 4,
+    Kind.DIVIDEND: 5, Kind.WITHHOLDING: 5, Kind.TRANSFER: 5,
+}
+
+
+@dataclass
+class Options:
+    superficial_loss: bool = True
+    designate_47_3: bool = False
+    today: date = field(default_factory=date.today)
+
+
+@dataclass
+class SecurityResult:
+    symbol: str
+    ledger: list[LedgerRow] = field(default_factory=list)
+    dispositions: list[Disposition] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    shares: Decimal = ZERO
+    acb: Decimal = ZERO
+
+    @property
+    def acb_per_share(self) -> Decimal:
+        return self.acb / self.shares if self.shares else ZERO
+
+
+def settle_date(trade: date) -> date:
+    """Business-day settlement (T+1 since 2024-05-28, T+2 before). Holidays are ignored."""
+    days = 1 if trade >= T1_START else 2
+    d, n = trade, 0
+    while n < days:
+        d += timedelta(days=1)
+        if d.weekday() < 5:
+            n += 1
+    return d
+
+
+def link_sell_to_cover(txns: list[Txn], max_days: int = 7) -> list[Txn]:
+    """Attach each sell-to-cover VEST to the brokerage SELL of the same quantity a few days later.
+
+    The equity-plan export tells us how many shares were sold at vest; the brokerage export has
+    the actual sale. Linking them lets the engine apply the s.47(3) designation to those shares.
+
+    If no matching sale exists (the brokerage export doesn't go back that far, or the plan withheld
+    the shares), only the net shares are treated as acquired, which is equivalent to selling the
+    withheld shares at the vest FMV with no gain. Returns a list of such fallbacks.
+    """
+    fallbacks = []
+    sells = sorted((t for t in txns if t.kind == Kind.SELL and not t.lot), key=lambda t: t.date)
+    for vest in sorted((t for t in txns if t.kind == Kind.VEST and t.sell_to_cover_qty > 0), key=lambda t: t.date):
+        if any(s.lot == vest.lot for s in txns if s.kind == Kind.SELL and vest.lot):
+            continue
+        for s in sells:
+            if (not s.lot and s.symbol == vest.symbol and s.qty == vest.sell_to_cover_qty
+                    and vest.date <= s.date <= vest.date + timedelta(days=max_days)):
+                s.lot = vest.lot
+                break
+        else:
+            vest.qty -= vest.sell_to_cover_qty
+            vest.note += f" | sell-to-cover sale not found: treated as {vest.sell_to_cover_qty} sh withheld"
+            fallbacks.append(vest)
+            vest.sell_to_cover_qty = Decimal(0)
+    return fallbacks
+
+
+def compute(txns: list[Txn], fx: FxProvider, options: Options | None = None) -> dict[str, SecurityResult]:
+    options = options or Options()
+    by_symbol: dict[str, list[Txn]] = defaultdict(list)
+    for t in txns:
+        by_symbol[t.symbol].append(t)
+    return {sym: _compute_symbol(sym, ts, fx, options) for sym, ts in sorted(by_symbol.items())}
+
+
+def _share_delta(t: Txn, before: Decimal) -> Decimal:
+    if t.kind in (Kind.OPENING, Kind.BUY, Kind.VEST, Kind.ESPP, Kind.DRIP):
+        return t.qty
+    if t.kind == Kind.SELL:
+        return -t.qty
+    if t.kind == Kind.SPLIT:
+        return before * (t.qty - 1)
+    return ZERO
+
+
+def _compute_symbol(symbol: str, txns: list[Txn], fx: FxProvider, opt: Options) -> SecurityResult:
+    txns = sorted(txns, key=lambda t: (t.date, ORDER[t.kind]))
+    res = SecurityResult(symbol)
+
+    # Pass 1: share-count timeline (independent of cost) for the superficial-loss test.
+    timeline: list[tuple[date, Decimal]] = []
+    q = ZERO
+    for t in txns:
+        q += _share_delta(t, q)
+        timeline.append((t.date, q))
+
+    def held_at(day: date) -> Decimal:
+        held = ZERO
+        for d, qty in timeline:
+            if d > day:
+                break
+            held = qty
+        return max(held, ZERO)
+
+    def acquired_between(start: date, end: date) -> Decimal:
+        return sum((t.qty for t in txns if t.acquires_shares and start <= t.date <= end), ZERO)
+
+    # s.47(3): which vest lots have sell-to-cover shares sold within 30 days?
+    designated_qty: dict[str, Decimal] = {}
+    if opt.designate_47_3:
+        vests = {t.lot: t for t in txns if t.kind == Kind.VEST and t.lot}
+        for s in txns:
+            v = vests.get(s.lot) if s.kind == Kind.SELL and s.lot else None
+            if v and v.date <= s.date <= v.date + WINDOW:
+                designated_qty[s.lot] = min(designated_qty.get(s.lot, ZERO) + s.qty, v.qty)
+    plan_acquisitions = [t for t in txns if t.kind in (Kind.VEST, Kind.ESPP)]
+
+    pool_q, pool_acb = ZERO, ZERO
+    lots: dict[str, list[Decimal]] = {}  # lot -> [qty, cost] kept outside the pool
+    pending_denied = ZERO
+
+    def row(t, rate, dq, dacb, gain=None, note=""):
+        res.ledger.append(LedgerRow(t, rate, dq, pool_q + sum((l[0] for l in lots.values()), ZERO),
+                                    dacb, pool_acb + sum((l[1] for l in lots.values()), ZERO), gain, note))
+
+    for t in txns:
+        if t.kind in (Kind.DIVIDEND, Kind.WITHHOLDING, Kind.TRANSFER):
+            continue
+        rate = t.fx if t.fx is not None else fx.rate(t.currency, t.date)
+
+        if t.kind == Kind.OPENING:
+            cost = t.amount * rate
+            pool_q += t.qty
+            pool_acb += cost
+            row(t, rate, t.qty, cost, note="opening balance")
+
+        elif t.acquires_shares:
+            cost = (t.qty * t.price + t.fees) * rate
+            note = ""
+            desig = designated_qty.get(t.lot, ZERO) if t.kind == Kind.VEST else ZERO
+            if desig:
+                lot_cost = cost * desig / t.qty
+                lots[t.lot] = [desig, lot_cost]
+                pool_q += t.qty - desig
+                pool_acb += cost - lot_cost
+                note = f"{desig} sh designated s.47(3), kept out of pool"
+            else:
+                pool_q += t.qty
+                pool_acb += cost
+            if pending_denied and pool_q > 0:
+                pool_acb += pending_denied
+                cost += pending_denied
+                note = (note + "; " if note else "") + f"+{pending_denied:.2f} deferred superficial loss"
+                pending_denied = ZERO
+            row(t, rate, t.qty, cost, note=note)
+
+        elif t.kind == Kind.SELL:
+            proceeds = t.qty * t.price * rate
+            outlays = t.fees * rate
+            warnings: list[str] = []
+            designated = False
+            lot = lots.get(t.lot)
+            if lot and lot[0] + EPS >= t.qty:
+                designated = True
+                acb_out = lot[1] * t.qty / lot[0]
+                lot[0] -= t.qty
+                lot[1] -= acb_out
+                if lot[0] <= EPS:
+                    del lots[t.lot]
+            else:
+                take = t.qty
+                if t.qty > pool_q + EPS:
+                    warnings.append(
+                        f"Sold {t.qty} but only {pool_q} held in the pool: history before this date is "
+                        f"missing. Add an OPENING balance or import older statements.")
+                    take = pool_q
+                acb_out = pool_acb * take / pool_q if pool_q > 0 else ZERO
+                pool_q -= take
+                pool_acb -= acb_out
+            raw = proceeds - outlays - acb_out
+
+            denied = ZERO
+            if raw < 0 and opt.superficial_loss and t.superficial:
+                # Explicitly flagged (e.g. the replacement shares are tracked in another security): deny it all.
+                denied = -raw
+                if pool_q > 0:
+                    pool_acb += denied
+                else:
+                    pending_denied += denied
+            elif raw < 0 and opt.superficial_loss:
+                start, end = t.date - WINDOW, t.date + WINDOW
+                s_, p_, b_ = t.qty, acquired_between(start, end), held_at(end)
+                frac = min(s_, p_, b_) / s_ if s_ else ZERO
+                if frac > 0:
+                    denied = -raw * frac
+                    if pool_q > 0:
+                        pool_acb += denied
+                    else:
+                        pending_denied += denied
+                if end > opt.today:
+                    warnings.append(f"Superficial-loss window is open until {end}: an acquisition before "
+                                    f"then (e.g. a vest, ESPP purchase or DRIP) would deny this loss.")
+
+            eligible = any(a.date <= t.date <= a.date + WINDOW for a in plan_acquisitions)
+            disp = Disposition(t.date, settle_date(t.date), symbol, t.qty, proceeds, outlays, acb_out,
+                               raw, denied, designated, eligible, warnings)
+            res.dispositions.append(disp)
+            res.warnings.extend(f"{t.date} SELL {t.qty}: {w}" for w in warnings)
+            note = "s.47(3) designated" if designated else ""
+            if denied:
+                note = (note + "; " if note else "") + f"superficial loss {denied:.2f} denied, added to ACB"
+            row(t, rate, -t.qty, -acb_out + denied, gain=disp.gain, note=note)
+
+        elif t.kind == Kind.ROC:
+            reduction = t.amount * rate
+            pool_acb -= reduction
+            note, gain = "", None
+            if pool_acb < 0:
+                gain = -pool_acb
+                res.dispositions.append(Disposition(t.date, t.date, symbol, ZERO, gain, ZERO, ZERO, gain,
+                                                    kind="ROC_EXCESS"))
+                note = f"ACB below zero: {gain:.2f} deemed capital gain, ACB reset to 0"
+                pool_acb = ZERO
+            row(t, rate, ZERO, -reduction, gain=gain, note=note)
+
+        elif t.kind == Kind.RCGD:
+            pool_acb += t.amount * rate
+            row(t, rate, ZERO, t.amount * rate, note="reinvested distribution")
+
+        elif t.kind == Kind.SPLIT:
+            before = pool_q
+            pool_q *= t.qty
+            for l in lots.values():
+                l[0] *= t.qty
+            row(t, Decimal(1), pool_q - before, ZERO, note=f"split {t.qty}:1, ACB unchanged")
+
+    res.shares = pool_q + sum((l[0] for l in lots.values()), ZERO)
+    res.acb = pool_acb + sum((l[1] for l in lots.values()), ZERO)
+    if pending_denied:
+        res.warnings.append(f"{pending_denied:.2f} of denied superficial loss could not be added to any shares.")
+    return res

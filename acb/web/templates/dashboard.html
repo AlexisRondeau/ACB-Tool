@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Dashboard</h1>
+<p class="sub">All non-registered accounts pooled · CAD ·
+  s.47(3) designation <b>{{ "on" if settings.designate_47_3 else "off" }}</b> ·
+  superficial-loss rule <b>{{ "on" if settings.superficial_loss else "off" }}</b>
+  · <a href="/settings">change</a></p>
+
+{% for e in snap.errors %}<div class="check"><span class="pill error">⛔ Error</span><div>{{ e }}</div></div>{% endfor %}
+
+{% for sym, r in snap.results.items() %}
+<div class="grid g4" style="margin-bottom:12px">
+  <div class="card tile"><div class="label">{{ sym }} · shares held</div><div class="value">{{ r.shares|qty }}</div>
+    <div class="hint"><a href="/ledger/{{ sym }}">Open ACB ledger →</a></div></div>
+  <div class="card tile"><div class="label">Total ACB (CAD)</div><div class="value">{{ r.acb|money }}</div></div>
+  <div class="card tile"><div class="label">ACB per share (CAD)</div><div class="value">{{ r.acb_per_share|money }}</div></div>
+  <div class="card tile"><div class="label">Ledger events</div><div class="value">{{ r.ledger|length }}</div>
+    <div class="hint">since {{ r.ledger[0].txn.date if r.ledger else "—" }}</div></div>
+</div>
+<div class="grid g2" style="margin-bottom:8px">
+  <div class="card"><b>{{ sym }} shares held</b><div class="chart" data-chart="shares" data-symbol="{{ sym }}" data-label="Shares held"></div></div>
+  <div class="card"><b>{{ sym }} ACB per share (CAD)</b><div class="chart" data-chart="acb_per_share" data-symbol="{{ sym }}" data-label="ACB per share"></div></div>
+</div>
+<details><summary>Table view: {{ sym }} holdings over time</summary>
+  <div class="tablewrap" style="margin-top:6px; max-height:300px; overflow:auto"><table>
+    <tr><th>Date</th><th>After event</th><th class="n">Shares</th><th class="n">ACB (CAD)</th><th class="n">ACB/share</th></tr>
+    {% for row in r.ledger|reverse %}<tr><td>{{ row.txn.date }}</td><td>{{ row.txn.kind.value }}</td>
+      <td class="n">{{ row.shares_after|qty }}</td><td class="n">{{ row.acb_after|money }}</td><td class="n">{{ row.acb_per_share|money }}</td></tr>{% endfor %}
+  </table></div></details>
+{% endfor %}
+<script type="application/json" id="series-json">{{ series|safe }}</script>
+
+<h2>Realized gains by tax year</h2>
+<div class="tablewrap"><table>
+  <tr><th>Year</th><th class="n">Sales</th><th class="n">Proceeds</th><th class="n">ACB</th><th class="n">Outlays</th>
+    <th class="n">Superficial denied</th><th class="n">Net gain/(loss)</th><th class="n">Taxable ({{ (settings.inclusion_rate|float * 100)|round|int }}%)</th>
+    <th class="n">Est. tax @ {{ (settings.marginal_rate|float * 100)|round(2) }}%</th><th></th></tr>
+  {% for g in gains %}
+  <tr><td><b>{{ g.year }}</b></td><td class="n">{{ g.sales }}</td><td class="n">{{ g.proceeds|money }}</td><td class="n">{{ g.acb|money }}</td>
+    <td class="n">{{ g.outlays|money }}</td><td class="n">{{ g.denied|money if g.denied else "" }}</td>
+    <td class="n {{ 'neg' if g.gain < 0 }}"><b>{{ g.gain|money }}</b></td><td class="n">{{ g.taxable|money }}</td>
+    <td class="n">{{ g.est_tax|money }}</td><td><a href="/years/{{ g.year }}">Details →</a></td></tr>
+  {% else %}<tr><td colspan="10" class="muted">No sales yet.</td></tr>{% endfor %}
+</table></div>
+<p class="muted" style="font-size:12px">Estimated tax = taxable gain × your marginal rate from Settings; a rough guide only.</p>
+
+<h2>Tax years</h2>
+<div class="grid g4">
+{% for y in year_cards %}
+  <a class="card" href="/years/{{ y.year }}" style="color:inherit; text-decoration:none">
+    <div class="row"><b style="font-size:18px">{{ y.year }}</b><span class="spacer"></span>
+      {% if y.level == "error" %}<span class="pill error">⛔ Needs fixing</span>
+      {% elif y.level == "warn" %}<span class="pill warn">⚠ To review</span>
+      {% else %}<span class="pill ok">✓ No issues</span>{% endif %}</div>
+    <div class="muted" style="margin-top:4px">Status: {{ y.status }}</div>
+    {% for i in y.issues[:2] %}<div style="font-size:12px; margin-top:4px">• {{ i.title }}</div>{% endfor %}
+  </a>
+{% endfor %}
+</div>
+
+<h2>Recent imports</h2>
+<div class="tablewrap"><table>
+  <tr><th>When</th><th>File</th><th>Type</th><th>Status</th><th class="n">Added</th></tr>
+  {% for i in imports %}<tr><td>{{ i.created[:16].replace("T", " ") }}</td>
+    <td>{% if i.status == "staged" %}<a href="/import/{{ i.id }}">{{ i.filename }}</a>{% else %}<a href="/documents/{{ i.doc }}" target="_blank">{{ i.filename }}</a>{% endif %}</td>
+    <td>{{ i.format }}</td><td>{% if i.status == "staged" %}<span class="pill warn">Waiting for review</span>{% else %}{{ i.status }}{% endif %}</td>
+    <td class="n">{{ i.added|length }}</td></tr>
+  {% else %}<tr><td colspan="5" class="muted">Nothing imported yet. <a href="/import">Import a file</a>.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

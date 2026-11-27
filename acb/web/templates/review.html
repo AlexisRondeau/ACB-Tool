@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row"><h1>Review import</h1><span class="spacer"></span>
+  {% if rec.status == "staged" %}
+  <button id="discard-btn">Discard</button>
+  <button class="primary" id="accept-btn">Add ticked rows</button>
+  {% else %}<span class="pill gray">{{ rec.status }}</span>{% endif %}</div>
+<p class="sub"><b>{{ rec.filename }}</b> · detected as {{ rec.format }} · uploaded {{ rec.created[:16].replace("T", " ") }}
+  · <a href="/documents/{{ rec.doc }}" target="_blank">open original</a></p>
+{% for w in rec.warnings %}<div class="hint-box">{{ w }}</div>{% endfor %}
+
+<div class="split">
+  <div>
+    {% if rec.rows %}
+    <p class="muted" style="font-size:13px">Untick rows you don't want. Grey rows were skipped automatically (hover the label for why).
+      You can edit any value before adding.</p>
+    <div class="tablewrap"><table id="review-table">
+      <thead><tr><th></th><th>Status</th><th>Date</th><th>Type</th><th>Symbol</th><th>Qty</th><th>Price</th><th>Fees</th>
+        <th>Amount</th><th>Cur.</th><th>Account</th><th>Note</th></tr></thead><tbody></tbody></table></div>
+    {% else %}
+    <div class="card"><b>No rows could be read automatically.</b>
+      <p>Add the transactions by hand. The document is shown on the right, and each one you add is linked to it.</p>
+      <button class="primary" onclick="openTxn(null, {})">+ Add transaction from this document</button></div>
+    {% endif %}
+  </div>
+  <div class="card source-pane">
+    <b>Source document</b>
+    {% if is_image %}<img src="/documents/{{ rec.doc }}" alt="{{ rec.filename }}">
+    {% elif rec.text %}<pre>{{ rec.text }}</pre>
+    {% else %}<p class="muted">Preview not available. <a href="/documents/{{ rec.doc }}" target="_blank">Open the original</a>.</p>{% endif %}
+  </div>
+</div>
+<script type="application/json" id="rows-json">{{ rows_json|safe }}</script>
+{% set docs = [doc] %}
+{% include "_txn_dialog.html" %}
+{% endblock %}
+{% block scripts %}<script>
+  // Manual entries made from this page are linked to this document by default.
+  document.addEventListener("DOMContentLoaded", () => {
+    const sel = document.querySelector('#txn-dialog select[name=doc]');
+    const orig = window.openTxn;
+    window.openTxn = async (...a) => { await orig(...a); if (sel) sel.value = {{ rec.doc|tojson }}; };
+  });
+</script>{% endblock %}

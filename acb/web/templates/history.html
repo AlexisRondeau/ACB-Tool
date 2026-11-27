@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Change log</h1>
+<p class="sub">Append-only record of every import, edit, deletion, document link, setting and export, newest first
+  (<code>data/audit.jsonl</code>). It's included in the Excel workbook and the audit package.</p>
+<div class="tablewrap"><table>
+  <tr><th>When</th><th>Action</th><th>Details</th></tr>
+  {% for a in log %}<tr><td style="white-space:nowrap">{{ a.at.replace("T", " ") }}</td><td><code>{{ a.action }}</code></td>
+    <td style="font-size:12px">
+      {% if a.reason %}<div><b>Reason:</b> {{ a.reason }}</div>{% endif %}
+      {% if a.source %}<div class="muted">{{ a.source }}</div>{% endif %}
+      {% if a.before and a.after and a.action == "txn.update" %}
+        {% for k, v in a.after.items() if a.before.get(k) != v %}<div><b>{{ k }}</b>: <s class="muted">{{ a.before.get(k) }}</s> → {{ v }}</div>{% endfor %}
+      {% elif a.after and a.action == "txn.add" %}<div>{{ a.after.date }} {{ a.after.kind }} {{ a.after.symbol }} {{ a.after.qty }} @ {{ a.after.price or a.after.amount }} {{ a.after.currency }}</div>
+      {% elif a.before and a.action == "txn.delete" %}<div>Deleted: {{ a.before.date }} {{ a.before.kind }} {{ a.before.symbol }} {{ a.before.qty }} @ {{ a.before.price or a.before.amount }}</div>
+      {% elif a.action.startswith("import") %}<div>{{ a.filename }}{% if a.added is defined %} · {{ a.added|length }} added{% endif %}{% if a.proposed is defined %} · {{ a.proposed }} proposed{% endif %}</div>
+      {% elif a.changed %}{% for k, v in a.changed.items() %}<div><b>{{ k }}</b>: {{ v[0] }} → {{ v[1] }}</div>{% endfor %}
+      {% elif a.action == "year.update" %}<div>{{ a.year }}: {{ a.after.status }}{% if a.after.notes %} · {{ a.after.notes }}{% endif %}</div>
+      {% elif a.action == "export" %}<div>{{ a.year }} · {{ a.format }}</div>
+      {% else %}<div class="muted">{{ a|tojson }}</div>{% endif %}
+    </td></tr>
+  {% else %}<tr><td colspan="3" class="muted">No changes recorded yet.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

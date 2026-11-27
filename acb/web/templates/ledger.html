@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ sym }} · ACB ledger</h1>
+<p class="sub">{{ r.shares|qty }} shares · ACB {{ r.acb|money }} CAD · {{ r.acb_per_share|money }} per share · newest first.
+  Every line shows the exchange rate and the Bank of Canada date it came from.</p>
+<p class="hint-box">Denied superficial losses are added to your ACB automatically on the sale's line (amber
+  <b>Denied loss → added to ACB</b>, amount in "ACB Δ" and the notes). This replaces the "Reinvested Capital Gains
+  Distribution" rows you needed as a workaround on AdjustedCostBase.ca.</p>
+{% for w in r.warnings %}<div class="check"><span class="pill warn">⚠</span><div>{{ w }}</div></div>{% endfor %}
+<div class="tablewrap"><table>
+  <tr><th>Date</th><th>Event</th><th>Account</th><th class="n">Shares Δ</th><th class="n">Price / amount</th><th class="n">FX</th>
+    <th>FX date</th><th class="n">ACB Δ</th><th class="n">Shares</th><th class="n">ACB</th><th class="n">ACB/share</th><th class="n">Gain/(loss)</th><th>Notes</th><th>Docs</th></tr>
+  {% for x, fxd in rows %}{% set t = x.txn %}<tr>
+    <td>{{ t.date }}</td><td>{{ t.kind.value }}
+      {% if t.kind.value == "SELL" and t.lot %}<div><span class="pill info">Sell-to-cover</span></div>{% endif %}
+      {% if t.kind.value == "VEST" and t.sell_to_cover_qty %}<div><span class="pill gray">{{ t.sell_to_cover_qty|qty }} sold to cover</span></div>{% endif %}
+      {% if "superficial loss" in x.note %}<div><span class="pill warn" title="{{ x.note }}">Denied loss → added to ACB</span></div>{% endif %}</td>
+    <td style="font-size:12px">{{ t.account }}</td>
+    <td class="n">{{ x.shares_change|qty }}</td>
+    <td class="n">{{ (t.price if t.price else t.amount)|money }} {{ t.currency }}</td>
+    <td class="n">{{ "%.4f"|format(x.fx) }}</td>
+    <td style="font-size:12px">{% if t.currency == "CAD" %}—{% elif t.fx is not none %}override{% else %}{{ fxd or "" }}{% if fxd and fxd != t.date %} <span class="pill gray" title="No rate published on {{ t.date }} (weekend/holiday)">prior day</span>{% endif %}{% endif %}</td>
+    <td class="n">{{ x.acb_change|money }}</td><td class="n">{{ x.shares_after|qty }}</td><td class="n">{{ x.acb_after|money }}</td>
+    <td class="n">{{ x.acb_per_share|money }}</td><td class="n {{ 'neg' if x.gain is not none and x.gain < 0 }}">{{ x.gain|money if x.gain is not none else "" }}</td>
+    <td style="font-size:12px; max-width:320px">{{ x.note }}{% if x.note and t.note %} · {% endif %}<span class="muted">{{ t.note }}</span></td>
+    <td>{% for d in docs.get(t.source, []) %}<a href="/documents/{{ d.sha256 }}" target="_blank" title="{{ d.name }}">📄</a>{% endfor %}</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

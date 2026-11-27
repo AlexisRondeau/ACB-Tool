@@ -1,0 +1,19 @@
+[project]
+name = "acb-tracker"
+version = "0.1.0"
+description = "Canadian ACB / capital gains tracker (federal + Quebec), with RSU/ESPP and USD support"
+requires-python = ">=3.11"
+dependencies = ["click>=8", "rich>=13"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+acb = "acb.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["acb*"]
+
+[tool.pytest.ini_options]
+addopts = "-p no:asyncio"
+testpaths = ["tests"]

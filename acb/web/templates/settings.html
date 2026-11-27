@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Settings</h1>
+<p class="sub">Changes are recorded in the change log.</p>
+<form class="card" onsubmit="saveSettings(event)" style="max-width:720px">
+  <div class="form-grid" style="grid-template-columns:1fr">
+    <label style="flex-direction:row; gap:8px; align-items:flex-start; color:var(--text)"><input type="checkbox" name="designate_47_3" {{ "checked" if s.designate_47_3 }}>
+      <span><b>s.47(3) designation for sell-to-cover shares</b><br><span class="muted">Shares from an employee plan sold within 30 days of vesting
+      use their vest-date value instead of your average cost. Must also be designated in your return; agree with your accountant.</span></span></label>
+    <label style="flex-direction:row; gap:8px; align-items:flex-start; color:var(--text)"><input type="checkbox" name="superficial_loss" {{ "checked" if s.superficial_loss }}>
+      <span><b>Apply the superficial loss rule</b><br><span class="muted">Deny a loss when identical shares are acquired within 30 days before or after and still held; add it to the ACB.</span></span></label>
+  </div>
+  <div class="form-grid" style="margin-top:12px">
+    <label>Marginal tax rate (for estimates)<input name="marginal_rate" value="{{ s.marginal_rate }}" inputmode="decimal"></label>
+    <label>Capital gains inclusion rate<input name="inclusion_rate" value="{{ s.inclusion_rate }}" inputmode="decimal"></label>
+    <label>Province<select name="province">{% for p in ["QC","ON","BC","AB","MB","SK","NS","NB","NL","PE","YT","NT","NU"] %}<option {{ "selected" if s.province == p }}>{{ p }}</option>{% endfor %}</select></label>
+  </div>
+  <p class="muted" style="font-size:12px">Defaults: 53.31% is the 2025 top combined Québec + federal rate; inclusion rate 50%.</p>
+  <button class="primary">Save settings</button>
+</form>
+
+<h2>History already covered</h2>
+<p class="sub">Imports dated on or before these dates are skipped automatically, so re-importing a full broker history can't
+  double count what's already in your journal (e.g. from an earlier ledger or an opening balance).</p>
+<div class="tablewrap" style="max-width:720px"><table>
+  <tr><th>Security</th><th>Covered up to</th></tr>
+  {% for sym, d in locks.items() %}<tr><td>{{ sym }}</td><td>{{ d }}</td></tr>{% else %}<tr><td colspan="2" class="muted">None</td></tr>{% endfor %}
+</table></div>
+<form class="row" onsubmit="saveLock(event)" style="margin-top:8px">
+  <input name="symbol" placeholder="Symbol" required size="8"><input name="until" type="date">
+  <button>Set (blank date removes)</button></form>
+{% endblock %}

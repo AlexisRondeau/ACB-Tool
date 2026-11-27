@@ -1,0 +1,169 @@
+"""Charles Schwab CSV importers.
+
+Two exports exist and both are needed:
+- Brokerage account ("Individual_XXX123_Transactions_*.csv"): sales, dividends, and "Stock Plan
+  Activity" share deposits. The deposits have no price, so they are TRANSFERs (no ACB effect).
+- Equity Award Center ("EquityAwardsCenter_Transactions_*.csv"): RSU lapses with fair market
+  value, sell-to-cover / withheld share counts, ESPP purchases. These are the acquisitions.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import re
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+from ..models import ZERO, Kind, Txn
+
+BROKERAGE_HEADER = ["Date", "Action", "Symbol", "Description", "Quantity", "Price", "Fees & Comm", "Amount"]
+EAC_HEADER_START = ["Date", "Action", "Symbol", "Description", "Quantity", "FeesAndCommissions"]
+
+# Brokerage actions that only move cash and never affect ACB or income.
+CASH_ONLY = {"wire sent", "wire received", "journal", "moneylink transfer", "moneylink deposit",
+             "funds received", "service fee"}
+
+
+def money(s: str) -> Decimal:
+    s = (s or "").replace("$", "").replace(",", "").strip()
+    if not s:
+        return ZERO
+    neg = s.startswith("(") and s.endswith(")")
+    return -Decimal(s.strip("()")) if neg else Decimal(s)
+
+
+def parse_date(s: str) -> date:
+    """Schwab dates look like '06/18/2026' or '06/18/2026 as of 06/17/2026'; the 'as of' date is the real one."""
+    m = re.search(r"as of (\d{2}/\d{2}/\d{4})", s)
+    return datetime.strptime(m.group(1) if m else s.strip()[:10], "%m/%d/%Y").date()
+
+
+def detect(path: Path) -> str | None:
+    with path.open(newline="", encoding="utf-8-sig") as f:
+        header = next(csv.reader(f), [])
+    if header[:len(BROKERAGE_HEADER)] == BROKERAGE_HEADER:
+        return "schwab-brokerage"
+    if header[:len(EAC_HEADER_START)] == EAC_HEADER_START:
+        return "schwab-eac"
+    return None
+
+
+class _Ids:
+    """Stable ids: hash of the raw row + occurrence count (Schwab can emit identical rows)."""
+
+    def __init__(self, prefix: str):
+        self.prefix, self.seen = prefix, {}
+
+    def __call__(self, *parts: object) -> str:
+        key = hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:12]
+        n = self.seen.get(key, 0)
+        self.seen[key] = n + 1
+        return f"{self.prefix}:{key}:{n}"
+
+
+def _account_name(path: Path) -> str:
+    m = re.match(r"(.+?)_(XXX\d+)_Transactions", path.name)
+    return f"Schwab {m.group(1)} {m.group(2)}" if m else "Schwab"
+
+
+def parse_brokerage(path: Path) -> tuple[list[Txn], list[str]]:
+    account = _account_name(path)
+    ids = _Ids("schwab-brk")
+    txns, warnings = [], []
+    with path.open(newline="", encoding="utf-8-sig") as f:
+        for r in csv.DictReader(f):
+            if not r.get("Date") or not r["Date"][:1].isdigit():
+                continue
+            action = r["Action"].strip()
+            a = action.lower()
+            d, sym = parse_date(r["Date"]), r["Symbol"].strip().upper()
+            qty, price, fees, amount = (money(r["Quantity"]), money(r["Price"]),
+                                        money(r["Fees & Comm"]), money(r["Amount"]))
+            common = dict(date=d, symbol=sym, currency="USD", account=account,
+                          source=ids(*r.values()), note=f"Schwab: {action}")
+            if a in ("sell", "sell short"):
+                txns.append(Txn(kind=Kind.SELL, qty=qty, price=price, fees=fees, **common))
+            elif a == "buy":
+                txns.append(Txn(kind=Kind.BUY, qty=qty, price=price, fees=fees, **common))
+            elif a == "reinvest shares":
+                txns.append(Txn(kind=Kind.DRIP, qty=qty, price=price, fees=fees, **common))
+            elif "dividend" in a or a in ("qual div reinvest", "non-qualified div", "reinvest dividend"):
+                txns.append(Txn(kind=Kind.DIVIDEND, amount=amount, dividend_type="foreign", **common))
+            elif a.startswith("nra tax") or a == "foreign tax paid":
+                txns.append(Txn(kind=Kind.WITHHOLDING, amount=-amount, **common))
+            elif a == "stock plan activity":
+                txns.append(Txn(kind=Kind.TRANSFER, qty=qty,
+                                **{**common, "note": "Shares deposited from Equity Award Center"}))
+            elif a == "security transfer":
+                txns.append(Txn(kind=Kind.TRANSFER, qty=qty,
+                                **{**common, "note": "Shares moved between own accounts (e.g. to another broker): no ACB effect"}))
+            elif a in CASH_ONLY:
+                continue
+            else:
+                warnings.append(f"{path.name}: skipped unrecognized action '{action}' on {d} "
+                                f"({sym} qty={qty} amount={amount}); enter it manually if it matters.")
+    return txns, warnings
+
+
+def parse_eac(path: Path) -> tuple[list[Txn], list[str]]:
+    ids = _Ids("schwab-eac")
+    account = "Schwab Equity Awards"
+    txns, warnings = [], []
+    with path.open(newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    i = 0
+    while i < len(rows):
+        r = rows[i]
+        detail = rows[i + 1] if i + 1 < len(rows) and not rows[i + 1]["Date"] else None
+        i += 2 if detail else 1
+        if not r["Date"]:
+            continue
+        action = r["Action"].strip()
+        a = action.lower()
+        d, sym = parse_date(r["Date"]), r["Symbol"].strip().upper()
+        qty, amount = money(r["Quantity"]), money(r["Amount"])
+        src = ids(*r.values(), *(detail.values() if detail else ()))
+        common = dict(date=d, symbol=sym, currency="USD", account=account, source=src)
+
+        if a == "lapse" and detail:
+            fmv = money(detail["FairMarketValuePrice"])
+            sold_or_withheld = money(detail["SharesSoldWithheldForTaxes"])
+            net = money(detail["NetSharesDeposited"])
+            award = detail["AwardId"]
+            info = (f"RSU award {award} (granted {detail['AwardDate']}): {qty} vested at FMV {fmv}, "
+                    f"tax {detail['Taxes']}")
+            if detail["SalePrice"]:
+                # Sell-to-cover: all vested shares were acquired; some were then sold in the brokerage account.
+                txns.append(Txn(kind=Kind.VEST, qty=qty, price=fmv, lot=f"{award}@{d.isoformat()}",
+                                sell_to_cover_qty=sold_or_withheld,
+                                note=f"{info}; {sold_or_withheld} sold to cover at {detail['SalePrice']}",
+                                **common))
+            else:
+                # Net share withholding: withheld shares were never received, only net shares are acquired.
+                txns.append(Txn(kind=Kind.VEST, qty=net, price=fmv, lot=f"{award}@{d.isoformat()}",
+                                note=f"{info}; {sold_or_withheld} withheld for tax, {net} received", **common))
+        elif a == "deposit" and r["Description"].strip().upper() == "ESPP" and detail:
+            fmv = money(detail["PurchaseFairMarketValue"])
+            paid = money(detail["PurchasePrice"])
+            txns.append(Txn(kind=Kind.ESPP, qty=qty, price=fmv, amount=paid * qty, **{**common,
+                            "date": parse_date(detail["PurchaseDate"]) if detail["PurchaseDate"] else d},
+                            note=(f"ESPP: paid {paid}/sh, FMV {fmv} at purchase, {detail['SubscriptionFairMarketValue']}"
+                                  f" at offering start {detail['SubscriptionDate']}; taxable benefit "
+                                  f"{(fmv - paid) * qty:.2f} USD should be on T4/RL-1")))
+        elif a == "deposit" and r["Description"].strip().lower() == "div reinv" and detail:
+            txns.append(Txn(kind=Kind.DRIP, qty=qty, price=money(detail["PurchasePrice"]),
+                            note="Schwab EAC dividend reinvestment", **common))
+        elif a == "dividend reinvestment":
+            continue  # cash debit paying for the DRIP shares (the Div Reinv deposit row)
+        elif a == "dividend":
+            txns.append(Txn(kind=Kind.DIVIDEND, amount=amount, dividend_type="foreign",
+                            note="Schwab EAC dividend", **common))
+        elif a == "tax withholding":
+            txns.append(Txn(kind=Kind.WITHHOLDING, amount=-amount, note="Schwab EAC US withholding", **common))
+        elif a in ("transfer", "journal") and qty:
+            txns.append(Txn(kind=Kind.TRANSFER, qty=qty, note=f"Schwab EAC {action}", **common))
+        else:
+            warnings.append(f"{path.name}: skipped unrecognized action '{action}' on {d} "
+                            f"({sym} qty={qty} amount={amount}); send a sample so it can be supported.")
+    return txns, warnings

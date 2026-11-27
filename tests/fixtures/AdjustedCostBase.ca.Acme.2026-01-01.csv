@@ -1,0 +1,13 @@
+"Adjusted Cost Base and Capital Gains Report for Acme"
+"Compiled by AdjustedCostBase.ca"
+
+"Information"
+"Name","Acme"
+"Ticker","ACME"
+
+"Transactions"
+"Date","Transaction","Amount","Shares","Amount/Share","Commission","Capital Gain (Loss)","Share Balance","Change in ACB","New ACB","New ACB/Share","Memo","Foreign Currency Transaction","Exchange Rate","Amount in Foreign Currency","Commission in Foreign Currency","T-Slip Capital Gain"
+"2024-Jan-10","Buy","1000.00","2","500.00","","","2","1000.00","1000.00","500.00","Vest","Yes","0.75","750.00",,
+"2024-Jul-15","Split (10-for-1)","","2 -> 20","","","","20","0.00","1000.00","50.00","",,,,,,
+"2024-Aug-01","Sell","600.00","10","60.00","1.00","99.00","10","-500.00","500.00","50.00","","Yes","0.75","450.00",,
+"2024-Sep-30","Capital Gains Dividend","5.00","10","0.50","","5.00","10","0.00","500.00","50.00","",,,,,"Yes",

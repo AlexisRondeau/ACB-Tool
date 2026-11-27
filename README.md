@@ -1,0 +1,93 @@
+# ACB Tracker
+
+Tracks the adjusted cost base (ACB) and capital gains of shares in Canadian **non-registered** accounts,
+following federal and Quebec rules: average cost in CAD, Bank of Canada FX, RSU vests (sell-to-cover or
+net withholding), ESPP, dividends and foreign withholding, superficial losses, ROC, splits.
+
+> Not tax advice. Check the results against your slips and with an accountant. See `SPEC.md` for the rules.
+
+Everything runs locally. Your files stay on your machine; the only network call fetches public Bank of
+Canada exchange rates.
+
+## Web app (recommended)
+
+```bash
+python3 -m acb.web            # then open http://localhost:8765
+```
+
+- **Import**: drop Schwab / AdjustedCostBase.ca CSVs, text PDFs or screenshots. Every file is stored unchanged
+  (SHA-256 fingerprint) and rows wait on a review screen, shown next to the source, before anything is added.
+  Re-imports and history you already have are skipped automatically.
+- **Transactions**: add / edit / delete with hints per type; every change asks for a reason and is kept in an
+  append-only change log with before/after values. Attach supporting documents to any transaction.
+- **Dashboard**: holdings, ACB/share and shares over time, realized gains and estimated tax by year,
+  tax-year checklist (what to fix before sending to your accountant), import history.
+- **Tax year page → export**: PDF summary, Excel workbook (Schedule 3/G sales, full ACB ledger with each FX rate
+  and its Bank of Canada date, dividends & foreign tax, transactions, document index, change log, method notes),
+  or a zip **audit package** with all of that plus the original documents.
+
+Screenshot OCR is not enabled (images are stored as evidence; enter the rows by hand beside them).
+
+### Demo mode: present the tool without sharing your data
+
+```bash
+python3 -m acb.web --demo --port 8766     # fictional portfolio in demo-data/, http://localhost:8766
+python3 -m acb.web --demo --regenerate    # start the demo over (e.g. after playing with it)
+```
+
+Demo mode never reads `data/`. It runs on a generated portfolio of made-up securities: **ACMX** (US tech
+employer with RSUs: sell-to-cover then withholding, ESPP with lookback, a 10:1 split, dividends with 15% US
+withholding), **MPLB** (Canadian bank, eligible dividends, DRIP) and **NRTH** (Canadian ETF with return of capital
+and a phantom distribution). It includes transfers between accounts, a superficial loss and s.47(3)
+designated sales. Every page shows a **DEMO MODE** banner, and exports are named `DEMO_…` and watermarked.
+Colleagues can try importing, editing and exporting freely.
+
+![Dashboard (demo data)](docs/screenshots/1-dashboard.png)
+
+More screenshots in [`docs/screenshots/`](docs/screenshots/) (regenerate with `scripts/demo_screenshots.py`;
+it refuses to run unless the app is in demo mode).
+
+## Command line
+
+## Quick start
+
+```bash
+pip install -e .            # or: python -m acb ...
+acb import ~/Downloads/EquityAwardsCenter_Transactions_*.csv ~/Downloads/Individual_*_Transactions_*.csv
+acb holdings
+acb ledger XYZ --csv xyz_ledger.csv
+acb gains --year 2026
+acb income --year 2026
+acb --designate-47-3 gains --year 2026    # compare with the s.47(3) employee-share designation
+```
+
+Import **both** Schwab exports: the Equity Award Center file holds the vest values (your cost), and the
+brokerage file holds the sales. Share deposits between them are treated as transfers, so nothing is
+counted twice.
+
+## Missing history?
+
+If you don't have every transaction since your first share, add an `OPENING` row to `data/journal.csv`
+with the shares and total ACB on a given date (e.g. from an accountant or last year's records):
+
+```csv
+date,kind,symbol,qty,price,fees,amount,currency,fx,account,lot,sell_to_cover_qty,dividend_type,source,note
+2025-12-31,OPENING,XYZ,100,,,25000,CAD,,,,,,manual-1,ACB from 2025 records
+```
+
+## Coming from AdjustedCostBase.ca?
+
+`acb import AdjustedCostBase.ca.<Name>.<date>.csv` imports that site's export (amounts stay in CAD with
+your original FX rates), so you can compare its numbers with the tool's or use it as history before your
+broker exports start. Use the site's balance on a given date as an `OPENING` row, then import broker files from that date on.
+
+## Journal
+
+`data/journal.csv` is the single source of truth. Open it in Excel to review or correct anything. Use the
+`fx` column to override a rate. Re-importing a file never creates duplicates.
+
+## Tests
+
+```bash
+python -m pytest
+```

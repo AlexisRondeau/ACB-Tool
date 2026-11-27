@@ -1,0 +1,161 @@
+from datetime import date
+from decimal import Decimal as D
+
+import pytest
+
+from acb.engine import Options, compute, link_sell_to_cover, settle_date
+from acb.fx import FixedFx
+from acb.models import Kind, Txn
+
+FX1 = FixedFx("1")  # CAD-like: makes hand-checking easy
+OPT = Options(today=date(2030, 1, 1))
+
+
+def T(d, kind, qty=0, price=0, fees=0, amount=0, sym="XYZ", cur="CAD", **kw):
+    return Txn(date=date.fromisoformat(d), kind=kind, symbol=sym, qty=D(qty), price=D(price), fees=D(fees),
+               amount=D(amount), currency=cur, **kw)
+
+
+def run(txns, fx=FX1, opt=OPT):
+    return compute(txns, fx, opt)["XYZ"]
+
+
+def test_average_cost_buy_sell():
+    r = run([T("2025-01-10", Kind.BUY, 100, 10, fees=10),   # ACB 1010
+             T("2025-02-10", Kind.BUY, 100, 20, fees=10),   # ACB 3020, 15.10/sh
+             T("2025-06-10", Kind.SELL, 50, 30, fees=10)])
+    d = r.dispositions[0]
+    assert d.acb == D("755")            # 50 x 15.10
+    assert d.proceeds == D("1500") and d.outlays == D("10")
+    assert d.gain == D("735")
+    assert r.shares == 150 and r.acb == D("2265")
+
+
+def test_usd_converted_at_each_transaction_date():
+    fx = FixedFx({("USD", date(2025, 1, 10)): "1.30", ("USD", date(2025, 6, 10)): "1.40"})
+    r = run([T("2025-01-10", Kind.BUY, 10, 100, cur="USD"),
+             T("2025-06-10", Kind.SELL, 10, 100, cur="USD")], fx=fx)
+    assert r.dispositions[0].gain == D("100.00")  # same USD price, gain purely from FX
+
+
+def test_split_keeps_total_acb():
+    r = run([T("2024-01-02", Kind.BUY, 10, 1000), T("2024-07-15", Kind.SPLIT, 10)])
+    assert r.shares == 100 and r.acb == D("10000") and r.acb_per_share == D("100")
+
+
+def test_roc_reduces_acb_and_excess_is_gain():
+    r = run([T("2025-01-02", Kind.BUY, 10, 10), T("2025-03-01", Kind.ROC, amount=60),
+             T("2025-06-01", Kind.ROC, amount=60)])
+    assert r.acb == 0
+    assert r.dispositions[0].kind == "ROC_EXCESS" and r.dispositions[0].gain == D("20")
+
+
+def test_phantom_distribution_increases_acb():
+    r = run([T("2025-01-02", Kind.BUY, 10, 10), T("2025-12-31", Kind.RCGD, amount=5)])
+    assert r.acb == D("105") and r.shares == 10
+
+
+def test_superficial_loss_full():
+    # Sell at a loss and buy back within 30 days, still held at the end of the window.
+    r = run([T("2025-01-02", Kind.BUY, 100, 10), T("2025-03-01", Kind.SELL, 100, 8),
+             T("2025-03-15", Kind.BUY, 100, 8)])
+    d = r.dispositions[0]
+    assert d.raw_gain == D("-200") and d.denied_loss == D("200") and d.gain == 0
+    assert r.acb == D("1000")  # 800 paid + 200 denied loss
+
+
+def test_superficial_loss_partial():
+    # CRA-style: S=100 sold, P=50 bought in the window, B=50 held at the end -> half denied.
+    r = run([T("2025-01-02", Kind.BUY, 100, 10), T("2025-03-01", Kind.SELL, 100, 8),
+             T("2025-03-10", Kind.BUY, 50, 8)])
+    d = r.dispositions[0]
+    assert d.denied_loss == D("100") and d.gain == D("-100")
+    assert r.acb == D("500")
+
+
+def test_no_superficial_loss_outside_window():
+    r = run([T("2025-01-02", Kind.BUY, 100, 10), T("2025-03-01", Kind.SELL, 100, 8),
+             T("2025-04-15", Kind.BUY, 100, 8)])
+    assert r.dispositions[0].denied_loss == 0
+
+
+def test_superficial_loss_counts_earlier_acquisition_in_window():
+    # A vest 10 days before a loss sale still counts (window is 30 days before AND after).
+    r = run([T("2025-01-02", Kind.BUY, 100, 10), T("2025-02-20", Kind.VEST, 20, 9),
+             T("2025-03-01", Kind.SELL, 50, 8)])
+    d = r.dispositions[0]
+    # S=50, P=20, B=70 -> 20/50 of the loss denied
+    assert d.denied_loss == -d.raw_gain * D(20) / D(50)
+
+
+def test_open_window_warning():
+    r = compute([T("2026-11-19", Kind.BUY, 10, 10), T("2026-11-20", Kind.SELL, 10, 9)], FX1,
+                Options(today=date(2026, 11, 27)))["XYZ"]
+    assert any("open until 2026-12-20" in w for w in r.dispositions[0].warnings)
+
+
+def test_missing_history_warning():
+    r = run([T("2025-01-02", Kind.SELL, 10, 10)])
+    assert r.dispositions[0].warnings and "missing" in r.dispositions[0].warnings[0]
+
+
+def sell_to_cover_txns():
+    vest = T("2026-06-15", Kind.VEST, 100, 400, cur="USD", lot="A1@2026-06-15", sell_to_cover_qty=D(55))
+    return [T("2026-01-02", Kind.BUY, 10, 300, cur="USD"), vest,
+            T("2026-06-17", Kind.SELL, 55, 390, fees=D("0.45"), cur="USD")]
+
+
+def test_sell_to_cover_pooled_by_default():
+    txns = sell_to_cover_txns()
+    link_sell_to_cover(txns)
+    r = run(txns)
+    d = r.dispositions[0]
+    # pool: 10x300 + 100x400 = 43000 / 110 sh -> 390.909/sh
+    assert d.acb == D(43000) * 55 / 110
+    assert not d.designated_47_3 and d.eligible_47_3
+
+
+def test_sell_to_cover_designated_47_3_uses_vest_fmv():
+    txns = sell_to_cover_txns()
+    link_sell_to_cover(txns)
+    assert txns[2].lot == "A1@2026-06-15"
+    r = run(txns, opt=Options(designate_47_3=True, today=date(2030, 1, 1)))
+    d = r.dispositions[0]
+    assert d.designated_47_3
+    assert d.acb == D(55 * 400)
+    assert d.raw_gain == D(55 * 390) - D("0.45") - D(55 * 400)
+    # The other 45 vested shares are still identical property held -> loss is superficial.
+    assert d.denied_loss == -d.raw_gain
+    assert r.shares == 55 and r.acb == D(3000 + 45 * 400) - d.raw_gain
+
+
+def test_opening_balance():
+    r = run([T("2025-01-01", Kind.OPENING, 100, amount=5000), T("2025-02-01", Kind.SELL, 50, 60)])
+    assert r.dispositions[0].gain == D("500")
+
+
+def test_drip_adds_shares_and_acb():
+    r = run([T("2025-01-02", Kind.BUY, 10, 10), T("2025-03-31", Kind.DRIP, D("0.5"), 12)])
+    assert r.shares == D("10.5") and r.acb == D("106")
+
+
+@pytest.mark.parametrize("trade,settle", [("2026-12-30", "2026-12-31"), ("2026-12-31", "2027-01-01"),
+                                          ("2026-11-20", "2026-11-23"), ("2024-05-24", "2024-05-28")])
+def test_settlement_and_tax_year(trade, settle):
+    assert settle_date(date.fromisoformat(trade)) == date.fromisoformat(settle)
+
+
+def test_unlinked_sell_to_cover_falls_back_to_net_shares():
+    vest = T("2025-03-17", Kind.VEST, 100, 200, cur="USD", lot="B@2025-03-17", sell_to_cover_qty=D(54))
+    txns = [vest]
+    assert link_sell_to_cover(txns) == [vest]
+    assert vest.qty == 46 and vest.sell_to_cover_qty == 0
+    assert run(txns).shares == 46
+
+
+def test_flagged_superficial_loss_is_denied_even_without_repurchase_in_same_security():
+    sell = T("2025-09-17", Kind.SELL, 10, 90, superficial=True)
+    r = run([T("2025-09-15", Kind.BUY, 10, 100), sell])
+    assert r.dispositions[0].raw_gain == -100 and r.dispositions[0].gain == 0
+    assert r.shares == 0
+    assert any("could not be added" in w for w in r.warnings)  # denied amount must go to the kept shares

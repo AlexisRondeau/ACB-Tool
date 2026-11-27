@@ -1,0 +1,35 @@
+<dialog id="txn-dialog">
+  <form method="dialog">
+    <div class="head"><b id="txn-title">Transaction</b><span class="spacer"></span><code id="txn-source" class="muted"></code></div>
+    <div class="body">
+      <div class="form-grid">
+        <label>Date (trade / vest date)<input name="date" type="date" required></label>
+        <label>Type<select name="kind">{% for k in KINDS %}<option>{{ k }}</option>{% endfor %}</select></label>
+        <label>Symbol<input name="symbol" required placeholder="XYZ"></label>
+        <label>Quantity<input name="qty" inputmode="decimal"></label>
+        <label>Price per share<input name="price" inputmode="decimal"></label>
+        <label>Fees / commission<input name="fees" inputmode="decimal"></label>
+        <label>Amount (dividends, ROC, opening ACB…)<input name="amount" inputmode="decimal"></label>
+        <label>Currency<select name="currency"><option>USD</option><option>CAD</option></select></label>
+        <label>FX override (CAD per unit)<input name="fx" inputmode="decimal" placeholder="blank = Bank of Canada"></label>
+        <label>Account<input name="account" placeholder="Broker or plan name"></label>
+        <label>Lot (s.47(3) link)<input name="lot"></label>
+        <label>Sold to cover (vests)<input name="sell_to_cover_qty" inputmode="decimal"></label>
+        <label>Dividend type<select name="dividend_type"><option value="">auto</option><option>foreign</option><option>eligible</option><option>non-eligible</option></select></label>
+        <label style="flex-direction:row; align-items:center; gap:6px"><input type="checkbox" name="superficial"> Superficial loss (force)</label>
+        <label class="wide">Note<input name="note"></label>
+        <label class="wide">Reason for this change (kept in the change log; required when editing)<input name="reason"></label>
+        {% if docs %}<label class="wide">Supporting document to link<select name="doc"><option value="">—</option>
+          {% for d in docs %}<option value="{{ d.sha256 }}">{{ d.name }} · {{ d.uploaded_at[:10] }}</option>{% endfor %}</select></label>{% endif %}
+      </div>
+      <div class="hint-box" id="kind-hint"></div>
+      <div class="muted" style="font-size:12px">Documents: <span id="txn-docs">—</span></div>
+    </div>
+    <div class="foot">
+      <button type="button" class="danger" id="txn-delete" onclick="deleteTxn()">Delete…</button>
+      <span class="spacer"></span>
+      <button type="button" onclick="txnDialog().close()">Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>

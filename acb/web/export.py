@@ -1,0 +1,252 @@
+"""Accountant / audit exports: Excel workbook, PDF summary, and a zip 'audit package'."""
+from __future__ import annotations
+
+import html
+import io
+import json
+import zipfile
+from datetime import date, datetime
+from decimal import Decimal
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+from .. import journal
+from ..models import Kind
+from . import services
+from .store import Store
+
+ZERO = Decimal(0)
+MONEY = '#,##0.00;[Red]-#,##0.00'
+HEAD = PatternFill("solid", fgColor="E8EEF7")
+
+
+def method_notes(snap, year: int) -> list[str]:
+    s = snap.settings
+    notes = [
+        "Method: adjusted cost base (ACB) by the average-cost method, identical shares pooled across all of the "
+        "taxpayer's non-registered accounts (Income Tax Act s.47).",
+        "Currency: each USD amount converted to CAD at the Bank of Canada daily rate (series FXUSDCAD) for the "
+        "transaction date (trade date for sales, vest/purchase date for acquisitions); when no rate is published "
+        "(weekend/holiday) the previous business day's rate is used. The rate and its date are shown per line.",
+        "RSU vests: cost = fair market value on the vest date (amount included in employment income, T4/RL-1). "
+        "Shares withheld for tax are never received; sell-to-cover shares are acquired then sold.",
+        "ESPP purchases: cost = fair market value on the purchase date; the discount is employment income (T4/RL-1).",
+        f"Superficial loss rule (s.54): {'applied' if s['superficial_loss'] else 'NOT applied'}; a denied loss is "
+        "added to the ACB of the identical shares still held.",
+        f"Capital gains inclusion rate used: {Decimal(str(s['inclusion_rate'])):.0%}. Tax year of a sale = year of "
+        "its settlement date.",
+        "Dividends are reported as (foreign) income from the T5 / RL-3 / 1042-S slips, not as capital gains; "
+        "reinvested dividends (DRIP) add to ACB.",
+    ]
+    if s["designate_47_3"]:
+        notes.append("s.47(3) designation: securities acquired under the employee plan and sold within 30 days "
+                     "(sell-to-cover) are designated and excluded from the pool; their cost is the vest-date FMV. "
+                     "The designation must be made in the return for the year of disposition.")
+    return notes
+
+
+def _sheet(wb, title, headers, rows, money_cols=(), widths=None):
+    ws = wb.create_sheet(title)
+    ws.append(headers)
+    for c in ws[1]:
+        c.font, c.fill = Font(bold=True), HEAD
+    for r in rows:
+        ws.append([float(v) if isinstance(v, Decimal) else v for v in r])
+    for col in money_cols:
+        for cell in ws.iter_rows(min_row=2, min_col=col, max_col=col):
+            cell[0].number_format = MONEY
+    for i, h in enumerate(headers, 1):
+        ws.column_dimensions[get_column_letter(i)].width = (widths or {}).get(i, max(11, min(len(str(h)) + 4, 40)))
+    ws.freeze_panes = "A2"
+    return ws
+
+
+def _docs_by_source(store: Store) -> dict[str, list[str]]:
+    out = {}
+    for d in store.documents().values():
+        for s in d["links"]:
+            out.setdefault(s, []).append(d["name"])
+    return out
+
+
+def excel(store: Store, fx, year: int) -> bytes:
+    snap = services.snapshot(store, fx)
+    gby = {g["year"]: g for g in services.gains_by_year(snap)}.get(year)
+    inc_lines = services.income(snap, fx, year)
+    docs = _docs_by_source(store)
+    ystat = store.years().get(str(year), {})
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Summary"
+    rows = [
+        (("DEMO — FICTIONAL DATA — " if store.is_demo else "") + f"ACB & capital gains report — tax year {year}", ""),
+        ("Prepared", datetime.now().strftime("%Y-%m-%d %H:%M")),
+        ("Province", snap.settings["province"]),
+        ("Year status", ystat.get("status", "Not started")),
+        ("", ""),
+        ("Capital gains (Schedule 3 federal / Schedule G Québec)", ""),
+        ("Number of dispositions", gby["sales"] if gby else 0),
+        ("Proceeds of disposition (CAD)", gby["proceeds"] if gby else ZERO),
+        ("Adjusted cost base (CAD)", gby["acb"] if gby else ZERO),
+        ("Outlays and expenses (CAD)", gby["outlays"] if gby else ZERO),
+        ("Net capital gain / (loss) (CAD)", gby["gain"] if gby else ZERO),
+        ("Superficial losses denied (added to ACB)", gby["denied"] if gby else ZERO),
+        ("Taxable capital gain (CAD)", gby["taxable"] if gby else ZERO),
+        ("", ""),
+        ("Dividend income (CAD, payment-date FX)", ""),
+    ]
+    for l in inc_lines:
+        rows.append((f"  {l.symbol} ({l.dividend_type}) gross", l.gross_cad))
+        rows.append((f"  {l.symbol} foreign tax withheld", l.withheld_cad))
+    rows += [("", ""), ("Holdings at year end", "")]
+    for sym, r in snap.results.items():
+        last = [x for x in r.ledger if x.txn.date.year <= year]
+        if last:
+            rows.append((f"  {sym}: {last[-1].shares_after.normalize():f} shares, ACB/share "
+                         f"{last[-1].acb_per_share:,.2f}", last[-1].acb_after))
+    rows += [("", ""), ("Method notes", "")] + [(f"• {n}", "") for n in method_notes(snap, year)]
+    if ystat.get("notes"):
+        rows += [("", ""), ("Notes", ystat["notes"])]
+    for r in rows:
+        ws.append([float(v) if isinstance(v, Decimal) else v for v in r])
+    ws["A1"].font = Font(bold=True, size=14)
+    for c in ("A6", "A15"):
+        ws[c].font = Font(bold=True)
+    for row in ws.iter_rows(min_col=2, max_col=2):
+        row[0].number_format = MONEY
+    ws.column_dimensions["A"].width = 70
+    ws.column_dimensions["B"].width = 20
+    for row in ws.iter_rows(min_col=1, max_col=1):
+        row[0].alignment = Alignment(wrap_text=True, vertical="top")
+
+    disp = services.dispositions(snap, year)
+    _sheet(wb, "Sales (Sched 3-G)",
+           ["Security", "Shares", "Trade date", "Settlement date", "Proceeds", "ACB", "Outlays", "Gain/(loss) before SL",
+            "Superficial loss denied", "Reported gain/(loss)", "s.47(3) designated", "Type", "Notes"],
+           [[s, d.qty, d.trade_date, d.settle_date, d.proceeds, d.acb, d.outlays, d.raw_gain, d.denied_loss, d.gain,
+             "yes" if d.designated_47_3 else "", d.kind, " | ".join(d.warnings)] for s, d in disp],
+           money_cols=(5, 6, 7, 8, 9, 10), widths={13: 60})
+
+    led = []
+    for sym, r in snap.results.items():
+        for x in r.ledger:
+            if x.txn.date.year > year:
+                continue
+            t = x.txn
+            fxd = fx.rate_date(t.currency, t.date) if t.currency != "CAD" and t.fx is None else None
+            led.append([sym, t.date, t.kind.value, t.account, x.shares_change, t.price or t.amount or None, t.currency,
+                        x.fx, fxd or ("override" if t.fx is not None and t.currency != "CAD" else ""), x.acb_change,
+                        x.shares_after, x.acb_after, x.acb_per_share, x.gain, x.note, t.note, t.source,
+                        "; ".join(docs.get(t.source, []))])
+    _sheet(wb, "ACB ledger (all years)",
+           ["Security", "Date", "Event", "Account", "Shares Δ", "Price/amount", "Currency", "FX rate", "FX date used",
+            "ACB Δ (CAD)", "Shares", "ACB (CAD)", "ACB/share", "Gain/(loss)", "Calculation note", "Source note",
+            "Transaction id", "Supporting documents"],
+           led, money_cols=(10, 12, 13, 14), widths={15: 40, 16: 50, 17: 28, 18: 40})
+
+    div_rows = []
+    for t in snap.txns:
+        if t.date.year == year and t.kind in (Kind.DIVIDEND, Kind.WITHHOLDING):
+            rate = t.fx if t.fx is not None else fx.rate(t.currency, t.date)
+            div_rows.append([t.date, t.symbol, t.kind.value, t.account, t.amount, t.currency, rate,
+                             t.amount * rate, "; ".join(docs.get(t.source, []))])
+    _sheet(wb, "Dividends & foreign tax",
+           ["Date", "Security", "Type", "Account", "Amount", "Currency", "FX rate", "Amount CAD", "Documents"],
+           div_rows, money_cols=(5, 8))
+
+    trows = [list(journal.txn_to_row(t).values()) + ["; ".join(docs.get(t.source, []))]
+             for t in snap.txns if t.date.year == year]
+    _sheet(wb, f"Transactions {year}", journal.COLUMNS + ["documents"], trows)
+
+    _sheet(wb, "Documents", ["File", "SHA-256", "Uploaded", "Size (bytes)", "Linked transactions", "Note"],
+           [[d["name"], d["sha256"], d["uploaded_at"], d["size"], len(d["links"]), d.get("note", "")]
+            for d in store.documents().values()], widths={2: 66})
+
+    _sheet(wb, "Change log", ["When", "Action", "Details"],
+           [[a["at"], a["action"], json.dumps({k: v for k, v in a.items() if k not in ("at", "action")})[:30000]]
+            for a in store.audit()], widths={3: 120})
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def pdf(store: Store, fx, year: int) -> bytes:
+    from weasyprint import HTML
+    snap = services.snapshot(store, fx)
+    g = {x["year"]: x for x in services.gains_by_year(snap)}.get(year)
+    disp = services.dispositions(snap, year)
+    inc = services.income(snap, fx, year)
+    ystat = store.years().get(str(year), {})
+    e = html.escape
+    m = lambda v: f"{v:,.2f}"
+    rows = "".join(
+        f"<tr><td>{e(s)}</td><td>{d.trade_date}</td><td>{d.settle_date}</td><td class=n>{d.qty.normalize():f}</td>"
+        f"<td class=n>{m(d.proceeds)}</td><td class=n>{m(d.acb)}</td><td class=n>{m(d.outlays)}</td>"
+        f"<td class=n>{m(d.denied_loss) if d.denied_loss else ''}</td><td class=n><b>{m(d.gain)}</b></td>"
+        f"<td>{'s.47(3)' if d.designated_47_3 else ''}</td></tr>" for s, d in disp)
+    divs = "".join(f"<tr><td>{e(l.symbol)}</td><td>{e(l.dividend_type)}</td><td class=n>{m(l.gross_cad)}</td>"
+                   f"<td class=n>{m(l.withheld_cad)}</td></tr>" for l in inc)
+    notes = "".join(f"<li>{e(n)}</li>" for n in method_notes(snap, year))
+    tot = (f"<tr class=t><td colspan=4>Total</td><td class=n>{m(g['proceeds'])}</td><td class=n>{m(g['acb'])}</td>"
+           f"<td class=n>{m(g['outlays'])}</td><td class=n>{m(g['denied'])}</td><td class=n><b>{m(g['gain'])}</b></td>"
+           "<td></td></tr>") if g else ""
+    doc = f"""<html><head><style>
+      @page {{ size: letter landscape; margin: 14mm; @bottom-right {{ content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #666 }} }}
+      body {{ font-family: sans-serif; font-size: 9pt; color: #111 }}
+      h1 {{ font-size: 15pt; margin: 0 }} h2 {{ font-size: 11pt; margin: 14px 0 4px }}
+      .muted {{ color: #555 }} table {{ border-collapse: collapse; width: 100% }}
+      th, td {{ border-bottom: 1px solid #ddd; padding: 3px 5px; text-align: left }} th {{ background: #eef2f8 }}
+      td.n, th.n {{ text-align: right; font-variant-numeric: tabular-nums }} tr.t td {{ font-weight: bold; border-top: 2px solid #333 }}
+      .kpis {{ display: flex; gap: 10px }} .kpi {{ border: 1px solid #ddd; border-radius: 6px; padding: 6px 10px }}
+      .kpi b {{ display: block; font-size: 13pt }}
+    </style></head><body>
+    {'<div style="background:#6250d6;color:#fff;padding:4px 8px;font-weight:bold;margin-bottom:6px">DEMO — fictional companies and numbers</div>' if store.is_demo else ''}
+    <h1>Capital gains summary — tax year {year}</h1>
+    <div class=muted>Prepared {datetime.now():%Y-%m-%d} · Province: {e(snap.settings['province'])} · Status: {e(ystat.get('status', 'Not started'))}</div>
+    <div class=kpis style="margin-top:10px">
+      <div class=kpi>Net capital gain (CAD)<b>{m(g['gain']) if g else '0.00'}</b></div>
+      <div class=kpi>Taxable ({Decimal(str(snap.settings['inclusion_rate'])):.0%})<b>{m(g['taxable']) if g else '0.00'}</b></div>
+      <div class=kpi>Dispositions<b>{g['sales'] if g else 0}</b></div>
+      <div class=kpi>Superficial losses denied<b>{m(g['denied']) if g else '0.00'}</b></div>
+    </div>
+    <h2>Dispositions (Schedule 3 / Schedule G)</h2>
+    <table><tr><th>Security</th><th>Trade date</th><th>Settled</th><th class=n>Shares</th><th class=n>Proceeds</th>
+      <th class=n>ACB</th><th class=n>Outlays</th><th class=n>Superficial denied</th><th class=n>Gain/(loss)</th><th></th></tr>{rows}{tot}</table>
+    <h2>Dividend income and foreign tax (CAD)</h2>
+    <table><tr><th>Security</th><th>Type</th><th class=n>Gross</th><th class=n>Foreign tax withheld</th></tr>{divs or '<tr><td colspan=4>None</td></tr>'}</table>
+    <p class=muted>Only dividends recorded in this tool (imported broker files). Report dividend income from your T5 / RL-3 / 1042-S slips, which also cover accounts not imported here.</p>
+    <h2>Method</h2><ul>{notes}</ul>
+    {'<h2>Notes</h2><p>' + e(ystat['notes']) + '</p>' if ystat.get('notes') else ''}
+    <p class=muted>Full detail (ACB ledger with FX rates, every transaction, document index, change log) is in the accompanying Excel workbook.</p>
+    </body></html>"""
+    return HTML(string=doc).write_pdf()
+
+
+def package(store: Store, fx, year: int) -> bytes:
+    snap = services.snapshot(store, fx)
+    year_sources = {t.source for t in snap.txns if t.date.year <= year}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(f"ACB_{year}.xlsx", excel(store, fx, year))
+        z.writestr(f"ACB_{year}_summary.pdf", pdf(store, fx, year))
+        z.write(store.journal_path, "data/journal.csv")
+        if (store.root / "audit.jsonl").exists():
+            z.write(store.root / "audit.jsonl", "data/audit.jsonl")
+        index = []
+        for d in store.documents().values():
+            if set(d["links"]) & year_sources or not d["links"]:
+                z.write(store.root / "documents" / d["stored"], f"documents/{d['stored']}")
+                index.append(f"{d['stored']}\tsha256={d['sha256']}\tuploaded={d['uploaded_at']}\tlinks={len(d['links'])}")
+        z.writestr("documents/INDEX.txt", "\n".join(index) + "\n")
+        z.writestr("README.txt", ("DEMO PACKAGE: FICTIONAL DATA\n\n" if store.is_demo else "") + (
+            f"Audit package for tax year {year}, generated {datetime.now():%Y-%m-%d %H:%M}.\n\n"
+            f"ACB_{year}.xlsx          summary, sales (Schedule 3/G), full ACB ledger with FX rates and dates,\n"
+            "                        dividends, transactions, document index, change log\n"
+            f"ACB_{year}_summary.pdf   one-page summary for the return\n"
+            "data/journal.csv        every transaction (source of truth)\n"
+            "data/audit.jsonl        every change made, with before/after values\n"
+            "documents/              original broker files, unchanged (SHA-256 in INDEX.txt)\n"))
+    return buf.getvalue()

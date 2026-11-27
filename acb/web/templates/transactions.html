@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row"><h1>Transactions</h1><span class="spacer"></span>
+  <button class="primary" onclick="openTxn()">+ Add transaction</button></div>
+<p class="sub">Every change is recorded in the <a href="/history">change log</a> with before/after values and your reason.</p>
+
+<form class="filters" method="get">
+  <select name="year"><option value="">All years</option>{% for y in years %}<option {{ "selected" if f.year == y }}>{{ y }}</option>{% endfor %}</select>
+  <select name="symbol"><option value="">All securities</option>{% for s in symbols %}<option {{ "selected" if f.symbol == s }}>{{ s }}</option>{% endfor %}</select>
+  <select name="kind"><option value="">All types</option>{% for k in KINDS %}<option {{ "selected" if f.kind == k }}>{{ k }}</option>{% endfor %}</select>
+  <label><input type="checkbox" name="undocumented" value="1" {{ "checked" if f.undocumented }}> No document</label>
+  <label><input type="checkbox" name="stc" value="1" {{ "checked" if f.stc }}> Sell-to-cover only</label>
+  <input name="q" value="{{ f.q }}" placeholder="Search notes / account">
+  <button>Filter</button> <a href="/transactions">Reset</a>
+  <span class="spacer"></span><span class="muted">{{ txns|length }} shown</span>
+</form>
+
+<div class="tablewrap"><table>
+  <tr><th>Date</th><th>Type</th><th>Symbol</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Fees</th>
+    <th class="n">Amount</th><th>Cur.</th><th>Account</th><th>Note</th><th>Docs</th><th></th></tr>
+  {% for t in txns %}
+  <tr><td>{{ t.date }}</td><td>{{ t.kind.value }}{% if t.superficial %} <span class="pill info" title="Superficial loss flag">SL</span>{% endif %}
+    {% if t.source in stc_sell %}<div><span class="pill info" title="Shares sold to pay the tax on the vest of {{ stc_sell[t.source] }}">Sell-to-cover · vest {{ stc_sell[t.source] }}</span></div>{% endif %}
+    {% if t.kind.value == "VEST" and t.sell_to_cover_qty %}<div><span class="pill gray">{{ t.sell_to_cover_qty|qty }} sold to cover</span></div>{% endif %}</td>
+    <td>{{ t.symbol }}</td><td class="n">{{ t.qty|qty if t.qty else "" }}</td><td class="n">{{ t.price|money if t.price else "" }}</td>
+    <td class="n">{{ t.fees|money if t.fees else "" }}</td><td class="n">{{ t.amount|money if t.amount else "" }}</td>
+    <td>{{ t.currency }}</td><td>{{ t.account }}</td><td style="max-width:340px; font-size:12px">{{ t.note }}</td>
+    <td>{% for d in linked.get(t.source, []) %}<a href="/documents/{{ d.sha256 }}" target="_blank" title="{{ d.name }}">📄</a>{% else %}<span class="muted">—</span>{% endfor %}</td>
+    <td><button class="small" onclick="openTxn({{ t.source|tojson|forceescape }})">Edit</button></td></tr>
+  {% else %}<tr><td colspan="12" class="muted">No transactions match.</td></tr>{% endfor %}
+</table></div>
+
+<p class="muted" style="font-size:12px">To attach a supporting document (broker confirmation, statement, screenshot): upload it on the <a href="/import">Import</a> page, then <b>Edit</b> the transaction, pick it under "Supporting document" and Save. Files are stored unchanged with a SHA-256 fingerprint.</p>
+{% include "_txn_dialog.html" %}
+{% endblock %}

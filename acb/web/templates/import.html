@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Import</h1>
+<p class="sub">Drop broker exports, PDFs or screenshots. Every file is stored unchanged as evidence; nothing is added to your
+  transactions until you review and accept it.</p>
+
+<div id="dropzone" class="dropzone">
+  <div style="font-size:16px"><b>Drop files here</b> or click to choose</div>
+  <div class="muted" style="margin-top:6px">
+    CSV: Schwab brokerage · Schwab Equity Awards · AdjustedCostBase.ca &nbsp;·&nbsp; PDF: text-based statements/confirmations
+    &nbsp;·&nbsp; Images: stored as supporting documents (OCR not enabled)</div>
+  <input type="file" id="fileinput" multiple hidden accept=".csv,.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic">
+</div>
+<div class="row" style="margin-top:8px"><label class="muted">Default symbol for PDFs without a ticker:
+  <input id="defsym" placeholder="XYZ" size="8"></label></div>
+
+<h2>Prefer typing it in?</h2>
+<p><button class="primary" onclick="openTxn()">+ Add a transaction manually</button>
+  <span class="muted">with hints for each type (buy, sell, RSU vest, ESPP, dividend, DRIP, split, return of capital…)</span></p>
+
+<h2>Import history</h2>
+<div class="tablewrap"><table>
+  <tr><th>When</th><th>File</th><th>Detected as</th><th>Status</th><th class="n">Proposed</th><th class="n">Added</th><th>Notes</th></tr>
+  {% for i in imports %}<tr>
+    <td>{{ i.created[:16].replace("T", " ") }}</td>
+    <td><a href="/documents/{{ i.doc }}" target="_blank">{{ i.filename }}</a></td>
+    <td>{{ i.format }}</td>
+    <td>{% if i.status == "staged" %}<a class="btn small primary" href="/import/{{ i.id }}">Review</a>
+        {% elif i.status == "accepted" %}<span class="pill ok">Accepted</span>{% else %}<span class="pill gray">{{ i.status }}</span>{% endif %}</td>
+    <td class="n">{{ i.proposed }}</td><td class="n">{{ i.added|length }}</td>
+    <td style="font-size:12px">{{ (i.warnings or [])|join(" ") }}</td></tr>
+  {% else %}<tr><td colspan="7" class="muted">Nothing imported yet.</td></tr>{% endfor %}
+</table></div>
+{% include "_txn_dialog.html" %}
+{% endblock %}
