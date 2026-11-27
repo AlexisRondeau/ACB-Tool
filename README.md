@@ -94,6 +94,15 @@ broker exports start. Use the site's balance on a given date as an `OPENING` row
 python -m pytest
 ```
 
+## Privacy when contributing
+
+Your data lives in `data/` (and `private_samples/`, `demo-data/`), which git ignores. After cloning, enable the
+safety hook that refuses commits containing private files:
+
+```bash
+git config core.hooksPath scripts/git-hooks
+```
+
 ## Support
 
 If this tool saves you time (or an accountant's bill), you can support its development:

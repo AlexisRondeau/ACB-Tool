@@ -1,0 +1,10 @@
+#!/bin/sh
+# Block commits that would include private data (financial files, documents, journals).
+# Install once per clone:  git config core.hooksPath scripts/git-hooks
+bad=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^(data|demo-data|private_samples)/|(^|/)(journal\.csv|audit\.jsonl|settings\.toml|documents\.json)$|AdjustedCostBase\.ca\..*\.csv$|(EquityAwardsCenter|Individual_XXX[0-9]+)_Transactions_[0-9-]+\.csv$' | grep -v '^tests/fixtures/')
+if [ -n "$bad" ]; then
+  echo "pre-commit: refusing to commit private files:" >&2
+  echo "$bad" | sed 's/^/  /' >&2
+  echo "Unstage them (git restore --staged <file>). Private data belongs in data/ or private_samples/, which are git-ignored." >&2
+  exit 1
+fi
