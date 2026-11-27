@@ -90,7 +90,7 @@ def excel(store: Store, fx, year: int) -> bytes:
         ("Number of dispositions", gby["sales"] if gby else 0),
         ("Proceeds of disposition (CAD)", gby["proceeds"] if gby else ZERO),
         ("Adjusted cost base (CAD)", gby["acb"] if gby else ZERO),
-        ("Outlays and expenses (CAD)", gby["outlays"] if gby else ZERO),
+        ("Outlays and expenses: selling fees (CAD)", gby["outlays"] if gby else ZERO),
         ("Net capital gain / (loss) (CAD)", gby["gain"] if gby else ZERO),
         ("Superficial losses denied (added to ACB)", gby["denied"] if gby else ZERO),
         ("Taxable capital gain (CAD)", gby["taxable"] if gby else ZERO),
@@ -123,7 +123,7 @@ def excel(store: Store, fx, year: int) -> bytes:
 
     disp = services.dispositions(snap, year)
     _sheet(wb, "Sales (Sched 3-G)",
-           ["Security", "Shares", "Trade date", "Settlement date", "Proceeds", "ACB", "Outlays", "Gain/(loss) before SL",
+           ["Security", "Shares", "Trade date", "Settlement date", "Proceeds", "ACB", "Outlays (selling fees)", "Gain/(loss) before SL",
             "Superficial loss denied", "Reported gain/(loss)", "s.47(3) designated", "Type", "Notes"],
            [[s, d.qty, d.trade_date, d.settle_date, d.proceeds, d.acb, d.outlays, d.raw_gain, d.denied_loss, d.gain,
              "yes" if d.designated_47_3 else "", d.kind, " | ".join(d.warnings)] for s, d in disp],
@@ -214,7 +214,7 @@ def pdf(store: Store, fx, year: int) -> bytes:
     </div>
     <h2>Dispositions (Schedule 3 / Schedule G)</h2>
     <table><tr><th>Security</th><th>Trade date</th><th>Settled</th><th class=n>Shares</th><th class=n>Proceeds</th>
-      <th class=n>ACB</th><th class=n>Outlays</th><th class=n>Superficial denied</th><th class=n>Gain/(loss)</th><th></th></tr>{rows}{tot}</table>
+      <th class=n>ACB</th><th class=n>Outlays (selling fees)</th><th class=n>Superficial denied</th><th class=n>Gain/(loss)</th><th></th></tr>{rows}{tot}</table>
     <h2>Dividend income and foreign tax (CAD)</h2>
     <table><tr><th>Security</th><th>Type</th><th class=n>Gross</th><th class=n>Foreign tax withheld</th></tr>{divs or '<tr><td colspan=4>None</td></tr>'}</table>
     <p class=muted>Only dividends recorded in this tool (imported broker files). Report dividend income from your T5 / RL-3 / 1042-S slips, which also cover accounts not imported here.</p>

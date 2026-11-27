@@ -78,14 +78,31 @@ def income(snap: Snapshot, fx, year: int):
 
 
 def series(snap: Snapshot) -> dict[str, list[dict]]:
-    """Per security: one point per ledger event (step line): shares and ACB/share after the event."""
+    """Per security: one point per day with ledger activity (step line): shares and ACB/share at the end of
+    that day, plus a plain-language list of what happened (for the chart tooltips)."""
+    from .events import events as build_events
+
+    happened: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for e in build_events(snap):
+        if e.kind == "transfer" or (not e.shares_delta and not e.acb_delta):
+            continue                                  # no effect on the charts (e.g. a cash dividend)
+        head = e.title
+        if e.shares_delta:
+            head += f": {'+' if e.shares_delta > 0 else '−'}{abs(e.shares_delta).normalize():f} shares"
+        detail = e.summary
+        if e.gain is not None and e.gain.quantize(Decimal("0.01")) != 0:
+            detail += f" · {'gain' if e.gain > 0 else 'loss'} C${abs(e.gain):,.2f}"
+        if e.notes:
+            detail += " · denied superficial loss added to ACB"
+        happened[(e.symbol, e.date.isoformat())].append({"head": head, "detail": detail})
     out = {}
     for sym, r in snap.results.items():
         pts = []
         for row in r.ledger:
-            p = {"date": row.txn.date.isoformat(), "shares": float(row.shares_after),
-                 "acb_per_share": float(row.acb_per_share), "acb": float(row.acb_after), "event": row.txn.kind.value}
-            if pts and pts[-1]["date"] == p["date"]:
+            d = row.txn.date.isoformat()
+            p = {"date": d, "shares": float(row.shares_after), "acb_per_share": float(row.acb_per_share),
+                 "acb": float(row.acb_after), "events": happened.get((sym, d), [])}
+            if pts and pts[-1]["date"] == d:
                 pts[-1] = p          # keep the end-of-day state
             else:
                 pts.append(p)
