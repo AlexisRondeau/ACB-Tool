@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Compare with AdjustedCostBase.ca</h1>
+<p class="sub">Your AdjustedCostBase.ca rows (left) next to this tool's events (right), newest first, with running shares and
+  ACB for both. Uses the newest stored export of each security:
+  {% for f in files %}<code>{{ f }}</code>{{ ", " if not loop.last }}{% else %}<b>none found</b>{% endfor %}.
+  To update, upload new exports on the <a href="/import">Import</a> page (they're stored, nothing is imported twice).</p>
+
+{% if not files %}
+<div class="card">No AdjustedCostBase.ca export is stored yet. Export each security from the site (CSV) and drop the files on the <a href="/import">Import</a> page; then discard the import if you only want to compare.</div>
+{% else %}
+<div class="hint-box">
+  <b>How to read it.</b> The two sides record the same things differently:
+  <ul style="margin:4px 0 0 18px; padding:0">
+    <li>AdjustedCostBase.ca often uses settlement or deposit dates; the tool uses trade and vest dates. A share difference that disappears within a few days is marked <span class="pill gray">timing</span> and is normal.</li>
+    <li>A vest is one line here (all grants + the sell-to-cover sale) but several rows there (a Buy in the main security, a Buy/Sell pair in a separate "sell-to-cover" security).</li>
+    <li>Small ACB differences come from the exchange rate date (trade vs settlement). <span class="pill warn">ACB jump</span> marks a change of more than C$25 in the difference; <span class="pill error">shares</span> marks a share count that stays different.</li>
+  </ul>
+</div>
+<div class="filters" style="margin-top:8px">
+  {% if only %}<a class="btn" href="/compare">Show all dates</a>{% else %}<a class="btn" href="/compare?only=1">Only show differences</a>{% endif %}
+</div>
+
+<div class="tablewrap"><table style="font-size:13px">
+  <tr><th>Date</th><th>AdjustedCostBase.ca</th><th>This tool</th>
+    <th class="n">Shares (theirs / ours)</th><th class="n">ACB theirs</th><th class="n">ACB ours</th><th class="n">ACB diff</th><th></th></tr>
+  {% for r in rows %}
+  <tr>
+    <td style="white-space:nowrap">{{ r.date }}</td>
+    <td>{% for t in r.theirs %}<div><b>{{ t.type }}</b> {{ t.shares if t.type in ("Buy", "Sell", "Reinvested Dividend") else "" }} <span class="muted">{{ t.security }}</span>
+        {% if t.amount %}· C${{ t.amount|money }}{% endif %}{% if t.memo %} <span class="muted">· {{ t.memo }}</span>{% endif %}</div>{% else %}<span class="muted">—</span>{% endfor %}</td>
+    <td>{% for e in r.ours %}<div><b>{{ e.title }}</b> <span class="muted">{{ e.summary }}</span></div>{% else %}<span class="muted">—</span>{% endfor %}</td>
+    <td class="n">{{ r.their_shares|qty }} / {{ r.our_shares|qty }}</td>
+    <td class="n">{{ r.their_acb|money }}</td><td class="n">{{ r.our_acb|money }}</td>
+    <td class="n {{ 'muted' if r.flag == 'timing' else ('neg' if r.acb_diff < 0) }}" {% if r.flag == "timing" %}title="Temporary: one side records this event a day or two later"{% endif %}>{{ r.acb_diff|money }}</td>
+    <td>{% if r.flag == "timing" %}<span class="pill gray">timing</span>{% elif r.flag == "shares" %}<span class="pill error">shares</span>{% elif r.flag == "acb" %}<span class="pill warn">ACB jump</span>{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="8" class="muted">Nothing to show.</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+{% endblock %}

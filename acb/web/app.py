@@ -26,6 +26,7 @@ from .. import journal
 from ..engine import link_sell_to_cover
 from ..fx import BankOfCanadaFx
 from ..models import Kind
+from . import events as events_mod
 from . import export, services
 from .store import IMAGE_EXT, YEAR_STATUSES, Store
 
@@ -97,7 +98,10 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
 
     @app.get("/transactions", response_class=HTMLResponse)
     def transactions(request: Request, year: int | None = None, symbol: str = "", kind: str = "",
-                     undocumented: int = 0, q: str = "", stc: int = 0):
+                     undocumented: int = 0, q: str = "", stc: int = 0, view: str = "events",
+                     transfers: int = 0, ev: str = ""):
+        if view != "rows":
+            return events_page(request, year, symbol, q, stc, transfers, ev)
         txns = sorted(store.txns(), key=lambda t: (t.date, t.symbol), reverse=True)
         # Which sales are sell-to-cover, and of which vest (same matching the calculations use).
         matched = store.txns()
@@ -127,6 +131,45 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                     f={"year": year, "symbol": symbol, "kind": kind, "undocumented": undocumented, "q": q, "stc": stc},
                     stc_sell=stc_sell,
                     docs=sorted(store.documents().values(), key=lambda d: d["uploaded_at"], reverse=True))
+
+    def events_page(request, year, symbol, q, stc, transfers, ev_kind):
+        snap = services.snapshot(store, fx)
+        evs = events_mod.events(snap)
+        all_years = sorted({e.date.year for e in evs}, reverse=True)
+        if not transfers:
+            evs = [e for e in evs if e.kind != "transfer"]
+        if year:
+            evs = [e for e in evs if e.date.year == year]
+        if symbol:
+            evs = [e for e in evs if e.symbol == symbol.upper()]
+        if stc:
+            evs = [e for e in evs if e.stc]
+        if ev_kind:
+            evs = [e for e in evs if e.kind == ev_kind]
+        if q:
+            ql = q.lower()
+            evs = [e for e in evs if ql in (e.title + e.summary + " ".join(e.accounts)
+                                            + " ".join(t.note for t in e.children)).lower()]
+        evs.reverse()
+        docs = {}
+        for d in store.documents().values():
+            for src in d["links"]:
+                docs.setdefault(src, {})[d["sha256"]] = d
+        return page(request, "events.html", evs=evs, years=all_years,
+                    symbols=sorted({t.symbol for t in snap.txns}), evdocs=docs,
+                    f={"year": year, "symbol": symbol, "q": q, "stc": stc, "transfers": transfers, "ev": ev_kind},
+                    alldocs=sorted(store.documents().values(), key=lambda d: d["uploaded_at"], reverse=True))
+
+    @app.get("/compare", response_class=HTMLResponse)
+    def compare_page(request: Request, symbol: str = "", only: int = 0):
+        snap = services.snapshot(store, fx)
+        files = events_mod.latest_acbca_documents(store)
+        symbol = symbol.upper() or max(snap.results, key=lambda k: snap.results[k].shares, default="")
+        rows = events_mod.compare(snap, events_mod.events(snap), files, symbol) if files else []
+        if only:
+            rows = [r for r in rows if r.flag in ("shares", "acb")]
+        return page(request, "compare.html", rows=list(reversed(rows)), files=[p.name.split("-", 1)[1] for p in files],
+                    symbol=symbol.upper(), only=only)
 
     @app.get("/import", response_class=HTMLResponse)
     def import_page(request: Request):

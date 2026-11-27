@@ -1,5 +1,7 @@
 # ACB Tracker
 
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-support%20this%20project-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/alexisrondeau)
+
 Tracks the adjusted cost base (ACB) and capital gains of shares in Canadian **non-registered** accounts,
 following federal and Quebec rules: average cost in CAD, Bank of Canada FX, RSU vests (sell-to-cover or
 net withholding), ESPP, dividends and foreign withholding, superficial losses, ROC, splits.
@@ -91,3 +93,8 @@ broker exports start. Use the site's balance on a given date as an `OPENING` row
 ```bash
 python -m pytest
 ```
+
+## Support
+
+If this tool saves you time (or an accountant's bill), you can support its development:
+**[☕ Buy me a coffee](https://buymeacoffee.com/alexisrondeau)**. Thank you!

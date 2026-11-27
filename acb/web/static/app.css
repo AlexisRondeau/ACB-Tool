@@ -89,3 +89,6 @@ td input { width: 100%; min-width: 70px; padding: 3px 5px; }
 details summary { cursor: pointer; color: var(--accent); font-size: 13px; margin-top: 6px; }
 .demo-banner { background: #6250d6; color: #fff; text-align: center; font-weight: 600; padding: 6px 12px; font-size: 13px; letter-spacing: .02em; }
 @media (prefers-color-scheme: dark) { .demo-banner { background: #9085e9; color: #121211; } }
+
+footer .support { display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 14px; background: #ffdd00; color: #0b0b0b; font-weight: 600; }
+footer .support:hover { text-decoration: none; filter: brightness(.95); }

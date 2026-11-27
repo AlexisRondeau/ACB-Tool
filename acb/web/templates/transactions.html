@@ -2,7 +2,7 @@
 {% block content %}
 <div class="row"><h1>Transactions</h1><span class="spacer"></span>
   <button class="primary" onclick="openTxn()">+ Add transaction</button></div>
-<p class="sub">Every change is recorded in the <a href="/history">change log</a> with before/after values and your reason.</p>
+<p class="sub"><a href="/transactions">← Back to the events view</a> · raw broker rows, one per line. Every change is recorded in the <a href="/history">change log</a> with before/after values and your reason.</p>
 
 <form class="filters" method="get">
   <select name="year"><option value="">All years</option>{% for y in years %}<option {{ "selected" if f.year == y }}>{{ y }}</option>{% endfor %}</select>

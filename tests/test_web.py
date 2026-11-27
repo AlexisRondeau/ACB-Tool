@@ -123,3 +123,14 @@ def test_embedded_json_cannot_break_out_of_script(client):
                                       "note": "</script><script>alert(1)</script>"}})
     html = c.get("/").text
     assert "</script><script>alert(1)" not in html
+
+
+def test_events_view_groups_a_vest_with_its_sell_to_cover(client):
+    c, data = client
+    for f in (EAC, BRK):
+        iid = upload(c, f)
+        c.post(f"/api/import/{iid}/accept", json={"rows": [r["row"] for r in staged(data, iid)["rows"] if r["include"]]})
+    html = c.get("/transactions?year=2025").text
+    assert "RSU vest" in html and "6 sold to cover" in html and "4 kept" in html
+    assert c.get("/transactions?view=rows").status_code == 200
+    assert c.get("/compare").status_code == 200   # no AdjustedCostBase.ca export stored: explains what to do
