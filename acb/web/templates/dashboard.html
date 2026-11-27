@@ -32,7 +32,7 @@
 
 <h2>Realized gains by tax year</h2>
 <div class="tablewrap"><table>
-  <tr><th>Year</th><th class="n">Sales</th><th class="n">Proceeds</th><th class="n">ACB</th><th class="n">Outlays</th>
+  <tr><th>Year</th><th class="n">Sales</th><th class="n">Proceeds</th><th class="n">ACB</th><th class="n" title="Commissions and fees paid to sell (Schedule 3: outlays and expenses)">Selling fees</th>
     <th class="n">Superficial denied</th><th class="n">Net gain/(loss)</th><th class="n">Taxable ({{ (settings.inclusion_rate|float * 100)|round|int }}%)</th>
     <th class="n">Est. tax @ {{ (settings.marginal_rate|float * 100)|round(2) }}%</th><th></th></tr>
   {% for g in gains %}

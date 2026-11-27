@@ -83,7 +83,7 @@ td input { width: 100%; min-width: 70px; padding: 3px 5px; }
 .chart .gridline { stroke: var(--grid); stroke-width: 1; } .chart .axis-label { fill: var(--muted); font-size: 11px; }
 .chart .line { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; }
 .chart .crosshair { stroke: var(--axis); stroke-width: 1; } .chart .dot { fill: var(--series-1); stroke: var(--surface); stroke-width: 2; }
-.tooltip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; display: none; }
+.tooltip { position: absolute; pointer-events: none; max-width: 380px; z-index: 3; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; display: none; }
 .tooltip .v { font-weight: 700; font-size: 14px; } .tooltip .k { color: var(--text-2); }
 .tooltip .key { display: inline-block; width: 12px; height: 2px; background: var(--series-1); vertical-align: middle; margin-right: 5px; }
 details summary { cursor: pointer; color: var(--accent); font-size: 13px; margin-top: 6px; }
@@ -92,3 +92,6 @@ details summary { cursor: pointer; color: var(--accent); font-size: 13px; margin
 
 footer .support { display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 14px; background: #ffdd00; color: #0b0b0b; font-weight: 600; }
 footer .support:hover { text-decoration: none; filter: brightness(.95); }
+.tooltip .was { color: var(--muted); font-weight: 400; font-size: 12px; }
+.tooltip .ev-head { font-weight: 600; margin-top: 6px; white-space: normal; }
+.tooltip .ev-detail { color: var(--text-2); white-space: normal; }

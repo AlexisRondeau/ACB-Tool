@@ -194,10 +194,15 @@ function stepChart(el, pts, key, label, fmt, axisFmt = fmt) {
     cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
     dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("visibility", "visible");
     tip.textContent = "";
-    const v = document.createElement("div"); v.className = "v"; v.textContent = fmt(p[key]);
-    const k = document.createElement("div"); k.className = "k"; const key_ = document.createElement("span"); key_.className = "key";
-    k.append(key_, document.createTextNode(`${label} · after ${p.event} on ${p.date}`));
-    tip.append(v, k); tip.style.display = "block";
+    const add = (cls, text) => { const d = document.createElement("div"); d.className = cls; d.textContent = text; tip.append(d); return d; };
+    const v = add("v", fmt(p[key]));
+    if (i > 0 && pts[i - 1][key] !== p[key]) {
+      const was = document.createElement("span"); was.className = "was"; was.textContent = `  (was ${fmt(pts[i - 1][key])})`; v.append(was);
+    }
+    const k = add("k", ""); const key_ = document.createElement("span"); key_.className = "key";
+    k.append(key_, document.createTextNode(`${label} · ${p.date}`));
+    for (const e of (p.events || [])) { add("ev-head", e.head); add("ev-detail", e.detail); }
+    tip.style.display = "block";
     const left = x / W * r.width; tip.style.left = Math.min(left + 12, r.width - tip.offsetWidth - 4) + "px"; tip.style.top = "6px";
   };
   hit.addEventListener("pointermove", e => show(e.clientX));
