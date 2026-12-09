@@ -121,7 +121,8 @@ function initReview() {
   const cols = ["date", "kind", "symbol", "qty", "price", "fees", "amount", "currency", "account", "note"];
   const tbody = $("tbody", tbl);
   const STATUS = { new: ["ok", "New"], already_imported: ["gray", "Already imported"],
-                   before_opening: ["gray", "Covered by history"], possible_duplicate: ["warn", "Possible duplicate"] };
+                   before_opening: ["gray", "Covered by history"], possible_duplicate: ["warn", "Possible duplicate"],
+                   deleted_before: ["gray", "Deleted earlier"] };
   rows.forEach((r, i) => {
     const tr = document.createElement("tr"); if (!r.include) tr.className = "skip";
     const c0 = document.createElement("td"); const cb = document.createElement("input");
@@ -140,12 +141,12 @@ function initReview() {
     const picked = [];
     for (const cb of $$("input[type=checkbox][data-i]", tbody)) {
       if (!cb.checked) continue;
-      const i = +cb.dataset.i, row = { ...rows[i].row };
+      const i = +cb.dataset.i, row = { ...rows[i].row, _status: rows[i].status };
       for (const inp of $$(`input[data-i="${i}"][data-col]`, tbody)) row[inp.dataset.col] = inp.value.trim();
       picked.push(row);
     }
     const j = await api("POST", location.pathname.replace("/import/", "/api/import/") + "/accept", { rows: picked });
-    toast(`${j.added} transaction(s) added`); setTimeout(() => (location.href = "/transactions"), 600);
+    toast(`${j.added} transaction(s) added` + (j.late_duplicates ? ` · ${j.late_duplicates} skipped (added meanwhile by another import)` : "")); setTimeout(() => (location.href = "/transactions"), 600);
   });
   $("#discard-btn")?.addEventListener("click", async () => {
     if (!confirm("Discard this import? The file stays stored as a document.")) return;

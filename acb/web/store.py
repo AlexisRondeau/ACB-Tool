@@ -133,6 +133,9 @@ class Store:
             raise KeyError(source)
         gone = next(t for t in txns if t.source == source)
         self._save(keep)
+        tomb = self.deleted() + [{"source": source, "fingerprint": list(journal.fingerprint(gone)),
+                                  "at": _now(), "reason": reason}]
+        self._write_json("deleted.json", tomb)
         self.log("txn.delete", source=source, before=journal.txn_to_row(gone), reason=reason)
 
     # ---------- documents (evidence) ----------
@@ -205,8 +208,7 @@ class Store:
             warnings.append(f"Unsupported file type {ext}; the file is stored as evidence only.")
             fmt = "other"
 
-        existing = self.txns()
-        rows = [self._classify(t, existing) for t in txns]
+        rows = self.classify(txns)
         rec = {"id": uuid.uuid4().hex[:10], "filename": _safe_name(filename), "doc": doc_hash, "format": fmt,
                "created": _now(), "status": "staged", "warnings": warnings, "text": text[:200000],
                "rows": rows, "added": [], "skipped": 0}
@@ -217,27 +219,88 @@ class Store:
         self.log("import.stage", id=rec["id"], filename=filename, format=fmt, proposed=len(rows))
         return rec
 
-    def _classify(self, t: Txn, existing: list[Txn]) -> dict:
-        row = journal.txn_to_row(t)
-        status, why = "new", ""
-        cover = [x.date for x in existing if x.kind == Kind.OPENING and x.symbol == t.symbol]
-        lock = self.locks().get(t.symbol)
-        if lock:
-            cover.append(date.fromisoformat(lock))
-        if t.source and any(x.source == t.source for x in existing):
-            status, why = "already_imported", "Same row already in the journal (re-import)."
-        elif cover and t.date <= max(cover) and t.kind != Kind.OPENING:
-            status, why = "before_opening", (f"{t.symbol} history up to {max(cover)} is already in the journal "
-                                             "(opening balance or earlier ledger): skipped to avoid double counting.")
-        else:
-            fam = lambda k: "ACQ" if k in (Kind.BUY, Kind.VEST, Kind.ESPP, Kind.DRIP) else k.value
-            for x in existing:
-                if (x.symbol == t.symbol and fam(x.kind) == fam(t.kind) and x.qty == t.qty
-                        and abs((x.date - t.date).days) <= 3 and (t.kind not in (Kind.DIVIDEND, Kind.WITHHOLDING)
-                                                                  or abs(x.amount - t.amount) < Decimal("0.02"))):
-                    status, why = "possible_duplicate", f"Looks like {x.date} {x.kind.value} {x.qty} ({x.source})."
-                    break
-        return {"row": row, "status": status, "why": why, "include": status == "new"}
+    def deleted(self) -> list[dict]:
+        return self._read_json("deleted.json", [])
+
+    def classify(self, txns: list[Txn], existing: list[Txn] | None = None) -> list[dict]:
+        """Decide, for each proposed row, whether it's already in the journal. Matching is one-to-one:
+        each existing transaction can account for at most one proposed row, so two genuinely identical
+        trades on the same day stay two while a re-imported copy is recognised.
+
+        Order: same id (re-import of the same file) > same content (same transaction from another
+        export, whatever its formatting) > before the covered history > deleted earlier > looks similar
+        (same kind of event, quantity, within 3 days: left for you to decide)."""
+        existing = self.txns() if existing is None else existing
+        by_source = {x.source: x for x in existing if x.source}
+        by_fp: dict[tuple, list[Txn]] = {}
+        for x in existing:
+            by_fp.setdefault(journal.fingerprint(x), []).append(x)
+        used: set[int] = set()
+        tomb_src = {d["source"] for d in self.deleted()}
+        tomb_fp: dict[tuple, int] = {}
+        for d in self.deleted():
+            fp = tuple(d["fingerprint"])
+            tomb_fp[fp] = tomb_fp.get(fp, 0) + 1
+        locks = self.locks()
+        out: list[dict | None] = [None] * len(txns)
+
+        def mark(i, status, why):
+            out[i] = {"row": journal.txn_to_row(txns[i]), "status": status, "why": why, "include": status == "new"}
+
+        for i, t in enumerate(txns):                              # 1) same id
+            x = by_source.get(t.source) if t.source else None
+            if x is not None and id(x) not in used:
+                used.add(id(x))
+                mark(i, "already_imported", "Already in your transactions (same row imported before).")
+        for i, t in enumerate(txns):                              # 2) same content
+            if out[i] is None:
+                x = next((c for c in by_fp.get(journal.fingerprint(t), []) if id(c) not in used), None)
+                if x is not None:
+                    used.add(id(x))
+                    mark(i, "already_imported", f"Already in your transactions ({x.date} {x.kind.value} "
+                                                f"{x.qty.normalize():f} {x.symbol}, from {x.account or 'an earlier import'}).")
+        for i, t in enumerate(txns):                              # 3) covered history / opening balance
+            if out[i] is None and t.kind != Kind.OPENING:
+                cover = [x.date for x in existing if x.kind == Kind.OPENING and x.symbol == t.symbol]
+                if locks.get(t.symbol):
+                    cover.append(date.fromisoformat(locks[t.symbol]))
+                if cover and t.date <= max(cover):
+                    mark(i, "before_opening", f"{t.symbol} history up to {max(cover)} is already in your journal "
+                                              "(opening balance or earlier ledger): skipped to avoid double counting.")
+        for i, t in enumerate(txns):                              # 4) deleted earlier
+            if out[i] is None:
+                fp = journal.fingerprint(t)
+                if t.source in tomb_src or tomb_fp.get(fp, 0) > 0:
+                    if tomb_fp.get(fp, 0) > 0:
+                        tomb_fp[fp] -= 1
+                    mark(i, "deleted_before", "You deleted this transaction earlier (see the change log). "
+                                              "Tick it only if you want it back.")
+        fam = lambda k: "ACQ" if k in (Kind.BUY, Kind.VEST, Kind.ESPP, Kind.DRIP) else k.value
+        for i, t in enumerate(txns):                              # 5) similar
+            if out[i] is None:
+                x = next((c for c in existing if id(c) not in used and c.symbol == t.symbol
+                          and fam(c.kind) == fam(t.kind) and c.qty == t.qty and abs((c.date - t.date).days) <= 3
+                          and (t.kind not in (Kind.DIVIDEND, Kind.WITHHOLDING)
+                               or abs(c.amount - t.amount) < Decimal("0.02"))), None)
+                if x is not None:
+                    used.add(id(x))
+                    mark(i, "possible_duplicate", f"Looks like {x.date} {x.kind.value} {x.qty.normalize():f} "
+                                                  f"{x.symbol} already in your transactions ({x.account}). "
+                                                  "Tick only if it's a different transaction.")
+                else:
+                    mark(i, "new", "")
+        return out
+
+    def reclassify(self, import_id: str) -> dict:
+        """Re-check a waiting import against the journal as it is now (another import may have been
+        accepted since). The user's earlier ticks are replaced by the fresh decision."""
+        rec = self.staged(import_id)
+        if rec["status"] != "staged":
+            return rec
+        txns = [journal.row_to_txn(r["row"]) for r in rec["rows"]]
+        rec["rows"] = self.classify(txns)
+        self._write_json(f"staging/{import_id}.json", rec)
+        return rec
 
     def staged(self, import_id: str) -> dict:
         p = self.root / "staging" / f"{import_id}.json"
@@ -252,12 +315,24 @@ class Store:
             raise ValueError("This import was already processed.")
         txns = self.txns()
         have = {t.source for t in txns}
-        added = []
+        added, late_dupes = [], 0
+        cleaned = []
         for r in rows:
-            r = dict(r)
+            r = {k: v for k, v in dict(r).items() if not k.startswith("_")} | {"_status": r.get("_status", "new")}
             if not r.get("source"):
                 r["source"] = f"manual:{uuid.uuid4().hex[:12]}"
+            cleaned.append(r)
+        # Rows the user accepted as "new" are re-checked against the journal *now*: another import may
+        # have added them since this file was staged. Rows the user ticked despite a duplicate warning
+        # are an explicit override and are kept.
+        fresh = self.classify([journal.row_to_txn(r) for r in cleaned], txns)
+        for r, f in zip(cleaned, fresh):
+            status = r.pop("_status")
             if r["source"] in have:
+                late_dupes += status == "new"
+                continue
+            if status == "new" and f["status"] in ("already_imported", "before_opening"):
+                late_dupes += 1
                 continue
             t = journal.row_to_txn(r)
             txns.append(t)
@@ -266,7 +341,8 @@ class Store:
         self._save(txns)
         if added:
             self.link(rec["doc"], added)
-        rec.update(status="accepted", added=added, skipped=len(rec["rows"]) - len(added), accepted_at=_now())
+        rec.update(status="accepted", added=added, skipped=len(rec["rows"]) - len(added), accepted_at=_now(),
+                   late_duplicates=late_dupes)
         self._write_json(f"staging/{import_id}.json", rec)
         self._save_import({k: v for k, v in rec.items() if k not in ("rows", "text")} | {"proposed": len(rec["rows"])})
         self.log("import.accept", id=import_id, filename=rec["filename"], added=added)

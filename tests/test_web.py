@@ -134,3 +134,82 @@ def test_events_view_groups_a_vest_with_its_sell_to_cover(client):
     assert "RSU vest" in html and "6 sold to cover" in html and "4 kept" in html
     assert c.get("/transactions?view=rows").status_code == 200
     assert c.get("/compare").status_code == 200   # no AdjustedCostBase.ca export stored: explains what to do
+
+
+# ---------------- duplicate protection when files overlap ----------------
+def _accept_new(c, data, iid):
+    rows = [{**r["row"], "_status": r["status"]} for r in staged(data, iid)["rows"] if r["include"]]
+    return c.post(f"/api/import/{iid}/accept", json={"rows": rows}).json()
+
+
+def _write(tmp_path, name, text):
+    p = tmp_path / name
+    p.write_text(text)
+    return p
+
+
+HDR = '"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount"\n'
+
+
+def test_overlapping_export_with_different_formatting_adds_only_new_rows(client, tmp_path):
+    c, data = client
+    first = _write(tmp_path, "Individual_XXX999_Transactions_A.csv", HDR +
+        '"03/02/2026","Sell","ACME","ACME CORP","10","$100.00","$0.05","$999.95"\n'
+        '"02/02/2026","Buy","ACME","ACME CORP","20","$90.00","$0.05","-$1800.05"\n')
+    assert _accept_new(c, data, upload(c, first))["added"] == 2
+    # Later export: overlaps, reformats amounts and the description, adds one new trade
+    later = _write(tmp_path, "Individual_XXX999_Transactions_B.csv", HDR +
+        '"04/01/2026","Sell","ACME","ACME CORPORATION","5","$110.00","$0.05","$549.95"\n'
+        '"03/02/2026","Sell","ACME","ACME CORPORATION","10","$100.0000","$0.05","$999.95"\n'
+        '"02/02/2026","Buy","ACME","ACME CORPORATION","20","$90.00","$0.05","-$1,800.05"\n')
+    rec = staged(data, upload(c, later))
+    status = {r["row"]["date"]: r["status"] for r in rec["rows"]}
+    assert status == {"2026-04-01": "new", "2026-03-02": "already_imported", "2026-02-02": "already_imported"}
+    assert _accept_new(c, data, rec["id"])["added"] == 1
+
+
+def test_two_identical_trades_on_the_same_day_stay_two(client, tmp_path):
+    c, data = client
+    row = '"06/17/2025","Sell","ACME","ACME CORP","6","$95.00","$0.05","$569.95"\n'
+    one = _write(tmp_path, "Individual_XXX999_Transactions_1.csv", HDR + row)
+    assert _accept_new(c, data, upload(c, one))["added"] == 1
+    two = _write(tmp_path, "Individual_XXX999_Transactions_2.csv", HDR + row.replace("ACME CORP", "ACME") + row)
+    statuses = sorted(r["status"] for r in staged(data, upload(c, two))["rows"])
+    assert statuses == ["already_imported", "new"]       # one matched, the second identical trade is new
+
+
+def test_two_overlapping_files_waiting_for_review_do_not_both_add(client, tmp_path):
+    c, data = client
+    body = '"03/02/2026","Sell","ACME","ACME CORP","10","$100.00","$0.05","$999.95"\n'
+    a = upload(c, _write(tmp_path, "Individual_XXX999_Transactions_X.csv", HDR + body))
+    b = upload(c, _write(tmp_path, "Individual_XXX999_Transactions_Y.csv", HDR + body.replace("CORP", "CORPORATION")))
+    assert _accept_new(c, data, a)["added"] == 1
+    # b was staged before a was accepted; accepting it now must not add the same sale again
+    rows = [{**r["row"], "_status": r["status"]} for r in staged(data, b)["rows"]]
+    j = c.post(f"/api/import/{b}/accept", json={"rows": rows}).json()
+    assert j["added"] == 0 and j["late_duplicates"] == 1
+    # and opening the review page re-checks it
+    c.get(f"/import/{b}")
+
+
+def test_deleted_transaction_is_not_proposed_again(client, tmp_path):
+    c, data = client
+    f = _write(tmp_path, "Individual_XXX999_Transactions_D.csv", HDR +
+               '"03/02/2026","Sell","ACME","ACME CORP","10","$100.00","$0.05","$999.95"\n')
+    _accept_new(c, data, upload(c, f))
+    src = json.loads((data / "documents.json").read_text())
+    source = next(iter(src.values()))["links"][0]
+    assert c.delete(f"/api/txns/{source}?reason=test").status_code == 200
+    rec = staged(data, upload(c, _write(tmp_path, "again.csv", f.read_text().replace("ACME CORP", "ACME"))))
+    assert rec["rows"][0]["status"] == "deleted_before" and not rec["rows"][0]["include"]
+
+
+def test_similar_rows_are_matched_one_to_one(client, tmp_path):
+    c, data = client
+    c.post("/api/txns", json={"row": {"date": "2026-03-02", "kind": "SELL", "symbol": "ACME", "qty": "10",
+                                      "price": "100", "currency": "USD"}})
+    f = _write(tmp_path, "Individual_XXX999_Transactions_S.csv", HDR +
+               '"03/03/2026","Sell","ACME","ACME CORP","10","$101.00","$0.05","$1009.95"\n'
+               '"03/04/2026","Sell","ACME","ACME CORP","10","$102.00","$0.05","$1019.95"\n')
+    statuses = sorted(r["status"] for r in staged(data, upload(c, f))["rows"])
+    assert statuses == ["new", "possible_duplicate"]   # one manual sale can't hide two imported sales

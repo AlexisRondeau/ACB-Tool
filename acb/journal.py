@@ -35,6 +35,16 @@ def txn_to_row(t: Txn) -> dict[str, str]:
     return {c: (t.date.isoformat() if c == "date" else _fmt(getattr(t, c))) for c in COLUMNS}
 
 
+def fingerprint(t: Txn) -> tuple:
+    """What a transaction *is*, independent of file formatting, notes, account labels or ids.
+
+    Two rows with the same fingerprint are the same transaction (or genuinely identical trades, which
+    callers handle by counting occurrences)."""
+    q = lambda v, places: str(Decimal(v).quantize(Decimal(1).scaleb(-places))) if v else "0"
+    return (t.kind.value, t.date.isoformat(), t.symbol.upper(), q(t.qty, 6), q(t.price, 4), q(t.fees, 2),
+            q(t.amount, 2), (t.currency or "CAD").upper())
+
+
 def read(path: Path | str) -> list[Txn]:
     path = Path(path)
     if not path.exists():
