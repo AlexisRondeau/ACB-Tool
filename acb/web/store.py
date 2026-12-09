@@ -372,6 +372,55 @@ class Store:
         self._write_json("locks.json", locks)
         self.log("lock.update", symbol=symbol, before=before, after=until)
 
+    # ---------- backup / restore (whole data folder as one zip) ----------
+    def backup_zip(self) -> bytes:
+        import io
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for p in sorted(self.root.rglob("*")):
+                rel = p.relative_to(self.root)
+                if p.is_file() and rel.parts[0] not in ("backup", "tmp"):
+                    z.write(p, str(rel))
+            z.writestr("ACB_BACKUP.txt", f"ACB Tracker backup made {_now()}. Restore it from Settings > Backup.\n")
+        meta = self._read_json("meta.json", {})
+        meta["last_backup"] = _now()
+        self._write_json("meta.json", meta)
+        self.log("backup.download", bytes=buf.tell())
+        return buf.getvalue()
+
+    def last_backup(self) -> str | None:
+        return self._read_json("meta.json", {}).get("last_backup")
+
+    def restore_zip(self, data: bytes) -> int:
+        """Replace all data with a backup made by backup_zip(). The current data is kept as a zip in backup/."""
+        import io
+        import shutil
+        import zipfile
+        try:
+            z = zipfile.ZipFile(io.BytesIO(data))
+        except zipfile.BadZipFile:
+            raise ValueError("This file is not an ACB Tracker backup (not a zip file).")
+        names = z.namelist()
+        if "journal.csv" not in names or "ACB_BACKUP.txt" not in names:
+            raise ValueError("This zip is not an ACB Tracker backup (journal.csv or ACB_BACKUP.txt missing).")
+        for n in names:                                     # refuse paths escaping the data folder
+            if n.startswith("/") or ".." in Path(n).parts:
+                raise ValueError(f"Unsafe path in backup: {n}")
+        safety = self.root / "backup"
+        safety.mkdir(exist_ok=True)
+        if self.journal_path.exists():
+            (safety / f"before-restore-{datetime.now():%Y%m%d-%H%M%S}.zip").write_bytes(self.backup_zip())
+        for p in list(self.root.iterdir()):
+            if p.name == "backup":
+                continue
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+        z.extractall(self.root)
+        for sub in ("staging", "documents"):
+            (self.root / sub).mkdir(exist_ok=True)
+        self.log("backup.restore", files=len(names))
+        return len(self.txns())
+
     # ---------- tax-year status ----------
     def years(self) -> dict:
         return self._read_json("years.json", {})

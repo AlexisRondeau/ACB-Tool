@@ -6,6 +6,7 @@ CRA accepts the Bank of Canada rate for the transaction day. On weekends/holiday
 from __future__ import annotations
 
 import json
+import sys
 import urllib.request
 from datetime import date, timedelta
 from decimal import Decimal
@@ -98,8 +99,12 @@ class BankOfCanadaFx(FxProvider):
     def _fetch(self, currency: str, start: date, end: date) -> None:
         url = VALET_URL.format(cur=currency, start=start.isoformat(), end=end.isoformat())
         try:
-            with urllib.request.urlopen(url, timeout=20) as resp:
-                data = json.load(resp)
+            if "pyodide" in sys.modules:          # browser edition: no sockets, use a (synchronous) browser request
+                from pyodide.http import open_url
+                data = json.load(open_url(url))
+            else:
+                with urllib.request.urlopen(url, timeout=20) as resp:
+                    data = json.load(resp)
         except Exception as exc:  # network errors, bad JSON
             raise FxError(f"Could not download {currency}/CAD rates from the Bank of Canada: {exc}") from exc
         series = self._cache.setdefault(currency, {})

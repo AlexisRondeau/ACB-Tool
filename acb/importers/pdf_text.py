@@ -34,7 +34,11 @@ NOT_TICKERS = {"USD", "CAD", "INC", "LTD", "CORP", "THE", "AND", "FOR", "TAX", "
 
 
 def extract_text(path: Path) -> str:
-    import pymupdf
+    try:
+        import pymupdf
+    except ImportError:                           # browser edition: pure-Python reader
+        from pypdf import PdfReader
+        return "\n".join((page.extract_text() or "") for page in PdfReader(str(path)).pages)
     with pymupdf.open(path) as doc:
         return "\n".join(page.get_text() for page in doc)
 

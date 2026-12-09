@@ -42,15 +42,9 @@
     {% else %}<p class="muted">Preview not available. <a href="/documents/{{ rec.doc }}" target="_blank">Open the original</a>.</p>{% endif %}
   </div>
 </div>
+<div id="review-doc" data-doc="{{ rec.doc }}" hidden></div>
 <script type="application/json" id="rows-json">{{ rows_json|safe }}</script>
 {% set docs = [doc] %}
 {% include "_txn_dialog.html" %}
 {% endblock %}
-{% block scripts %}<script>
-  // Manual entries made from this page are linked to this document by default.
-  document.addEventListener("DOMContentLoaded", () => {
-    const sel = document.querySelector('#txn-dialog select[name=doc]');
-    const orig = window.openTxn;
-    window.openTxn = async (...a) => { await orig(...a); if (sel) sel.value = {{ rec.doc|tojson }}; };
-  });
-</script>{% endblock %}
+

@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% if demo %}[DEMO] {% endif %}{% block title %}ACB Tracker{% endblock %}</title>
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232a78d6'/%3E%3Cpath d='M7 23l6-7 4 4 8-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 </head>
 <body>
-{% if demo %}<div class="demo-banner">DEMO MODE · fictional companies and numbers, safe to present · your real data is not loaded</div>{% endif %}
+{% if demo %}<div class="demo-banner">DEMO MODE · fictional companies and numbers, safe to present · your real data is not loaded
+  {% if BROWSER %}<button class="small" onclick="acbSetMode('mine')" style="margin-left:10px">Leave demo</button>{% endif %}</div>{% endif %}
 <header class="topbar">
   <a class="brand" href="/">ACB Tracker</a>
   <nav>
@@ -22,7 +24,7 @@
 <main>
 {% block content %}{% endblock %}
 </main>
-<footer class="muted">Runs locally · data stays in your <code>data/</code> folder · not tax advice: review with your accountant<br><a class="support" href="https://buymeacoffee.com/alexisrondeau" target="_blank" rel="noopener noreferrer">☕ Find this useful? Buy me a coffee</a></footer>
+<footer class="muted">{% if BROWSER %}Runs in your browser · your data never leaves this device · keep a backup (Settings){% else %}Runs locally · data stays in your <code>data/</code> folder{% endif %} · not tax advice: review with your accountant<br><a class="support" href="https://buymeacoffee.com/alexisrondeau" target="_blank" rel="noopener noreferrer">☕ Find this useful? Buy me a coffee</a></footer>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/static/app.js"></script>
 {% block scripts %}{% endblock %}

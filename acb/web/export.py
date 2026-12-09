@@ -173,8 +173,8 @@ def excel(store: Store, fx, year: int) -> bytes:
     return buf.getvalue()
 
 
-def pdf(store: Store, fx, year: int) -> bytes:
-    from weasyprint import HTML
+def summary_html(store: Store, fx, year: int, autoprint: bool = False) -> str:
+    """The one-page summary as HTML (converted to PDF by `pdf`, or printed by the browser edition)."""
     snap = services.snapshot(store, fx)
     g = {x["year"]: x for x in services.gains_by_year(snap)}.get(year)
     disp = services.dispositions(snap, year)
@@ -222,7 +222,15 @@ def pdf(store: Store, fx, year: int) -> bytes:
     {'<h2>Notes</h2><p>' + e(ystat['notes']) + '</p>' if ystat.get('notes') else ''}
     <p class=muted>Full detail (ACB ledger with FX rates, every transaction, document index, change log) is in the accompanying Excel workbook.</p>
     </body></html>"""
-    return HTML(string=doc).write_pdf()
+    if autoprint:
+        doc = doc.replace("</body>", "<script>window.addEventListener('load', () => setTimeout(() => window.print(), 300));"
+                                     "</script></body>")
+    return doc
+
+
+def pdf(store: Store, fx, year: int) -> bytes:
+    from weasyprint import HTML
+    return HTML(string=summary_html(store, fx, year)).write_pdf()
 
 
 def package(store: Store, fx, year: int) -> bytes:
@@ -231,7 +239,10 @@ def package(store: Store, fx, year: int) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(f"ACB_{year}.xlsx", excel(store, fx, year))
-        z.writestr(f"ACB_{year}_summary.pdf", pdf(store, fx, year))
+        try:
+            z.writestr(f"ACB_{year}_summary.pdf", pdf(store, fx, year))
+        except ImportError:                      # browser edition: no PDF engine, include the printable page
+            z.writestr(f"ACB_{year}_summary.html", summary_html(store, fx, year))
         z.write(store.journal_path, "data/journal.csv")
         if (store.root / "audit.jsonl").exists():
             z.write(store.root / "audit.jsonl", "data/audit.jsonl")
@@ -245,7 +256,7 @@ def package(store: Store, fx, year: int) -> bytes:
             f"Audit package for tax year {year}, generated {datetime.now():%Y-%m-%d %H:%M}.\n\n"
             f"ACB_{year}.xlsx          summary, sales (Schedule 3/G), full ACB ledger with FX rates and dates,\n"
             "                        dividends, transactions, document index, change log\n"
-            f"ACB_{year}_summary.pdf   one-page summary for the return\n"
+            f"ACB_{year}_summary.pdf   one-page summary for the return (.html in the browser edition)\n"
             "data/journal.csv        every transaction (source of truth)\n"
             "data/audit.jsonl        every change made, with before/after values\n"
             "documents/              original broker files, unchanged (SHA-256 in INDEX.txt)\n"))

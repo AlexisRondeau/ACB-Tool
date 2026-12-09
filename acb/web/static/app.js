@@ -1,5 +1,11 @@
 // ACB Tracker front-end: plain JS, no build step.
 const $ = (s, el = document) => el.querySelector(s);
+// Navigation helpers: the same script runs from the local server and in the browser-only edition
+// (where pages are rendered in-browser and the address lives in location.hash).
+const inBrowserEdition = () => !!window.ACB_BROWSER;
+function acbPath() { return inBrowserEdition() ? (location.hash.slice(1) || "/").split("?")[0] : location.pathname; }
+function go(url) { if (inBrowserEdition()) window.acbGo(url); else location.href = url; }
+function reloadPage() { if (inBrowserEdition()) window.acbGo(null); else location.reload(); }
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
 function toast(msg, err = false) {
@@ -27,7 +33,7 @@ async function uploadFiles(files, symbol = "") {
     if (!r.ok) { toast(`${f.name}: ${j.error || r.status}`, true); continue; }
     last = j;
   }
-  if (files.length === 1 && last) location.href = last.url; else location.reload();
+  if (files.length === 1 && last) go(last.url); else reloadPage();
 }
 function initDropzone() {
   const dz = $("#dropzone"); if (!dz) return;
@@ -78,7 +84,8 @@ async function openTxn(source = null, preset = {}) {
   for (const f of FIELDS) { const el = form.elements[f]; if (el) { el.value = row[f] ?? ""; form.dataset["orig_" + f] = el.value.trim(); } }
   form.elements.superficial.checked = String(row.superficial || "") === "yes";
   form.dataset.orig_superficial = form.elements.superficial.checked ? "yes" : "";
-  if (form.elements.doc) form.elements.doc.value = "";
+  // On a review page, manual entries are linked to the document being reviewed by default.
+  if (form.elements.doc) form.elements.doc.value = (!source && $("#review-doc")?.dataset.doc) || "";
   form.elements.reason.value = "";
   showHint(); d.showModal();
 }
@@ -96,7 +103,7 @@ async function saveTxn(ev) {
                       (form.dataset.orig_superficial ?? "") === row.superficial;
     if (unchanged && doc) {
       await api("POST", "/api/link", { doc, sources: [source] });
-      txnDialog().close(); toast("Document linked"); return setTimeout(() => location.reload(), 300);
+      txnDialog().close(); toast("Document linked"); return setTimeout(() => reloadPage(), 300);
     }
     if (!reason) return toast("Please give a reason for the change (kept in the change log)", true);
     await api("PUT", "/api/txns/" + encodeURIComponent(source), { row, reason });
@@ -104,14 +111,14 @@ async function saveTxn(ev) {
   } else {
     await api("POST", "/api/txns", { row, reason: reason || "manual entry", doc: form.elements.doc?.value || "" });
   }
-  txnDialog().close(); toast("Saved"); setTimeout(() => location.reload(), 300);
+  txnDialog().close(); toast("Saved"); setTimeout(() => reloadPage(), 300);
 }
 async function deleteTxn() {
   const source = $("#txn-dialog form").dataset.source;
   const reason = prompt("Why delete this transaction? (kept in the change log)");
   if (!reason) return;
   await api("DELETE", "/api/txns/" + encodeURIComponent(source) + "?reason=" + encodeURIComponent(reason));
-  txnDialog().close(); toast("Deleted"); setTimeout(() => location.reload(), 300);
+  txnDialog().close(); toast("Deleted"); setTimeout(() => reloadPage(), 300);
 }
 
 /* ---------------- import review ---------------- */
@@ -145,12 +152,12 @@ function initReview() {
       for (const inp of $$(`input[data-i="${i}"][data-col]`, tbody)) row[inp.dataset.col] = inp.value.trim();
       picked.push(row);
     }
-    const j = await api("POST", location.pathname.replace("/import/", "/api/import/") + "/accept", { rows: picked });
-    toast(`${j.added} transaction(s) added` + (j.late_duplicates ? ` · ${j.late_duplicates} skipped (added meanwhile by another import)` : "")); setTimeout(() => (location.href = "/transactions"), 600);
+    const j = await api("POST", acbPath().replace("/import/", "/api/import/") + "/accept", { rows: picked });
+    toast(`${j.added} transaction(s) added` + (j.late_duplicates ? ` · ${j.late_duplicates} skipped (added meanwhile by another import)` : "")); setTimeout(() => go("/transactions"), 600);
   });
   $("#discard-btn")?.addEventListener("click", async () => {
     if (!confirm("Discard this import? The file stays stored as a document.")) return;
-    await api("POST", location.pathname.replace("/import/", "/api/import/") + "/discard"); location.href = "/import";
+    await api("POST", acbPath().replace("/import/", "/api/import/") + "/discard"); go("/import");
   });
 }
 
@@ -231,14 +238,24 @@ async function saveSettings(ev) {
     marginal_rate: f.marginal_rate.value, inclusion_rate: f.inclusion_rate.value, province: f.province.value });
   toast("Settings saved");
 }
+async function acbRestore(file) {
+  if (!file) return;
+  if (!confirm(`Replace all current data with the backup "${file.name}"? A copy of the current data is kept first.`)) return;
+  const r = await fetch("/api/restore", { method: "POST", body: file });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || "Restore failed", true);
+  toast(`Backup restored: ${j.transactions} transactions`); setTimeout(() => go("/"), 800);
+}
 async function saveLock(ev) {
   ev.preventDefault(); const f = ev.target;
-  await api("POST", "/api/locks", { symbol: f.symbol.value, until: f.until.value }); location.reload();
+  await api("POST", "/api/locks", { symbol: f.symbol.value, until: f.until.value }); reloadPage();
 }
 
-document.addEventListener("DOMContentLoaded", () => {
+window.acbInit = () => {
   initDropzone(); initReview(); initCharts();
   $("#txn-dialog form")?.addEventListener("submit", saveTxn);
   $("#txn-dialog form")?.elements.kind.addEventListener("change", showHint);
-  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(initCharts, 200); });
-});
+};
+document.addEventListener("DOMContentLoaded", () => window.acbInit());
+let resizeTimer;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(initCharts, 200); });
