@@ -178,12 +178,17 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.get("/import/{import_id}", response_class=HTMLResponse)
     def review(request: Request, import_id: str):
         try:
-            rec = store.staged(import_id)
+            rec = store.reclassify(import_id)   # re-check against the journal as it is now
         except KeyError:
             raise HTTPException(404)
         doc = store.documents().get(rec["doc"], {})
         is_image = Path(doc.get("stored", "")).suffix.lower() in IMAGE_EXT
-        return page(request, "review.html", rec=rec, doc=doc, is_image=is_image,
+        counts = {}
+        for r in rec["rows"]:
+            counts[r["status"]] = counts.get(r["status"], 0) + 1
+        dates = sorted(r["row"]["date"] for r in rec["rows"])
+        return page(request, "review.html", rec=rec, doc=doc, is_image=is_image, counts=counts,
+                    span=(dates[0], dates[-1]) if dates else None,
                     rows_json=script_json(rec["rows"]))
 
     @app.get("/years/{year}", response_class=HTMLResponse)
@@ -277,7 +282,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     async def accept(import_id: str, request: Request):
         b = await body(request)
         rec = guard(store.accept, import_id, b.get("rows", []))
-        return {"added": len(rec["added"])}
+        return {"added": len(rec["added"]), "late_duplicates": rec.get("late_duplicates", 0)}
 
     @app.post("/api/import/{import_id}/discard")
     def discard(import_id: str):
