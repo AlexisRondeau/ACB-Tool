@@ -19,6 +19,16 @@
   <button class="primary">Save settings</button>
 </form>
 
+<h2 id="backup">Backup</h2>
+<div class="card" style="max-width:720px">
+  <p style="margin-top:0">One file with everything: transactions, documents, change log, settings.
+    {% if BROWSER %}<b>Your data lives only in this browser</b>: download a backup regularly, and use it to move to another
+    computer or browser.{% endif %}</p>
+  <div class="row"><a class="btn primary" href="/backup.zip">Download backup</a>
+    <label class="btn">Restore from a backup…<input type="file" accept=".zip" hidden onchange="acbRestore(this.files[0])"></label></div>
+  <p class="muted" style="font-size:12px">Restoring replaces the current data; a copy of the current data is kept first.</p>
+</div>
+
 <h2>History already covered</h2>
 <p class="sub">Imports dated on or before these dates are skipped automatically, so re-importing a full broker history can't
   double count what's already in your journal (e.g. from an earlier ledger or an opening balance).</p>

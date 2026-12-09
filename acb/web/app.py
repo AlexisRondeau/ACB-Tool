@@ -47,7 +47,8 @@ def qty(v) -> str:
     return format(d.normalize(), "f") if d else "0"
 
 
-def create_app(data_dir: str | Path = "data", fx=None, password: str | None = None) -> FastAPI:
+def create_app(data_dir: str | Path = "data", fx=None, password: str | None = None, browser: bool = False) -> FastAPI:
+    """browser=True: the browser-only edition (pages rendered by Pyodide, no server, no PDF engine)."""
     store = Store(data_dir)
     fx = fx or BankOfCanadaFx(Path(data_dir) / "fx_cache.json")
     app = FastAPI(title="ACB Tracker", docs_url=None, redoc_url=None)
@@ -70,10 +71,11 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                 return Response("Password required", status_code=401,
                                 headers={"WWW-Authenticate": 'Basic realm="ACB Tracker", charset="UTF-8"'})
             return await call_next(request)
-    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    if not browser:
+        app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.filters.update(money=money, qty=qty)
-    tpl.env.globals.update(KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES)
+    tpl.env.globals.update(KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser)
 
     def page(request: Request, name: str, **ctx):
         ctx.setdefault("pending", len(store.pending_imports()))
@@ -92,7 +94,10 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             year_cards.append({"year": y, "level": services.year_level(items),
                                "status": ystat.get(str(y), {}).get("status", "Not started"),
                                "issues": [i for i in items if i["level"] in ("error", "warn")]})
+        last = store.last_backup()
+        backup_days = (date.today() - date.fromisoformat(last[:10])).days if last else None
         return page(request, "dashboard.html", snap=snap, gains=services.gains_by_year(snap),
+                    backup_days=backup_days, has_data=bool(snap.txns),
                     series=script_json(services.series(snap)), year_cards=year_cards,
                     imports=list(reversed(store.imports()))[:8], settings=snap.settings)
 
@@ -238,7 +243,9 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         if mt.startswith("text/") or p.suffix.lower() == ".csv":
             mt = "text/plain; charset=utf-8"
         name = store.documents()[doc_hash]["name"]
-        return FileResponse(p, media_type=mt, filename=name if download else None)
+        disp = "attachment" if download else "inline"
+        return Response(p.read_bytes(), media_type=mt,
+                        headers={"Content-Disposition": f'{disp}; filename="{name}"'})
 
     @app.get("/export/{year}.{ext}")
     def do_export(year: int, ext: str):
@@ -246,6 +253,9 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                   "pdf": (export.pdf, "application/pdf"), "zip": (export.package, "application/zip")}
         if ext not in makers:
             raise HTTPException(404)
+        if ext == "pdf" and browser:          # no PDF engine in the browser: printable page, "Save as PDF"
+            store.log("export", year=year, format="print")
+            return HTMLResponse(export.summary_html(store, fx, year, autoprint=True))
         fn, mt = makers[ext]
         data = fn(store, fx, year)
         store.log("export", year=year, format=ext, bytes=len(data))
@@ -253,6 +263,13 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         if store.is_demo:
             name = "DEMO_" + name
         return Response(data, media_type=mt, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.get("/backup.zip")
+    def backup():
+        data = store.backup_zip()
+        name = f"ACB_backup_{date.today():%Y-%m-%d}{'_DEMO' if store.is_demo else ''}.zip"
+        return Response(data, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     # ---------------- JSON API ----------------
     async def body(request: Request) -> dict:
@@ -322,6 +339,12 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             raise HTTPException(400, "Unknown status")
         store.set_year(year, b.get("status"), b.get("notes"))
         return {"ok": True}
+
+    @app.post("/api/restore")
+    async def restore(request: Request):
+        data = await request.body()
+        n = guard(store.restore_zip, data)
+        return {"ok": True, "transactions": n}
 
     @app.post("/api/settings")
     async def save_settings(request: Request):

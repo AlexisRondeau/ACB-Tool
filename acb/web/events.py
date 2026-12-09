@@ -105,7 +105,7 @@ def events(snap) -> list[Event]:
             parts.append(f"{_q(vested)} shares vested at {fmv}{grants}")
         if sells:
             px = sorted({s.price for s in sells})
-            parts.append(f"{_q(sold)} sold to cover on {min(s.date for s in sells):%b %-d}"
+            parts.append(f"{_q(sold)} sold to cover on {min(s.date for s in sells):%b} {min(s.date for s in sells).day}"
                          + (f" at {_usd(px[0])}" if len(px) == 1 else ""))
         parts.append(f"{_q(vested - sold)} kept")
         e = ev("vest", "RSU vest", " · ".join(parts), vests + sells + deposits, stc=bool(sells))

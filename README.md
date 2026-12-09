@@ -11,6 +11,24 @@ net withholding), ESPP, dividends and foreign withholding, superficial losses, R
 Everything runs locally. Your files stay on your machine; the only network call fetches public Bank of
 Canada exchange rates.
 
+## Browser edition: nothing to install
+
+Open the published page (GitHub Pages) in Chrome, Edge, Firefox or Safari, on a computer or a phone. The whole
+app runs **inside the browser** (Python via [Pyodide](https://pyodide.org)): there is no server and your data
+never leaves your device. It's stored in the browser's own storage, so:
+
+- use **Settings → Backup → Download backup** regularly, and to move to another computer or browser
+  (**Restore from a backup** there);
+- clearing your browser's site data erases it (the app reminds you when your last backup is over 30 days old).
+
+The first visit downloads about 20 MB of program files (then cached). A **demo portfolio** with fictional data
+lets people try everything before importing their own files. PDF summaries open as a printable page: use the
+browser's *Save as PDF*.
+
+Build it yourself: `python3 scripts/build_web.py` writes the static site to `web/dist/` (serve that folder with
+any static web server). The GitHub workflow in `.github/workflows/pages.yml` tests and publishes it automatically
+once Pages is enabled and the repository variable `PAGES_ENABLED` is `true`.
+
 ## Web app (recommended)
 
 ```bash
