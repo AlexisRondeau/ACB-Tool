@@ -24,13 +24,13 @@
       <div class="bar"><div id="boot-bar"></div></div>
       <div id="boot-status" class="muted">Starting…</div>
       <p class="muted" style="font-size:12px; margin-top:18px">Everything runs inside your browser: your data never leaves this
-        device. The first visit downloads about 20&nbsp;MB of program files; later visits are much faster.</p>
+        device. The first visit downloads about 20&nbsp;MB of program files from this site; later visits are much faster.</p>
       <noscript><p class="err">This app needs JavaScript.</p></noscript>
     </div>
   </div>
   <div id="toast" role="status" aria-live="polite"></div>
-  <script>window.ACB_VERSION = "__VERSION__";</script>
-  <script src="https://cdn.jsdelivr.net/pyodide/v0.28.3/full/pyodide.js"></script>
+  <script>window.ACB_VERSION = "__VERSION__"; window.ACB_WHEELS = __WHEELS__;</script>
+  <script src="pyodide/pyodide.js"></script>
   <script src="app.js?v=__VERSION__"></script>
   <script src="bridge.js?v=__VERSION__"></script>
 </body>

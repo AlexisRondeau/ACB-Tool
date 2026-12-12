@@ -21,7 +21,7 @@ never leaves your device. It's stored in the browser's own storage, so:
   (**Restore from a backup** there);
 - clearing your browser's site data erases it (the app reminds you when your last backup is over 30 days old).
 
-The first visit downloads about 20 MB of program files (then cached). A **demo portfolio** with fictional data
+The first visit downloads about 16 MB of program files (then cached). Everything, including Python itself, is bundled with the site: no CDN or PyPI at run time, so content blockers and work networks don't break it. A **demo portfolio** with fictional data
 lets people try everything before importing their own files. PDF summaries open as a printable page: use the
 browser's *Save as PDF*.
 
