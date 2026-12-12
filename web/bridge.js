@@ -3,9 +3,10 @@
 // API calls to it. There is no server: data is kept in this browser's IndexedDB (mounted at /idb).
 window.ACB_BROWSER = true;
 
-const PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v0.28.3/full/";
-const PYODIDE_PACKAGES = ["micropip", "jinja2", "pydantic"];
-const PYPI_PACKAGES = ["fastapi==0.115.12", "openpyxl==3.1.5", "pypdf==5.4.0"];
+// Everything is bundled with the app (scripts/build_web.py): no CDN or PyPI needed at run time.
+const PYODIDE_URL = new URL("pyodide/", location.href).href;
+const PYODIDE_PACKAGES = ["micropip", "jinja2", "pydantic", "ssl"];
+const WHEEL_URLS = (window.ACB_WHEELS || []).map((w) => new URL(w, location.href).href);
 
 let py = null;      // Pyodide instance
 let acb = null;     // the acb.browser Python module
@@ -20,7 +21,8 @@ function bootError(e) {
   if (!s) return toast(String(e), true);
   s.className = "err";
   s.textContent = "Sorry, the app could not start.\n\n" + (e && e.message ? e.message : e) +
-    "\n\nCheck your internet connection (needed the first time) and reload the page.";
+    "\n\nPlease reload the page. If it keeps failing, try another browser (Chrome, Edge or Firefox) " +
+    "or turn off content blockers for this site.";
 }
 
 // ---------- persistence (IndexedDB) ----------
@@ -166,7 +168,7 @@ async function boot() {
     bootStatus("Loading components (first visit only)…", 30);
     await py.loadPackage(PYODIDE_PACKAGES);
     bootStatus("Loading components (first visit only)…", 55);
-    await py.runPythonAsync(`import micropip\nawait micropip.install(${JSON.stringify(PYPI_PACKAGES)})`);
+    await py.runPythonAsync(`import micropip\nawait micropip.install(${JSON.stringify(WHEEL_URLS)}, deps=False)`);
     bootStatus("Loading ACB Tracker…", 80);
     const zip = await (await realFetch(`acb.zip?v=${window.ACB_VERSION}`)).arrayBuffer();
     py.unpackArchive(zip, "zip", { extractDir: "/app" });

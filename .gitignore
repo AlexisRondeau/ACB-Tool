@@ -9,3 +9,4 @@ demo-data/
 __pycache__/
 .pytest_cache/
 web/dist/
+web/.cache/
