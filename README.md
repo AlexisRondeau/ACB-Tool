@@ -137,6 +137,14 @@ safety hook that refuses commits containing private files:
 git config core.hooksPath scripts/git-hooks
 ```
 
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): free for personal and other noncommercial use, including
+changes and sharing with this license attached. Selling it or using it in a commercial product or service
+needs the author's permission.
+
+Required Notice: Copyright (c) 2026 AlexisRondeau (https://github.com/AlexisRondeau)
+
 ## Support
 
 If this tool saves you time (or an accountant's bill), you can support its development:
