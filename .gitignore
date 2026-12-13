@@ -10,3 +10,4 @@ __pycache__/
 .pytest_cache/
 web/dist/
 web/.cache/
+e2e-output/

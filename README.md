@@ -109,8 +109,13 @@ broker exports start. Use the site's balance on a given date as an `OPENING` row
 ## Tests
 
 ```bash
-python -m pytest
+python -m pytest                                  # unit and web tests
+python -m playwright install chromium             # once
+python scripts/e2e.py                             # both editions in a real browser
 ```
+
+GitHub runs both on every push (`.github/workflows/pages.yml`); screenshots from the browser test are kept
+with each run.
 
 ## Security (server edition)
 

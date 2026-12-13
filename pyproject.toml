@@ -7,7 +7,7 @@ dependencies = ["click>=8", "rich>=13"]
 
 [project.optional-dependencies]
 web = ["fastapi>=0.110", "uvicorn>=0.29", "jinja2>=3.1", "openpyxl>=3.1", "pymupdf>=1.24", "weasyprint>=61"]
-dev = ["pytest>=8", "httpx>=0.27"]
+dev = ["pytest>=8", "httpx>=0.27", "playwright>=1.44"]
 
 [project.scripts]
 acb = "acb.cli:main"

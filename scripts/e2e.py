@@ -1,0 +1,223 @@
+"""End-to-end test in a real browser (Chromium via Playwright), run by GitHub on every push.
+
+    python3 scripts/e2e.py [--out DIR]
+
+1. Browser edition: builds the static site, serves it, and drives it with every outside address blocked
+   except the Bank of Canada: first start, demo mode, navigation, filters, import -> review -> accept,
+   data kept after a reload, Excel / backup / PDF exports, no browser errors or blocked policies.
+2. Server edition: starts the app with a password on the demo data, logs in, saves through the form,
+   checks that a change sent by another page is refused and that protective headers are present.
+
+Exits non-zero on the first failure; screenshots go to --out (default: e2e-output/).
+"""
+import argparse
+import functools
+import http.server
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "tests" / "fixtures" / "EquityAwardsCenter_Transactions_20260101000000.csv"
+ap = argparse.ArgumentParser()
+ap.add_argument("--out", default="e2e-output")
+OUT = Path(ap.parse_args().out)
+OUT.mkdir(parents=True, exist_ok=True)
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def step(msg: str) -> None:
+    print(f"  ✓ {msg}", flush=True)
+
+
+def check(cond, msg: str) -> None:
+    if not cond:
+        raise AssertionError(msg)
+    step(msg)
+
+
+def launch(p):
+    exe = os.environ.get("CHROME_PATH")                      # e.g. a system Chromium; default: Playwright's
+    return p.chromium.launch(executable_path=exe if exe and Path(exe).exists() else None,
+                             args=["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"])
+
+
+def watch_errors(page, errors: list) -> None:
+    page.on("pageerror", lambda e: errors.append(f"page error: {e}"))
+    page.on("console", lambda m: errors.append(f"console: {m.text}")
+            if m.type == "error" or "Content Security Policy" in m.text else None)
+
+
+# ------------------------------------------------------------------------------------ browser edition
+def browser_edition(p) -> None:
+    print("Browser edition", flush=True)
+    site = Path(tempfile.mkdtemp()) / "site"
+    subprocess.run([sys.executable, str(ROOT / "scripts" / "build_web.py"), str(site)], check=True)
+    port = free_port()
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+    handler = functools.partial(Quiet, directory=str(site))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}/"
+    errors, outside = [], []
+    b = launch(p)
+    try:
+        ctx = b.new_context(viewport={"width": 1300, "height": 900}, accept_downloads=True)
+
+        def gate(route):                       # a strict blocker / work network: only this site + Bank of Canada
+            host = route.request.url.split("/")[2].split(":")[0]
+            if host in ("127.0.0.1", "www.bankofcanada.ca"):
+                return route.continue_()
+            outside.append(route.request.url)
+            return route.abort()
+        ctx.route("**/*", gate)
+        pg = ctx.new_page()
+        watch_errors(pg, errors)
+
+        def ready():
+            pg.wait_for_selector("header.topbar, .boot .err", timeout=300_000)
+            err = pg.query_selector(".boot .err")
+            if err:
+                raise AssertionError("app failed to start:\n" + err.inner_text())
+
+        t0 = time.time()
+        pg.goto(base)
+        ready()
+        check(pg.is_visible("text=Welcome to ACB Tracker"), f"starts and shows the welcome screen ({time.time() - t0:.0f}s)")
+        pg.screenshot(path=str(OUT / "browser-1-welcome.png"))
+
+        pg.click("text=② Or explore with demo data")
+        pg.wait_for_selector(".demo-banner", timeout=180_000)
+        check(pg.is_visible("text=Realized gains by tax year"), "demo portfolio dashboard")
+        pg.screenshot(path=str(OUT / "browser-2-demo.png"))
+        pg.click("header >> text=Transactions")
+        pg.wait_for_selector("text=One line per real event")
+        check(pg.url.endswith("#/transactions"), "navigation by link")
+        pg.select_option("form.filters select[name=year]", "2025")
+        pg.click("form.filters >> text=Filter")
+        pg.wait_for_function("location.hash.includes('year=2025')")
+        step("filter form")
+        pg.click("text=Leave demo")
+        pg.wait_for_selector("text=Welcome to ACB Tracker", timeout=60_000)
+        step("leave demo: own data is separate and still empty")
+
+        pg.click("text=① Import your broker files")
+        pg.wait_for_selector("#dropzone")
+        pg.set_input_files("#fileinput", str(FIXTURE))
+        pg.wait_for_selector("#accept-btn", timeout=60_000)
+        check("5 rows" in pg.inner_text(".card b"), "upload proposes the file's rows for review")
+        pg.click("#accept-btn")
+        pg.wait_for_selector("text=One line per real event", timeout=60_000)
+        events = pg.locator("tr.ev-row").count()
+        check(events > 0, f"accepted rows appear as events ({events})")
+
+        pg.reload()
+        ready()
+        check(pg.locator("tr.ev-row").count() == events, "data is kept after a reload")
+
+        pg.evaluate("acbGo('/years/2025')")
+        pg.wait_for_selector("text=Audit package")
+        with pg.expect_download(timeout=60_000) as d:
+            pg.click("text=Excel workbook")
+        check(d.value.path().read_bytes()[:2] == b"PK", f"Excel export ({d.value.suggested_filename})")
+        with pg.expect_popup(timeout=60_000):
+            pg.click("text=PDF summary")
+        step("PDF summary opens a printable page")
+        pg.evaluate("acbGo('/settings')")
+        pg.wait_for_selector("#backup")
+        with pg.expect_download(timeout=60_000) as d:
+            pg.click("#backup ~ .card >> text=Download backup")
+        check(d.value.path().read_bytes()[:2] == b"PK", "backup download")
+        pg.screenshot(path=str(OUT / "browser-3-settings.png"))
+
+        check(not outside, "no request to any outside site" + (f": {outside}" if outside else ""))
+        check(not errors, "no browser errors or blocked content" + (f": {errors}" if errors else ""))
+    finally:
+        b.close()
+        httpd.shutdown()
+        shutil.rmtree(site.parent, ignore_errors=True)
+
+
+# ------------------------------------------------------------------------------------- server edition
+def server_edition(p) -> None:
+    print("Server edition", flush=True)
+    port, password = free_port(), "e2e-pass-phrase-123"
+    data = Path(tempfile.mkdtemp()) / "demo"
+    env = {**os.environ, "ACB_PASSWORD": password}
+    srv = subprocess.Popen([sys.executable, "-m", "acb.web", "--demo", "--data", str(data), "--port", str(port)],
+                           cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    base = f"http://127.0.0.1:{port}"
+    errors = []
+    try:
+        for _ in range(120):
+            try:
+                urllib.request.urlopen(base + "/", timeout=1)
+            except urllib.error.HTTPError:
+                break                            # 401: up and asking for the password
+            except Exception:
+                time.sleep(0.5)
+        b = launch(p)
+        try:
+            ctx = b.new_context(http_credentials={"username": "me", "password": password})
+            pg = ctx.new_page()
+            watch_errors(pg, errors)
+            pg.goto(base + "/transactions")
+            check("ACB Tracker" in pg.title(), "log in with the password")
+            pg.click("text=+ Add transaction")
+            pg.fill("#txn-dialog input[name=date]", "2026-12-01")
+            pg.select_option("#txn-dialog select[name=kind]", "BUY")
+            pg.fill("#txn-dialog input[name=symbol]", "E2ETEST")
+            pg.fill("#txn-dialog input[name=qty]", "3")
+            pg.fill("#txn-dialog input[name=price]", "10")
+            pg.click("#txn-dialog button[type=submit]")
+            pg.wait_for_timeout(1500)
+            pg.goto(base + "/transactions?view=rows&symbol=E2ETEST")
+            check(pg.locator("td", has_text="E2ETEST").count() > 0, "saving through the app's own form works")
+
+            other = ctx.new_page()
+            other.goto("about:blank")
+            other.evaluate("""async (url) => { try { await fetch(url, {method: 'POST', mode: 'no-cors',
+                credentials: 'include', headers: {'content-type': 'text/plain'},
+                body: JSON.stringify({row: {date: '2026-12-02', kind: 'BUY', symbol: 'EVIL', qty: '1', price: '1'}})});
+                } catch (e) {} }""", base + "/api/txns")
+            pg.goto(base + "/transactions?view=rows&symbol=EVIL")
+            check(pg.locator("td", has_text="EVIL").count() == 0, "a change sent by another page is refused")
+            h = pg.goto(base + "/").headers
+            check(h.get("x-frame-options") == "DENY" and "content-security-policy" in h
+                  and h.get("cache-control") == "no-store", "protective headers present")
+            pg.screenshot(path=str(OUT / "server-1-dashboard.png"))
+            check(not errors, "no browser errors" + (f": {errors}" if errors else ""))
+        finally:
+            b.close()
+    finally:
+        srv.terminate()
+        srv.wait(timeout=10)
+        shutil.rmtree(data.parent, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    with sync_playwright() as p:
+        try:
+            browser_edition(p)
+            server_edition(p)
+        except AssertionError as e:
+            print(f"  ✗ FAILED: {e}", flush=True)
+            sys.exit(1)
+    print("All end-to-end checks passed.")

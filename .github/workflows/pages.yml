@@ -1,4 +1,4 @@
-# Tests on every push; publishes the browser edition (web/dist) to GitHub Pages when the repository
+# Unit tests and a real-browser end-to-end test on every push; publishes the browser edition (web/dist) to GitHub Pages when the repository
 # variable PAGES_ENABLED is "true" (Settings > Secrets and variables > Actions > Variables) and
 # Pages is set to "GitHub Actions" (Settings > Pages).
 name: Test and publish browser edition
@@ -30,8 +30,35 @@ jobs:
       - run: pip install -e ".[web,dev]"
       - run: python -m pytest -q
 
-  publish:
+  e2e:
+    name: end-to-end (real browser)
     needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: System libraries for PDF export
+        run: sudo apt-get update && sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0
+      - run: pip install -e ".[web,dev]"
+      - run: python -m playwright install --with-deps chromium
+      - name: Cache bundled Python/libraries for the browser edition
+        uses: actions/cache@v4
+        with:
+          path: web/.cache
+          key: web-cache-${{ hashFiles('scripts/build_web.py') }}
+      - run: python scripts/e2e.py --out e2e-output
+      - name: Keep screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: e2e-output
+          retention-days: 14
+
+  publish:
+    needs: [test, e2e]
     if: vars.PAGES_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment:
