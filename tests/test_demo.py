@@ -30,7 +30,7 @@ def test_demo_folder_is_marked_and_never_overwrites_real_data(tmp_path):
         build(real)  # not a demo folder: refuse
     demo = build(tmp_path / "demo-data")
     assert (demo / "DEMO").exists()
-    c = TestClient(create_app(demo, fx=FixedFx("1.36")))
+    c = TestClient(create_app(demo, fx=FixedFx("1.36")), headers={"x-acb": "1"})
     assert "DEMO MODE" in c.get("/").text
     r = c.get("/export/2025.pdf")
     assert r.status_code == 200 and "DEMO_" in r.headers["content-disposition"]

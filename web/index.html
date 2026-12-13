@@ -3,6 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Only this site and the Bank of Canada (exchange rates) may be contacted: even a bug couldn't send your data elsewhere. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://www.bankofcanada.ca; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
   <title>ACB Tracker</title>
   <meta name="description" content="Track the adjusted cost base and capital gains of your shares (Canada and Québec). Runs entirely in your browser.">
   <link rel="stylesheet" href="app.css?v=__VERSION__">

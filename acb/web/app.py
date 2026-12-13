@@ -27,7 +27,7 @@ from ..engine import link_sell_to_cover
 from ..fx import BankOfCanadaFx
 from ..models import Kind
 from . import events as events_mod
-from . import export, services
+from . import export, security, services
 from .store import IMAGE_EXT, YEAR_STATUSES, Store
 
 HERE = Path(__file__).parent
@@ -47,35 +47,23 @@ def qty(v) -> str:
     return format(d.normalize(), "f") if d else "0"
 
 
-def create_app(data_dir: str | Path = "data", fx=None, password: str | None = None, browser: bool = False) -> FastAPI:
+def create_app(data_dir: str | Path = "data", fx=None, password: str | None = None, browser: bool = False,
+               allowed_hosts: set[str] | None = None) -> FastAPI:
     """browser=True: the browser-only edition (pages rendered by Pyodide, no server, no PDF engine)."""
     store = Store(data_dir)
     fx = fx or BankOfCanadaFx(Path(data_dir) / "fx_cache.json")
     app = FastAPI(title="ACB Tracker", docs_url=None, redoc_url=None)
 
-    if password:
-        import base64
-        import secrets
-
-        @app.middleware("http")
-        async def require_password(request: Request, call_next):
-            auth = request.headers.get("authorization", "")
-            ok = False
-            if auth.lower().startswith("basic "):
-                try:
-                    _, _, given = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
-                    ok = secrets.compare_digest(given.encode(), password.encode())
-                except Exception:
-                    ok = False
-            if not ok:
-                return Response("Password required", status_code=401,
-                                headers={"WWW-Authenticate": 'Basic realm="ACB Tracker", charset="UTF-8"'})
-            return await call_next(request)
+    if not browser:                       # network protections (the browser edition has no network surface)
+        security.install(app, password=password, allowed_hosts=allowed_hosts)
     if not browser:
         app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.filters.update(money=money, qty=qty)
-    tpl.env.globals.update(KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser)
+    import hashlib
+    static_version = hashlib.sha256(b"".join((HERE / "static" / f).read_bytes()
+                                             for f in ("app.js", "app.css"))).hexdigest()[:10]
+    tpl.env.globals.update(KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser, STATIC_VERSION=static_version)
 
     def page(request: Request, name: str, **ctx):
         ctx.setdefault("pending", len(store.pending_imports()))
@@ -240,12 +228,11 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         except KeyError:
             raise HTTPException(404)
         mt = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-        if mt.startswith("text/") or p.suffix.lower() == ".csv":
+        if p.suffix.lower() in (".csv", ".txt", ".tsv"):     # broker exports: show as plain text
             mt = "text/plain; charset=utf-8"
         name = store.documents()[doc_hash]["name"]
-        disp = "attachment" if download else "inline"
-        return Response(p.read_bytes(), media_type=mt,
-                        headers={"Content-Disposition": f'{disp}; filename="{name}"'})
+        media_type, headers = security.document_headers(mt, name, bool(download))
+        return Response(p.read_bytes(), media_type=media_type, headers=headers)
 
     @app.get("/export/{year}.{ext}")
     def do_export(year: int, ext: str):

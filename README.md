@@ -112,6 +112,17 @@ broker exports start. Use the site's balance on a given date as an `OPENING` row
 python -m pytest
 ```
 
+## Security (server edition)
+
+- **Run it on your own computer** (`python3 -m acb.web`): it only answers this computer, no password needed.
+- **On your home network** (`--host 0.0.0.0`): a password is required (`ACB_PASSWORD`; use 12+ characters).
+  Wrong guesses are limited to 5 per 15 minutes. The password travels unencrypted on the network, so for
+  access away from home use HTTPS, e.g. [Tailscale](https://tailscale.com) `tailscale serve 8765`.
+- The app only answers when reached by IP address, `localhost` or a `*.local` name. If you use another name
+  (e.g. `mynas` or a Tailscale name), list it: `ACB_ALLOWED_HOSTS=mynas,mynas.tail1234.ts.net`.
+- Changes are only accepted from the app's own pages (protection against other websites sending commands),
+  uploaded documents are never run as web pages, and financial pages aren't kept in the browser cache.
+
 ## Privacy when contributing
 
 Your data lives in `data/` (and `private_samples/`, `demo-data/`), which git ignores. After cloning, enable the
