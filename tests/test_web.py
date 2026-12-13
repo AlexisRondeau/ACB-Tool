@@ -17,7 +17,7 @@ BRK = FIX / "Individual_XXX999_Transactions_20260101-000000.csv"
 
 @pytest.fixture
 def client(tmp_path):
-    return TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35"))), tmp_path / "data"
+    return TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"}), tmp_path / "data"
 
 
 def upload(c, path: Path, name=None):

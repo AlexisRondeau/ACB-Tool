@@ -30,6 +30,12 @@ if a.demo:
         build(data)
         print(f"Demo data generated in {data}/")
 print(f"ACB Tracker{' [DEMO]' if a.demo else ''}: open http://localhost:{a.port}  (data folder: {data})", flush=True)
+if password and len(password) < 12:
+    print("WARNING: ACB_PASSWORD is short. Anyone who can reach this app can try to guess it; use a passphrase "
+          "of 12+ characters (e.g. four random words).", flush=True)
+if a.host not in ("127.0.0.1", "localhost"):
+    print("Note: the password travels unencrypted on your network. For access away from home, or on shared "
+          "networks, put the app behind HTTPS (e.g. `tailscale serve`); see the README.", flush=True)
 if password:
     print("Password protection on (the browser asks for it; any user name).", flush=True)
 uvicorn.run(create_app(data, password=password), host=a.host, port=a.port, log_level="warning")

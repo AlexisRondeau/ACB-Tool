@@ -13,7 +13,8 @@ function toast(msg, err = false) {
   clearTimeout(t._h); t._h = setTimeout(() => (t.className = ""), err ? 6000 : 2500);
 }
 async function api(method, url, body) {
-  const r = await fetch(url, { method, headers: body ? { "content-type": "application/json" } : {},
+  // X-ACB marks requests as coming from this page (the server refuses changes without it: anti-CSRF)
+  const r = await fetch(url, { method, headers: { "x-acb": "1", ...(body ? { "content-type": "application/json" } : {}) },
                                body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { toast(j.error || `Error ${r.status}`, true); throw new Error(j.error || r.status); }
@@ -28,7 +29,7 @@ async function uploadFiles(files, symbol = "") {
   for (const f of files) {
     toast(`Uploading ${f.name}…`);
     const r = await fetch("/api/upload", { method: "POST", body: f,
-      headers: { "x-filename": encodeURIComponent(f.name), "x-symbol": symbol } });
+      headers: { "x-acb": "1", "x-filename": encodeURIComponent(f.name), "x-symbol": symbol } });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { toast(`${f.name}: ${j.error || r.status}`, true); continue; }
     last = j;
@@ -241,7 +242,7 @@ async function saveSettings(ev) {
 async function acbRestore(file) {
   if (!file) return;
   if (!confirm(`Replace all current data with the backup "${file.name}"? A copy of the current data is kept first.`)) return;
-  const r = await fetch("/api/restore", { method: "POST", body: file });
+  const r = await fetch("/api/restore", { method: "POST", body: file, headers: { "x-acb": "1" } });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return toast(j.error || "Restore failed", true);
   toast(`Backup restored: ${j.transactions} transactions`); setTimeout(() => go("/"), 800);
