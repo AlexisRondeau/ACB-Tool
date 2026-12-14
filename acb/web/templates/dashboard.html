@@ -67,8 +67,13 @@
   <div class="card tile"><div class="label">{{ sym }} · shares held</div><div class="value">{{ r.shares|qty }}</div>
     <div class="hint"><a href="/holdings/{{ sym }}">Check against your broker →</a> · <a href="/ledger/{{ sym }}">Ledger</a></div></div>
   {% endif %}
-  <div class="card tile"><div class="label">Total ACB (CAD)</div><div class="value">{{ r.acb|money }}</div></div>
-  <div class="card tile"><div class="label">ACB per share (CAD)</div><div class="value">{{ r.acb_per_share|money }}</div></div>
+  {% set u = usd.get(sym, {}) %}
+  <div class="card tile"><div class="label">Total ACB (CAD)</div><div class="value">{{ r.acb|money }}</div>
+    {% if u.now is not none %}<div class="hint" title="CAD ACB converted at the latest Bank of Canada rate">≈ US${{ u.now|money }} at today's rate ({{ "%.4f"|format(u.rate) }})</div>{% endif %}
+    {% if u.paid is not none %}<div class="hint" title="What you paid in USD, average cost without exchange rates (like a US cost basis)">US${{ u.paid|money }} paid in USD</div>{% endif %}</div>
+  <div class="card tile"><div class="label">ACB per share (CAD)</div><div class="value">{{ r.acb_per_share|money }}</div>
+    {% if u.now_ps is not none %}<div class="hint" title="CAD ACB per share converted at the latest Bank of Canada rate">≈ US${{ u.now_ps|money }} at today's rate</div>{% endif %}
+    {% if u.paid_ps is not none %}<div class="hint" title="Average USD cost per share, without exchange rates">US${{ u.paid_ps|money }} paid in USD</div>{% endif %}</div>
   <div class="card tile"><div class="label">Ledger events</div><div class="value">{{ r.ledger|length }}</div>
     <div class="hint">since {{ r.ledger[0].txn.date if r.ledger else "—" }}</div></div>
 </div>
