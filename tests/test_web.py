@@ -344,3 +344,11 @@ def test_holdings_check_flags_shares_received_before_brokerage_history(client):
     add(date="2025-07-01", kind="SELL", qty="20", price="15", account="Brokerage")
     html = c.get("/holdings/XYZ?broker=60").text
     assert "Difference: -70" in html and "received before your brokerage history starts (2025-07-01)" in html
+
+
+def test_health_check_flags_a_known_split_added_on_top_of_restated_imports(client):
+    c, data = client
+    add = lambda **r: c.post("/api/txns", json={"row": {"symbol": "AVGO", "currency": "USD", **r}})
+    add(date="2024-03-15", kind="VEST", qty="100", price="123.55", account="Schwab Equity Awards")
+    add(date="2024-07-15", kind="SPLIT", qty="10")
+    assert "split on 2024-07-15 is probably counted twice" in c.get("/").text
