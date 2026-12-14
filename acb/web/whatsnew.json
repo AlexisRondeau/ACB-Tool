@@ -15,7 +15,8 @@
       "New \"Check against your broker\" (Dashboard, under shares held): enter the share count your broker shows; the app compares it with its own and shows where its shares come from (vests, withheld for tax, sold to cover, ESPP, your sales) and shares moved to another account.",
       "Import page: a tip on which Schwab files you need (Equity Awards and brokerage, from your first vest to today) and a summary of the dates each account covers.",
       "Fixed: Schwab brokerage account names no longer include an internal file code.",
-      "Check against your broker: when the app counts more shares than your broker, it now says how many shares were received before your brokerage history starts (sales from that period are missing)."
+      "Check against your broker: when the app counts more shares than your broker, it now says how many shares were received before your brokerage history starts (sales from that period are missing).",
+      "Check against your broker: also shows the moves between your accounts (Equity Awards → brokerage, to another broker), which are not counted again."
     ]
   },
   {

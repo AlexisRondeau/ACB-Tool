@@ -397,8 +397,9 @@ def reconcile(snap: Snapshot, symbol: str, broker_qty: Decimal | None = None) ->
     order = ["opening", "vest", "stc", "espp", "drip", "buy", "split", "sell"]
     rows = sorted(lines.items(), key=lambda kv: order.index(kv[0].lower()) if kv[0].lower() in order else 50)
     moved_out = [t for t in snap.txns if t.symbol == symbol and t.kind == Kind.TRANSFER and t.qty < 0]
+    transfers = sum(1 for t in snap.txns if t.symbol == symbol and t.kind == Kind.TRANSFER)
     out = {"symbol": symbol, "rows": [{"label": v[0], "qty": v[1], "count": v[2]} for _, v in rows],
-           "withheld": withheld, "total": r.shares, "moved_out": moved_out, "broker": broker_qty,
+           "withheld": withheld, "transfers": transfers, "total": r.shares, "moved_out": moved_out, "broker": broker_qty,
            "diff": None, "hints": []}
     if broker_qty is not None:
         diff = broker_qty - r.shares
