@@ -63,7 +63,8 @@ class _Ids:
 
 
 def _account_name(path: Path) -> str:
-    m = re.match(r"(.+?)_(XXX\d+)_Transactions", path.name)
+    name = re.sub(r"^[0-9a-f]{16}-", "", path.name)          # stored copies carry a hash prefix
+    m = re.match(r"(.+?)_(XXX\d+)_Transactions", name)
     return f"Schwab {m.group(1)} {m.group(2)}" if m else "Schwab"
 
 

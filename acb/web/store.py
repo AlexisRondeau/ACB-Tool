@@ -29,6 +29,7 @@ from ..models import Kind, Txn
 DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": "0.5331",
                     "province": "QC", "inclusion_rate": "0.5"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"}
+_HASHED_ACCOUNT = re.compile(r"^Schwab [0-9a-f]{16}-")
 YEAR_STATUSES = ["Not started", "In progress", "Ready for accountant", "Sent to accountant", "Filed", "Amended"]
 
 
@@ -96,7 +97,11 @@ class Store:
 
     # ---------- journal ----------
     def txns(self) -> list[Txn]:
-        return journal.read(self.journal_path)
+        txns = journal.read(self.journal_path)
+        for t in txns:                    # older imports named the account after the stored file ("Schwab 7fc1…-Individual")
+            if t.account and _HASHED_ACCOUNT.match(t.account):
+                t.account = _HASHED_ACCOUNT.sub("Schwab ", t.account)
+        return txns
 
     def _save(self, txns: list[Txn]) -> None:
         journal.write(self.journal_path, txns)

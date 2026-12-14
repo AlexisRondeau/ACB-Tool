@@ -65,3 +65,10 @@ def test_adjustedcostbase_ca_import_reproduces_site_numbers():
     res = compute(txns, FixedFx("1"), Options(today=date(2030, 1, 1)))["ACME"]
     assert res.shares == 10 and res.acb == D("500")
     assert res.dispositions[0].gain == D("99")
+
+
+def test_account_name_ignores_stored_file_prefix(tmp_path):
+    f = tmp_path / "7fc1f1818e76cdc8-Individual_XXX999_Transactions_20260101-000000.csv"
+    f.write_bytes(BRK.read_bytes())
+    _, txns, _ = parse(f)
+    assert {t.account for t in txns} == {"Schwab Individual XXX999"}

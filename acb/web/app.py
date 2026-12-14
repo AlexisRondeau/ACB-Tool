@@ -171,7 +171,11 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
 
     @app.get("/import", response_class=HTMLResponse)
     def import_page(request: Request):
-        return page(request, "import.html", imports=list(reversed(store.imports())))
+        cover = {}
+        for t in store.txns():
+            a = cover.setdefault(t.account or "Entered by hand", [t.date, t.date, 0])
+            a[0], a[1], a[2] = min(a[0], t.date), max(a[1], t.date), a[2] + 1
+        return page(request, "import.html", imports=list(reversed(store.imports())), coverage=sorted(cover.items()))
 
     @app.get("/import/{import_id}", response_class=HTMLResponse)
     def review(request: Request, import_id: str):
@@ -197,6 +201,18 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                     disp=services.dispositions(snap, year), inc=services.income(snap, fx, year),
                     ystat=store.years().get(str(year), {"status": "Not started", "notes": ""}),
                     settings=snap.settings, notes=export.method_notes(snap, year))
+
+    @app.get("/holdings/{symbol}", response_class=HTMLResponse)
+    def holdings_page(request: Request, symbol: str, broker: str = ""):
+        snap = services.snapshot(store, fx)
+        try:
+            qty = Decimal(broker.replace(",", "").strip()) if broker.strip() else None
+        except ArithmeticError:
+            qty = None
+        rec = services.reconcile(snap, symbol.upper(), qty)
+        if not rec:
+            raise HTTPException(404)
+        return page(request, "holdings.html", rec=rec, broker=broker)
 
     @app.get("/ledger/{symbol}", response_class=HTMLResponse)
     def ledger_page(request: Request, symbol: str):

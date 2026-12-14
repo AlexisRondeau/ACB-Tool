@@ -1,6 +1,7 @@
 """Read-only calculations for the web pages and exports (nothing here writes data)."""
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
@@ -360,3 +361,63 @@ def whatif(store: Store, fx, symbol: str, qty: Decimal, price: Decimal, currency
             "acb_per_share": f"{(d.acb / qty) if qty else ZERO:,.2f}", "negative": d.gain < 0,
             "tax_year": d.settle_date.year, "next_expected": guess.isoformat() if guess else "",
             "notes": [{"level": lv, "text": t} for lv, t in notes]}
+
+
+_WITHHELD = re.compile(r"(\d+(?:\.\d+)?) (?:sh )?withheld")
+
+
+def reconcile(snap: Snapshot, symbol: str, broker_qty: Decimal | None = None) -> dict | None:
+    """Where the app's share count comes from, line by line, and how it compares with the broker's."""
+    r = snap.results.get(symbol)
+    if not r:
+        return None
+    vest_lots = {t.lot for t in snap.txns if t.kind == Kind.VEST and t.lot}
+    lines: dict[str, list] = {}
+
+    def add(key, label, qty, n=1):
+        row = lines.setdefault(key, [label, ZERO, 0])
+        row[1] += qty
+        row[2] += n
+    withheld = ZERO
+    for x in r.ledger:
+        t = x.txn
+        if t.kind == Kind.VEST:
+            m = _WITHHELD.search(t.note or "")
+            if m:
+                withheld += Decimal(m.group(1))
+            add("vest", "RSU vests", x.shares_change)
+        elif t.kind == Kind.SELL and t.lot in vest_lots:
+            add("stc", "Sold to cover tax at vest", x.shares_change)
+        elif t.kind == Kind.SELL:
+            add("sell", "Your own sales", x.shares_change)
+        elif x.shares_change:
+            label = {Kind.ESPP: "ESPP purchases", Kind.DRIP: "Dividend reinvestments", Kind.BUY: "Purchases",
+                     Kind.OPENING: "Opening balance", Kind.SPLIT: "Stock splits"}.get(t.kind, t.kind.value.title())
+            add(t.kind.value, label, x.shares_change)
+    order = ["opening", "vest", "stc", "espp", "drip", "buy", "split", "sell"]
+    rows = sorted(lines.items(), key=lambda kv: order.index(kv[0].lower()) if kv[0].lower() in order else 50)
+    moved_out = [t for t in snap.txns if t.symbol == symbol and t.kind == Kind.TRANSFER and t.qty < 0]
+    out = {"symbol": symbol, "rows": [{"label": v[0], "qty": v[1], "count": v[2]} for _, v in rows],
+           "withheld": withheld, "total": r.shares, "moved_out": moved_out, "broker": broker_qty,
+           "diff": None, "hints": []}
+    if broker_qty is not None:
+        diff = broker_qty - r.shares
+        out["diff"] = diff
+        moved = -sum((t.qty for t in moved_out), ZERO)
+        if diff == 0:
+            pass
+        elif moved and diff == -moved:
+            out["hints"].append(f"The difference is exactly the {moved.normalize():f} share(s) moved out of this broker "
+                                "(Security Transfer). The app still counts them because they're still yours in another "
+                                "account. If you gave or sold them to someone, record that instead.")
+        elif diff < 0:
+            out["hints"].append("The app counts more shares than your broker. Check: shares moved to another account "
+                                "(still yours, still counted); sales missing because the brokerage file doesn't go back "
+                                "far enough; or an import added twice (see Transactions).")
+        else:
+            out["hints"].append("Your broker shows more shares than the app. Usually a vest, ESPP purchase or transfer in "
+                                "is missing: import both Schwab files (Equity Awards and brokerage) from your first vest "
+                                "to today.")
+        if snap.fallbacks:
+            out["hints"].append(f"{len(snap.fallbacks)} sell-to-cover sale(s) weren't found in the brokerage file.")
+    return out

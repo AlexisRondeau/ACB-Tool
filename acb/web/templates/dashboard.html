@@ -62,10 +62,10 @@
   <div class="card tile" style="border-color:var(--error)"><div class="label">{{ sym }} · shares held</div>
     <div class="value neg" title="Recorded shares minus shares sold without a known purchase">{{ r.net_shares|qty }}</div>
     <div class="hint neg">In the red: {{ r.missing_shares|qty }} sold share(s) have no recorded purchase, so ACB is understated and gains overstated. See the health check above.</div>
-    <div class="hint"><a href="/ledger/{{ sym }}">Open ACB ledger →</a></div></div>
+    <div class="hint"><a href="/holdings/{{ sym }}">Check against your broker →</a> · <a href="/ledger/{{ sym }}">Ledger</a></div></div>
   {% else %}
   <div class="card tile"><div class="label">{{ sym }} · shares held</div><div class="value">{{ r.shares|qty }}</div>
-    <div class="hint"><a href="/ledger/{{ sym }}">Open ACB ledger →</a></div></div>
+    <div class="hint"><a href="/holdings/{{ sym }}">Check against your broker →</a> · <a href="/ledger/{{ sym }}">Ledger</a></div></div>
   {% endif %}
   <div class="card tile"><div class="label">Total ACB (CAD)</div><div class="value">{{ r.acb|money }}</div></div>
   <div class="card tile"><div class="label">ACB per share (CAD)</div><div class="value">{{ r.acb_per_share|money }}</div></div>
