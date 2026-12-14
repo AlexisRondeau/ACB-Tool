@@ -132,6 +132,16 @@ def browser_edition(p) -> None:
         ready()
         check(pg.locator("tr.ev-row").count() == events, "data is kept after a reload")
 
+        pg.evaluate("acbGo('/import')")
+        pg.wait_for_selector("#dropzone")
+        pg.set_input_files("#fileinput", files=[{"name": "notes.txt", "mimeType": "text/plain", "buffer": b"nothing here"}])
+        pg.wait_for_selector("#discard-btn", timeout=60_000)
+        check(pg.locator("#accept-btn").count() == 0, "a file with no readable rows offers no 'Add' button")
+        pg.once("dialog", lambda dlg: dlg.accept())
+        pg.click("#discard-btn")
+        pg.wait_for_selector("#dropzone", timeout=30_000)
+        step("an import with no rows can be discarded")
+
         pg.evaluate("acbGo('/transactions?view=rows')")
         pg.wait_for_selector("td >> text=Edit")
         pg.click("td >> text=Edit")

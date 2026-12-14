@@ -142,6 +142,11 @@ async function deleteTxn() {
 
 /* ---------------- import review ---------------- */
 function initReview() {
+  // Discard works whether or not any rows could be read (e.g. a PDF with nothing recognised).
+  $("#discard-btn")?.addEventListener("click", async () => {
+    if (!confirm("Discard this import? The file stays stored as a document.")) return;
+    await api("POST", acbPath().replace("/import/", "/api/import/") + "/discard"); go("/import");
+  });
   const tbl = $("#review-table"); if (!tbl) return;
   const rows = JSON.parse($("#rows-json").textContent);
   const cols = ["date", "kind", "symbol", "qty", "price", "fees", "amount", "currency", "account", "note"];
@@ -178,10 +183,6 @@ function initReview() {
     }
     const j = await api("POST", acbPath().replace("/import/", "/api/import/") + "/accept", { rows: picked });
     toast(`${j.added} transaction(s) added` + (j.late_duplicates ? ` · ${j.late_duplicates} skipped (added meanwhile by another import)` : "")); setTimeout(() => go("/transactions"), 600);
-  });
-  $("#discard-btn")?.addEventListener("click", async () => {
-    if (!confirm("Discard this import? The file stays stored as a document.")) return;
-    await api("POST", acbPath().replace("/import/", "/api/import/") + "/discard"); go("/import");
   });
 }
 

@@ -23,7 +23,8 @@ def test_brokerage_parsing():
     assert as_of.date == date(2025, 6, 17)
     wh = [t for t in txns if t.kind == Kind.WITHHOLDING][0]
     assert wh.amount == D("1.50")
-    assert len(warnings) == 1 and "Mystery Action" in warnings[0]
+    assert len(warnings) == 2 and "Mystery Action" in warnings[0]
+    assert "1 × Wire Sent" in warnings[1] and "1 × Journal" in warnings[1] and "sell-to-cover" in warnings[1]
 
 
 def test_eac_sell_to_cover_vs_net_withholding():
