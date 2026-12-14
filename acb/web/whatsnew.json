@@ -18,7 +18,8 @@
       "Check against your broker: when the app counts more shares than your broker, it now says how many shares were received before your brokerage history starts (sales from that period are missing).",
       "Check against your broker: also shows the moves between your accounts (Equity Awards → brokerage, to another broker), which are not counted again.",
       "Stock splits: Schwab brokerage rows dated before a known split (e.g. AVGO 10-for-1 on 2024-07-15) are converted to the post-split basis, like the Equity Awards export already is, so older history can be imported safely. ACB is unchanged.",
-      "Data health check: warns if a known split was also added by hand on top of already-adjusted Schwab imports."
+      "Data health check: warns if a known split was also added by hand on top of already-adjusted Schwab imports.",
+      "Fixed: older Schwab vests now show the full picture on the Transactions page, e.g. \"240 shares vested · 130 withheld for tax · 110 kept\" instead of \"110 shares vested\"."
     ]
   },
   {
