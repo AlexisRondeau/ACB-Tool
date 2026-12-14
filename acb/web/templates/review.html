@@ -21,27 +21,27 @@
 {% endif %}
 {% for w in rec.warnings %}<div class="hint-box">{{ w }}</div>{% endfor %}
 
-<div class="split">
-  <div>
-    {% if rec.rows %}
-    <p class="muted" style="font-size:13px">Untick rows you don't want. Grey rows were skipped automatically (hover the label for why).
-      You can edit any value before adding.</p>
-    <div class="tablewrap"><table id="review-table">
-      <thead><tr><th></th><th>Status</th><th>Date</th><th>Type</th><th>Symbol</th><th>Qty</th><th>Price</th><th>Fees</th>
-        <th>Amount</th><th>Cur.</th><th>Account</th><th>Note</th></tr></thead><tbody></tbody></table></div>
-    {% else %}
-    <div class="card"><b>No rows could be read automatically.</b>
-      <p>Add the transactions by hand. The document is shown on the right, and each one you add is linked to it.</p>
-      <button class="primary" onclick="openTxn(null, {})">+ Add transaction from this document</button></div>
-    {% endif %}
-  </div>
-  <div class="card source-pane">
-    <b>Source document</b>
+{% macro source() %}
     {% if is_image %}<img src="/documents/{{ rec.doc }}" alt="{{ rec.filename }}">
     {% elif rec.text %}<pre>{{ rec.text }}</pre>
     {% else %}<p class="muted">Preview not available. <a href="/documents/{{ rec.doc }}" target="_blank">Open the original</a>.</p>{% endif %}
-  </div>
+{% endmacro %}
+{% if rec.rows %}
+<p class="muted" style="font-size:13px">Untick rows you don't want. Grey rows were skipped automatically (hover the label for why).
+  You can edit any value before adding.</p>
+<div class="tablewrap"><table id="review-table">
+  <thead><tr><th></th><th>Status</th><th>Date</th><th>Type</th><th>Symbol</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Fees</th>
+    <th class="n">Amount</th><th>Cur.</th><th>Account</th><th>Note</th></tr></thead><tbody></tbody></table></div>
+<details class="card source-pane wide" style="margin-top:12px"{% if is_image %} open{% endif %}><summary><b>Source document</b></summary>
+  {{ source() }}</details>
+{% else %}
+<div class="split">
+  <div class="card"><b>No rows could be read automatically.</b>
+    <p>Add the transactions by hand. The document is shown on the right, and each one you add is linked to it.</p>
+    <button class="primary" onclick="openTxn(null, {})">+ Add transaction from this document</button></div>
+  <div class="card source-pane"><b>Source document</b>{{ source() }}</div>
 </div>
+{% endif %}
 <div id="review-doc" data-doc="{{ rec.doc }}" hidden></div>
 <script type="application/json" id="rows-json">{{ rows_json|safe }}</script>
 {% set docs = [doc] %}
