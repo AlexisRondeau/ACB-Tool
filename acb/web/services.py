@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from ..engine import Options, SecurityResult, compute, link_sell_to_cover
@@ -110,12 +110,25 @@ def series(snap: Snapshot) -> dict[str, list[dict]]:
     return out
 
 
+def missing_actions(snap: Snapshot, symbols) -> list[dict]:
+    """Buttons that fix missing history: import files, or add an OPENING row the day before the first oversale."""
+    acts = [{"label": "Import files", "href": "/import"}]
+    for sym in sorted(symbols):
+        r = snap.results.get(sym)
+        day = (r.first_missing if r and r.first_missing else date.today()) - timedelta(days=1)
+        acts.append({"label": f"Add {sym} opening balance",
+                     "preset": {"kind": "OPENING", "symbol": sym, "date": day.isoformat(), "currency": "CAD",
+                                "qty": f"{r.missing_shares.normalize():f}" if r else ""}})
+    acts.append({"label": "View transactions", "href": "/transactions"})
+    return acts
+
+
 def checklist(store: Store, snap: Snapshot, year: int) -> list[dict]:
     """Items to resolve before the year goes to the accountant. level: error | warn | info | ok."""
     items = []
 
-    def add(level, title, detail="", link=""):
-        items.append({"level": level, "title": title, "detail": detail, "link": link})
+    def add(level, title, detail="", link="", actions=()):
+        items.append({"level": level, "title": title, "detail": detail, "link": link, "actions": list(actions)})
 
     for e in snap.errors:
         add("error", "Exchange rates unavailable", e)
@@ -126,8 +139,10 @@ def checklist(store: Store, snap: Snapshot, year: int) -> list[dict]:
     missing = [(s, d) for s, d in disp if any("missing" in w for w in d.warnings)]
     if missing:
         add("error", f"{len(missing)} sale(s) exceed known holdings",
-            "History before these sales is missing: import older statements or add an opening balance.",
-            f"/years/{year}#sales")
+            "History before these sales is missing, so their ACB counts as 0 and the gain is overstated. "
+            "Import the files that hold your purchases and vests (for Schwab, the Equity Awards export too, "
+            "plus older broker statements), or add an opening balance.",
+            f"/years/{year}#sales", missing_actions(snap, {s for s, _ in missing}))
     open_w = [(s, d) for s, d in disp if any("window is open" in w for w in d.warnings)]
     if open_w:
         add("warn", f"{len(open_w)} loss sale(s) still inside the 30-day superficial-loss window",

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_actions.html" import actions %}
 {% block content %}
 {% if not has_data %}
 <div class="card" style="max-width:820px; margin:24px auto; padding:28px">
@@ -41,8 +42,16 @@
 
 {% for sym, r in snap.results.items() %}
 <div class="grid g4" style="margin-bottom:12px">
+  {% if r.missing_shares %}
+  <div class="card tile" style="border-color:var(--error)"><div class="label">{{ sym }} · shares held</div>
+    <div class="value neg" title="Recorded shares minus shares sold without a known purchase">{{ r.net_shares|qty }}</div>
+    <div class="hint neg">In the red: {{ r.missing_shares|qty }} sold share(s) have no recorded purchase, so ACB is understated and gains overstated.</div>
+    {{ actions(missing_actions(snap, [sym])) }}
+    <div class="hint"><a href="/ledger/{{ sym }}">Open ACB ledger →</a></div></div>
+  {% else %}
   <div class="card tile"><div class="label">{{ sym }} · shares held</div><div class="value">{{ r.shares|qty }}</div>
     <div class="hint"><a href="/ledger/{{ sym }}">Open ACB ledger →</a></div></div>
+  {% endif %}
   <div class="card tile"><div class="label">Total ACB (CAD)</div><div class="value">{{ r.acb|money }}</div></div>
   <div class="card tile"><div class="label">ACB per share (CAD)</div><div class="value">{{ r.acb_per_share|money }}</div></div>
   <div class="card tile"><div class="label">Ledger events</div><div class="value">{{ r.ledger|length }}</div>
@@ -99,4 +108,5 @@
   {% else %}<tr><td colspan="5" class="muted">Nothing imported yet. <a href="/import">Import a file</a>.</td></tr>{% endfor %}
 </table></div>
 {% endif %}
+{% include "_txn_dialog.html" %}
 {% endblock %}
