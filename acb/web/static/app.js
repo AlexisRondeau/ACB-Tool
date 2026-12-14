@@ -154,7 +154,7 @@ function initReview() {
   const kinds = $$("#txn-dialog select[name=kind] option").map(o => o.value);
   const STATUS = { new: ["ok", "New"], already_imported: ["gray", "Already imported"],
                    before_opening: ["gray", "Covered by history"], possible_duplicate: ["warn", "Possible duplicate"],
-                   deleted_before: ["gray", "Deleted earlier"] };
+                   deleted_before: ["gray", "Deleted earlier"], other_security: ["gray", "Other security"] };
   rows.forEach((r, i) => {
     const tr = document.createElement("tr"); if (!r.include) tr.className = "skip";
     const c0 = document.createElement("td"); const cb = document.createElement("input");

@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .. import journal
 from ..importers import PARSERS, acbca, schwab
-from ..importers import fidelity, pdf_text
+from ..importers import fidelity, pdf_text, td
 from ..models import Kind, Txn
 
 DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": "0.5331",
@@ -201,6 +201,9 @@ class Store:
             if not text.strip():
                 warnings.append("This PDF has no text layer (it's a scan). OCR is not enabled: enter the rows "
                                 "manually; the PDF is kept as supporting evidence.")
+            elif td.detect(text):
+                fmt = "td-statement"
+                txns, warnings = td.parse_text(text, _safe_name(filename))
             elif fidelity.detect(text):
                 fmt = "fidelity-netbenefits"
                 txns, warnings = fidelity.parse_text(text, _safe_name(filename))
@@ -223,7 +226,7 @@ class Store:
             warnings.append(f"Unsupported file type {ext}; the file is stored as evidence only.")
             fmt = "other"
 
-        rows = self.classify(txns)
+        rows = self._mark_other_securities(self.classify(txns), txns)
         rec = {"id": uuid.uuid4().hex[:10], "filename": _safe_name(filename), "doc": doc_hash, "format": fmt,
                "created": _now(), "status": "staged", "warnings": warnings, "text": text[:200000],
                "rows": rows, "added": [], "skipped": 0}
@@ -313,9 +316,18 @@ class Store:
         if rec["status"] != "staged":
             return rec
         txns = [journal.row_to_txn(r["row"]) for r in rec["rows"]]
-        rec["rows"] = self.classify(txns)
+        rec["rows"] = self._mark_other_securities(self.classify(txns), txns)
         self._write_json(f"staging/{import_id}.json", rec)
         return rec
+
+    def _mark_other_securities(self, rows: list[dict], txns: list[Txn]) -> list[dict]:
+        """Income from a security you don't track (no shares in your journal or in this file): unticked by default."""
+        held = {t.symbol for t in self.txns()} | {t.symbol for t in txns if t.acquires_shares}
+        for r, t in zip(rows, txns):
+            if r["status"] == "new" and t.kind in (Kind.DIVIDEND, Kind.WITHHOLDING) and t.symbol not in held:
+                r.update(status="other_security", include=False,
+                         why=f"No {t.symbol} shares in your transactions: tick it if you want this income tracked too.")
+        return rows
 
     def staged(self, import_id: str) -> dict:
         p = self.root / "staging" / f"{import_id}.json"
