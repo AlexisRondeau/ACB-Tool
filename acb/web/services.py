@@ -32,10 +32,11 @@ def snapshot(store: Store, fx: BankOfCanadaFx) -> Snapshot:
     for cur in {t.currency for t in txns if t.fx is None} - {"CAD"}:
         dates = [t.date for t in txns if t.currency == cur and t.fx is None]
         try:
-            fx.prefetch(cur, min(dates), max(dates))
+            fx.prefetch(cur, min(dates), max(dates) + timedelta(days=5))   # settlement dates come later
         except FxError as e:
             errors.append(str(e))
-    opt = Options(superficial_loss=bool(s["superficial_loss"]), designate_47_3=bool(s["designate_47_3"]))
+    opt = Options(superficial_loss=bool(s["superficial_loss"]), designate_47_3=bool(s["designate_47_3"]),
+                  fx_settlement=bool(s["fx_settlement"]))
     try:
         results = compute(txns, fx, opt)
     except FxError as e:
@@ -119,9 +120,9 @@ def missing_actions(snap: Snapshot, symbols) -> list[dict]:
     for sym in sorted(symbols):
         r = snap.results.get(sym)
         day = (r.first_missing if r and r.first_missing else date.today()) - timedelta(days=1)
-        acts.append({"label": f"Add {sym} opening balance",
-                     "preset": {"kind": "OPENING", "symbol": sym, "date": day.isoformat(), "currency": "CAD",
-                                "qty": f"{r.missing_shares.normalize():f}" if r else ""}})
+        qty = f"{r.missing_shares.normalize():f}" if r else ""
+        acts.append({"label": f"Add {sym} opening balance", "primary": True,
+                     "href": f"/opening?symbol={sym}&date={day.isoformat()}&shares={qty}"})
     acts.append({"label": "View transactions", "href": "/transactions"})
     return acts
 
@@ -152,10 +153,35 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
                 "These shares count as costing $0, which overstates your gain when they're sold. "
                 + ("Enter the total ACB in Amount, or the ACB per share in Price." if t.kind == Kind.OPENING
                    else "Enter the price per share."),
-                [{"label": "Fix this transaction", "edit": t.source}])
+                [{"label": "Fix this transaction", "edit": t.source, "primary": True}])
         if len(free) > 5:
             add("error", f"{sym}: {len(free) - 5} more acquisition(s) with no cost", "Check the ACB ledger.",
                 [{"label": "Open ACB ledger", "href": f"/ledger/{sym}"}])
+    openings = {}
+    for t in snap.txns:
+        if t.kind == Kind.OPENING and (t.symbol not in openings or t.date > openings[t.symbol].date):
+            openings[t.symbol] = t
+    for sym, rows in store.skipped_before_opening().items():
+        o = openings.get(sym)
+        if not o:
+            continue
+        add("warn", f"{sym}: {len(rows)} imported transaction(s) dated before your opening balance were skipped",
+            f"Your opening balance on {o.date} should already include them, so they weren't added (that would count "
+            "them twice). If the opening balance is right, keep it. If you'd rather use the detailed history, "
+            "replace the opening balance with these transactions.",
+            [{"label": "Keep opening balance", "post": f"/api/opening/{sym}/keep", "primary": True},
+             {"label": f"Use the {len(rows)} transactions instead", "post": f"/api/opening/{sym}/replace",
+              "confirm": f"Remove the {sym} opening balance and add the {len(rows)} skipped transactions?"},
+             {"label": "Edit opening balance", "edit": o.source}])
+    for sym, o in openings.items():
+        before = [t for t in snap.txns if t.symbol == sym and t.date <= o.date and t.kind != Kind.OPENING
+                  and t.kind not in Store.NO_ACB_EFFECT]
+        if before:
+            add("error", f"{sym}: {len(before)} transaction(s) on or before the opening balance ({o.date}) also count",
+                "The opening balance should already include them, so they're probably counted twice. Delete them, "
+                "or move the opening balance to a date before them.",
+                [{"label": "View them", "href": f"/transactions?view=rows&symbol={sym}&until={o.date}", "primary": True},
+                 {"label": "Edit opening balance", "edit": o.source}])
     if snap.fallbacks:
         add("warn", f"{len(snap.fallbacks)} sell-to-cover vest(s) without a matching brokerage sale",
             "Treated as shares withheld for tax. If the shares were really sold, import the brokerage export "
@@ -229,3 +255,79 @@ def year_level(items: list[dict]) -> str:
         if any(i["level"] == lvl for i in items):
             return lvl
     return "ok"
+
+
+def latest_rate(fx, currency: str = "USD") -> dict:
+    """Most recent Bank of Canada rate available today (falls back to the last business day)."""
+    today = date.today()
+    try:
+        r = fx.rate(currency, today)
+        d = fx.rate_date(currency, today) or today
+        return {"rate": f"{r:.4f}", "date": d.isoformat()}
+    except FxError as e:
+        return {"rate": "", "date": "", "error": str(e)}
+
+
+def expected_next_acquisition(txns: list[Txn], symbol: str, today: date) -> date | None:
+    """Guess the next vest/ESPP date from the usual gap between the last ones (e.g. quarterly vests)."""
+    days = sorted({t.date for t in txns if t.symbol == symbol and t.kind in (Kind.VEST, Kind.ESPP)})
+    if len(days) < 2:
+        return None
+    gaps = sorted((b - a).days for a, b in zip(days, days[1:]) if (b - a).days >= 20)[-6:]
+    if not gaps:
+        return None
+    gap = gaps[len(gaps) // 2]
+    nxt = days[-1] + timedelta(days=gap)
+    while nxt < today:
+        nxt += timedelta(days=gap)
+    return nxt
+
+
+def whatif(store: Store, fx, symbol: str, qty: Decimal, price: Decimal, currency: str, rate: Decimal | None,
+           fees: Decimal, next_acq: date | None) -> dict:
+    """Estimate a sale today without saving anything: same rules as the real calculation."""
+    s = store.settings()
+    today = date.today()
+    symbol = symbol.upper()
+    txns = store.txns()
+    link_sell_to_cover(txns)
+    held = compute([t for t in txns if t.symbol == symbol], fx,
+                   Options(superficial_loss=bool(s["superficial_loss"]), designate_47_3=bool(s["designate_47_3"]),
+                           fx_settlement=bool(s["fx_settlement"])))
+    held = held[symbol].shares if symbol in held else ZERO
+    sale = Txn(today, Kind.SELL, symbol, qty=qty, price=price, fees=fees, currency=currency.upper(),
+               fx=rate if currency.upper() != "CAD" else None, source="whatif", note="what-if")
+    opt = Options(superficial_loss=bool(s["superficial_loss"]), designate_47_3=bool(s["designate_47_3"]),
+                  fx_settlement=bool(s["fx_settlement"]))
+    res = compute([t for t in txns if t.symbol == symbol] + [sale], fx, opt)[symbol]
+    d = [x for x in res.dispositions if x.trade_date == today][-1]
+    inc, mr = Decimal(str(s["inclusion_rate"])), Decimal(str(s["marginal_rate"]))
+    taxable = d.gain * inc
+    notes = []
+    if qty > held:
+        notes.append(("error", f"You hold {held.normalize():f} {symbol} shares; selling {qty.normalize():f} is more than that."))
+    guess = expected_next_acquisition(txns, symbol, today)
+    nxt = next_acq or guess
+    if d.raw_gain < 0:
+        notes.append(("info", "A capital loss only offsets capital gains: this year's, those of the 3 previous years "
+                              "(form T1A / TP-1012.A) or future ones. It doesn't reduce tax on your salary."))
+        if d.denied_loss:
+            notes.append(("warn", f"Superficial loss: C${d.denied_loss:,.2f} of the loss would be denied, because "
+                                  f"{symbol} shares were acquired in the 30 days before (or you keep shares bought then). "
+                                  "It's added to the ACB of the shares you keep."))
+        if nxt and today < nxt <= today + timedelta(days=30):
+            notes.append(("warn", f"A vest or ESPP purchase {'is expected' if not next_acq else 'is planned'} on {nxt}, "
+                                  "within 30 days after this sale: the loss would be denied if you still hold those "
+                                  "shares 30 days after the sale."))
+        elif nxt:
+            notes.append(("info", f"Next vest/ESPP {'expected around' if not next_acq else 'on'} {nxt}: more than "
+                                  "30 days away, so it doesn't affect this loss."))
+    else:
+        notes.append(("info", "A gain isn't affected by the superficial-loss rule."))
+    return {"symbol": symbol, "held": f"{held.normalize():f}", "proceeds": f"{d.proceeds:,.2f}",
+            "outlays": f"{d.outlays:,.2f}", "acb": f"{d.acb:,.2f}", "gain": f"{d.gain:,.2f}",
+            "denied": f"{d.denied_loss:,.2f}", "taxable": f"{taxable:,.2f}",
+            "tax": f"{max(taxable, ZERO) * mr:,.2f}", "marginal_rate": f"{mr:.2%}", "inclusion": f"{inc:.0%}",
+            "acb_per_share": f"{(d.acb / qty) if qty else ZERO:,.2f}", "negative": d.gain < 0,
+            "tax_year": d.settle_date.year, "next_expected": guess.isoformat() if guess else "",
+            "notes": [{"level": lv, "text": t} for lv, t in notes]}

@@ -140,6 +140,21 @@ def browser_edition(p) -> None:
         check(pg.inner_text("#txn-title") == "Edit transaction", "an imported transaction opens for editing")
         pg.click("#txn-dialog >> text=Cancel")
 
+        pg.evaluate("acbGo('/opening?symbol=E2EX&date=2026-01-02')")
+        pg.wait_for_selector("#opening-form")
+        pg.fill("#opening-form [name=qty]", "10")
+        pg.fill("#opening-form [name=value]", "1000")
+        pg.click("#opening-form button.primary")
+        pg.wait_for_selector("#whatif-form", timeout=60_000)
+        step("opening-balance wizard saves and the dashboard shows the sale calculator")
+        pg.select_option("#whatif-form [name=symbol]", "E2EX")
+        pg.select_option("#whatif-form [name=currency]", "CAD")
+        pg.fill("#whatif-form [name=qty]", "4")
+        pg.fill("#whatif-form [name=price]", "150")
+        pg.click("#whatif-form button.primary")
+        pg.wait_for_selector("#whatif-result:not([hidden])", timeout=60_000)
+        check("200.00" in pg.inner_text("#whatif-result"), "what-if sale: 4 × 150 − ACB 400 = gain 200")
+
         pg.evaluate("acbGo('/years/2025')")
         pg.wait_for_selector("text=Audit package")
         with pg.expect_download(timeout=60_000) as d:

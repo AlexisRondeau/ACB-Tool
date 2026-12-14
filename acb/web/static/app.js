@@ -250,7 +250,7 @@ async function saveYear(year) {
 }
 async function saveSettings(ev) {
   ev.preventDefault(); const f = ev.target;
-  await api("POST", "/api/settings", { designate_47_3: f.designate_47_3.checked, superficial_loss: f.superficial_loss.checked,
+  await api("POST", "/api/settings", { designate_47_3: f.designate_47_3.checked, superficial_loss: f.superficial_loss.checked, fx_settlement: f.fx_settlement.checked,
     marginal_rate: f.marginal_rate.value, inclusion_rate: f.inclusion_rate.value, province: f.province.value });
   toast("Settings saved");
 }
@@ -267,6 +267,57 @@ async function saveLock(ev) {
   await api("POST", "/api/locks", { symbol: f.symbol.value, until: f.until.value }); reloadPage();
 }
 
+// Opening-balance wizard: live preview, then save as an OPENING transaction.
+function openingPreview() {
+  const f = $("#opening-form"); if (!f) return;
+  const e = f.elements, q = parseFloat(e.qty.value), v = parseFloat(e.value.value), per = e.mode.value === "per";
+  $("#value-label").firstChild.textContent = per ? "ACB per share" : "Total ACB";
+  const cur = e.currency.value, sym = e.symbol.value.trim().toUpperCase() || "the security";
+  const fmt = (n) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  $("#opening-preview").textContent = (q > 0 && v > 0)
+    ? `On ${e.date.value || "that date"} you held ${fmtQty(q)} ${sym} shares with a total ACB of ${cur} ${fmt(per ? q * v : v)}`
+      + ` (${cur} ${fmt(per ? v : v / q)} per share)${cur === "USD" ? ", converted to CAD at the Bank of Canada rate of that date" : ""}.`
+    : "Fill in the fields to see the result.";
+}
+async function saveOpening(ev) {
+  ev.preventDefault();
+  const e = ev.target.elements, per = e.mode.value === "per";
+  if (!(parseFloat(e.qty.value) > 0) || !(parseFloat(e.value.value) > 0)) return toast("Enter the shares and a cost above 0", true);
+  const row = { date: e.date.value, kind: "OPENING", symbol: e.symbol.value.trim().toUpperCase(), qty: e.qty.value.trim(),
+                currency: e.currency.value, note: e.note.value.trim() || "Opening balance",
+                [per ? "price" : "amount"]: e.value.value.trim() };
+  await api("POST", "/api/txns", { row, reason: "opening balance (start from a known ACB)" });
+  toast("Opening balance saved"); setTimeout(() => go("/"), 500);
+}
+// "What if I sell?" card: latest rate on load, estimate on submit (nothing is saved).
+async function initWhatif() {
+  const f = $("#whatif-form"); if (!f) return;
+  f.addEventListener("submit", runWhatif);
+  f.elements.currency.addEventListener("change", () => { f.elements.fx.disabled = f.elements.currency.value === "CAD"; });
+  try {
+    const j = await api("GET", "/api/fx/USD");
+    if (j.rate && !f.elements.fx.value) { f.elements.fx.value = j.rate; $("#whatif-fx-date").textContent = `Bank of Canada, ${j.date}`; }
+  } catch (e) {}
+}
+async function runWhatif(ev) {
+  ev.preventDefault();
+  const e = ev.target.elements, out = $("#whatif-result");
+  const body = { symbol: e.symbol.value, qty: e.qty.value.trim(), price: e.price.value.trim(), currency: e.currency.value,
+                 fx: e.currency.value === "CAD" ? "" : e.fx.value.trim(), fees: e.fees.value.trim(), next_acq: e.next_acq.value };
+  const r = await api("POST", "/api/whatif", body);
+  if (r.next_expected && !e.next_acq.value) $("#whatif-next").textContent = `Expected around ${r.next_expected} (from your past vests)`;
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const tile = (label, value, cls = "") => `<div class="card tile"><div class="label">${label}</div><div class="value ${cls}">${esc(value)}</div></div>`;
+  out.innerHTML = `<div class="grid g4">
+      ${tile("Proceeds after fees (CAD)", (parseFloat(r.proceeds.replace(/,/g, "")) - parseFloat(r.outlays.replace(/,/g, ""))).toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}
+      ${tile(`ACB of the shares sold (C$${esc(r.acb_per_share)}/sh)`, r.acb)}
+      ${tile(r.denied !== "0.00" ? `Capital loss allowed (C$${esc(r.denied)} denied)` : "Capital gain/(loss)", r.gain, r.negative ? "neg" : "")}
+      ${tile(`Est. tax (${esc(r.inclusion)} taxable × ${esc(r.marginal_rate)})`, r.tax)}
+    </div>
+    <p class="muted" style="font-size:12px">Tax year ${r.tax_year} (settlement date). A rough estimate: your real rate depends on your other income.</p>
+    ${r.notes.map((n) => `<div class="check"><span class="pill ${n.level}">${{ error: "⛔", warn: "⚠", info: "ℹ" }[n.level]}</span><div>${esc(n.text)}</div></div>`).join("")}`;
+  out.hidden = false;
+}
 // Dates stored in UTC, shown in the viewer's own time zone.
 function localTimes() {
   for (const t of document.querySelectorAll("time.local-time")) {
@@ -294,6 +345,9 @@ function whatsNew() {
 window.acbInit = () => {
   initDropzone(); initReview(); initCharts(); localTimes(); versionTag(); whatsNew();
   $("#reset-form")?.addEventListener("submit", acbReset);
+  initWhatif();
+  const of = $("#opening-form");
+  if (of) { of.addEventListener("input", openingPreview); of.addEventListener("submit", saveOpening); openingPreview(); }
   const form = $("#txn-dialog form");
   if (form) for (const n of ["qty", "price", "amount"]) form.elements[n].addEventListener("input", showHint);
   $("#txn-dialog form")?.addEventListener("submit", saveTxn);
@@ -314,12 +368,13 @@ document.addEventListener("click", (ev) => {
   const b = ev.target.closest?.("[data-edit-txn]"); if (!b) return;
   ev.preventDefault(); openTxn(b.dataset.editTxn);
 });
-// Buttons that open the add-transaction dialog with fields filled in (e.g. "Add opening balance").
-document.addEventListener("click", (ev) => {
-  const b = ev.target.closest?.("[data-add-txn]"); if (!b) return;
+// Buttons that run one action and refresh the page (e.g. from the health check).
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest?.("[data-post]"); if (!b) return;
   ev.preventDefault();
-  let preset = {}; try { preset = JSON.parse(b.dataset.addTxn); } catch (e) {}
-  openTxn(null, preset);
+  if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+  b.disabled = true;
+  try { await api("POST", b.dataset.post, {}); toast("Done"); reloadPage(); } finally { b.disabled = false; }
 });
 let resizeTimer;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(initCharts, 200); });

@@ -9,6 +9,10 @@
       use their vest-date value instead of your average cost. Must also be designated in your return; agree with your accountant.</span></span></label>
     <label style="flex-direction:row; gap:8px; align-items:flex-start; color:var(--text)"><input type="checkbox" name="superficial_loss" {{ "checked" if s.superficial_loss }}>
       <span><b>Apply the superficial loss rule</b><br><span class="muted">Deny a loss when identical shares are acquired within 30 days before or after and still held; add it to the ACB.</span></span></label>
+    <label style="flex-direction:row; gap:8px; align-items:flex-start; color:var(--text)"><input type="checkbox" name="fx_settlement" {{ "checked" if s.fx_settlement }}>
+      <span><b>Convert purchases and sales at the settlement-date exchange rate</b><br><span class="muted">Off (default): Bank of Canada
+      rate on the trade date. On: rate on the settlement date (T+1, T+2 before May 28, 2024), as some people and tools such as
+      AdjustedCostBase.ca do. Vests, ESPP purchases and dividends always use their own date. Pick one method and keep it.</span></span></label>
   </div>
   <div class="form-grid" style="margin-top:12px">
     <label>Marginal tax rate (for estimates)<input name="marginal_rate" value="{{ s.marginal_rate }}" inputmode="decimal"></label>
