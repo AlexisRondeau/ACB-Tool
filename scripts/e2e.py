@@ -135,10 +135,10 @@ def browser_edition(p) -> None:
         pg.evaluate("acbGo('/years/2025')")
         pg.wait_for_selector("text=Audit package")
         with pg.expect_download(timeout=60_000) as d:
-            pg.click("text=Excel workbook")
+            pg.click("a.btn:has-text('Excel workbook')")
         check(d.value.path().read_bytes()[:2] == b"PK", f"Excel export ({d.value.suggested_filename})")
         with pg.expect_popup(timeout=60_000):
-            pg.click("text=PDF summary")
+            pg.click("a.btn:has-text('PDF summary')")
         step("PDF summary opens a printable page")
         pg.evaluate("acbGo('/settings')")
         pg.wait_for_selector("#backup")
