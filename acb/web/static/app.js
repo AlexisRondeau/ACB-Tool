@@ -90,13 +90,28 @@ async function openTxn(source = null, preset = {}) {
   form.elements.reason.value = "";
   showHint(); d.showModal();
 }
-function showHint() { const k = $("#txn-dialog form").elements.kind.value; $("#kind-hint").textContent = HINTS[k] || ""; }
+function showHint() {
+  const f = $("#txn-dialog form").elements, k = f.kind.value;
+  let text = HINTS[k] || "";
+  if (k === "OPENING") {
+    const q = parseFloat(f.qty.value), p = parseFloat(f.price.value), a = parseFloat(f.amount.value);
+    const fmt = (n) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+    if (a > 0 && q > 0) text += ` → Total ACB ${fmt(a)} = ${fmt(a / q)} per share.`;
+    else if (p > 0 && q > 0) text += ` → Total ACB will be ${fmt(q * p)} (${fmt(q)} × ${fmt(p)}).`;
+    else text += " You can enter either the total ACB in Amount, or the ACB per share in Price.";
+  }
+  $("#kind-hint").textContent = text;
+}
 async function saveTxn(ev) {
   ev.preventDefault();
   const form = ev.target, source = form.dataset.source;
   const row = {}; for (const f of FIELDS) row[f] = form.elements[f].value.trim();
   row.superficial = form.elements.superficial.checked ? "yes" : "";
   if (!row.date || !row.symbol) return toast("Date and symbol are required", true);
+  const costless = ["OPENING", "BUY", "VEST", "ESPP", "DRIP"].includes(row.kind) && parseFloat(row.qty) > 0
+    && !(parseFloat(row.price) > 0) && !(parseFloat(row.amount) > 0);
+  if (costless && !confirm("No price or amount entered: these shares will count as costing $0, which overstates "
+      + "your gain when they're sold. Save anyway?")) return;
   const reason = form.elements.reason.value.trim();
   if (source) {
     const doc = form.elements.doc?.value || "";
@@ -259,6 +274,11 @@ function localTimes() {
     if (!isNaN(d)) t.textContent = d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   }
 }
+function versionTag() {
+  const v = $(".vtag[data-updated]"); if (!v) return;
+  const d = new Date(v.dataset.updated);
+  if (!isNaN(d)) v.title = v.title.replace(v.dataset.updated, d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
+}
 // One-time "what's new" banner after an update (not shown on a first visit).
 function whatsNew() {
   const el = $("#whatsnew"); if (!el) return;
@@ -272,11 +292,28 @@ function whatsNew() {
 }
 
 window.acbInit = () => {
-  initDropzone(); initReview(); initCharts(); localTimes(); whatsNew();
+  initDropzone(); initReview(); initCharts(); localTimes(); versionTag(); whatsNew();
+  $("#reset-form")?.addEventListener("submit", acbReset);
+  const form = $("#txn-dialog form");
+  if (form) for (const n of ["qty", "price", "amount"]) form.elements[n].addEventListener("input", showHint);
   $("#txn-dialog form")?.addEventListener("submit", saveTxn);
   $("#txn-dialog form")?.elements.kind.addEventListener("change", showHint);
 };
 document.addEventListener("DOMContentLoaded", () => window.acbInit());
+async function acbReset(ev) {
+  ev.preventDefault();
+  const word = ev.target.elements.confirm.value.trim();
+  if (word.toUpperCase() !== "ERASE") return toast("Type ERASE in the box to confirm", true);
+  if (!confirm("Erase all your data now? This can't be undone without a backup.")) return;
+  await api("POST", "/api/reset", { confirm: word });
+  try { localStorage.removeItem("acb-seen-notes"); } catch (e) {}
+  toast("All data erased"); setTimeout(() => go("/"), 600);
+}
+// Buttons that open the edit dialog for one transaction (e.g. from the health check).
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest?.("[data-edit-txn]"); if (!b) return;
+  ev.preventDefault(); openTxn(b.dataset.editTxn);
+});
 // Buttons that open the add-transaction dialog with fields filled in (e.g. "Add opening balance").
 document.addEventListener("click", (ev) => {
   const b = ev.target.closest?.("[data-add-txn]"); if (!b) return;

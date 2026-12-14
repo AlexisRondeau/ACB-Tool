@@ -40,13 +40,21 @@
 
 {% for e in snap.errors %}<div class="check"><span class="pill error">⛔ Error</span><div>{{ e }}</div></div>{% endfor %}
 
+{% if has_data %}{% if health %}
+<div class="card health" style="margin-bottom:12px"><b>Data health check</b> <span class="pill error">{{ health|length }} to fix</span>
+  {% for h in health %}<div class="check"><span class="pill {{ h.level }}">{{ "⛔ Fix" if h.level == "error" else "⚠ Review" }}</span>
+    <div><div class="t">{{ h.title }}</div><div class="d">{{ h.detail }}</div>{{ actions(h.actions) }}</div></div>{% endfor %}
+</div>{% else %}
+<div class="card health ok" style="margin-bottom:12px"><span class="pill ok">✓ Data health check</span>
+  <span class="muted">No missing history, no $0-cost shares, all exchange rates found, no pending imports.</span></div>
+{% endif %}{% endif %}
+
 {% for sym, r in snap.results.items() %}
 <div class="grid g4" style="margin-bottom:12px">
   {% if r.missing_shares %}
   <div class="card tile" style="border-color:var(--error)"><div class="label">{{ sym }} · shares held</div>
     <div class="value neg" title="Recorded shares minus shares sold without a known purchase">{{ r.net_shares|qty }}</div>
-    <div class="hint neg">In the red: {{ r.missing_shares|qty }} sold share(s) have no recorded purchase, so ACB is understated and gains overstated.</div>
-    {{ actions(missing_actions(snap, [sym])) }}
+    <div class="hint neg">In the red: {{ r.missing_shares|qty }} sold share(s) have no recorded purchase, so ACB is understated and gains overstated. See the health check above.</div>
     <div class="hint"><a href="/ledger/{{ sym }}">Open ACB ledger →</a></div></div>
   {% else %}
   <div class="card tile"><div class="label">{{ sym }} · shares held</div><div class="value">{{ r.shares|qty }}</div>

@@ -88,7 +88,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         last = store.last_backup()
         backup_days = (date.today() - date.fromisoformat(last[:10])).days if last else None
         return page(request, "dashboard.html", snap=snap, gains=services.gains_by_year(snap),
-                    backup_days=backup_days, has_data=bool(snap.txns),
+                    backup_days=backup_days, has_data=bool(snap.txns), health=services.health(store, snap),
                     series=script_json(services.series(snap)), year_cards=year_cards,
                     imports=list(reversed(store.imports()))[:8], settings=snap.settings)
 
@@ -335,6 +335,14 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         data = await request.body()
         n = guard(store.restore_zip, data)
         return {"ok": True, "transactions": n}
+
+    @app.post("/api/reset")
+    async def reset(request: Request):
+        b = await body(request)
+        if str(b.get("confirm", "")).strip().upper() != "ERASE":
+            raise HTTPException(400, "Type ERASE to confirm")
+        guard(store.erase, not browser)
+        return {"ok": True}
 
     @app.post("/api/settings")
     async def save_settings(request: Request):

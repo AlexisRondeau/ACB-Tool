@@ -12,6 +12,7 @@
   {% if BROWSER %}<button class="small" onclick="acbSetMode('mine')" style="margin-left:10px">Leave demo</button>{% endif %}</div>{% endif %}
 <header class="topbar">
   <a class="brand" href="/">ACB Tracker</a>
+  <a class="vtag" href="/settings#about" title="Version {{ APP.version }}{% if APP.updated %} · updated {{ APP.updated }}{% endif %} · see what's new"{% if APP.updated %} data-updated="{{ APP.updated }}"{% endif %}>v{{ APP.version.split("-")[0] }}</a>
   <nav>
     <a href="/">Dashboard</a>
     <a href="/transactions">Transactions</a>
@@ -23,7 +24,7 @@
 </header>
 {% set wn = WHATS_NEW[0] if WHATS_NEW else None %}
 <main>
-{% if wn %}<div id="whatsnew" class="whatsnew" hidden data-notes="{{ wn.date }}">
+{% if wn %}<div id="whatsnew" class="whatsnew" hidden data-notes="{{ wn.date }}-{{ wn['items']|length }}">
   <div class="row"><b>✨ Updated: what's new ({{ wn.date }})</b><span class="spacer"></span>
     <a href="/settings#about">All changes</a><button class="small" id="whatsnew-close">Got it</button></div>
   <ul>{% for i in wn["items"] %}<li>{{ i }}</li>{% endfor %}</ul></div>{% endif %}

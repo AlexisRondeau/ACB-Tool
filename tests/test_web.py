@@ -241,3 +241,20 @@ def test_version_footer_whats_new_and_share_total(client):
     assert version.whats_new()[0]["items"][0] in c.get("/settings").text
     year = c.get("/years/2026").text
     assert '<td colspan="3">Total</td><td class="n">20.5' in year
+
+
+def test_opening_balance_per_share_health_check_and_reset(client):
+    c, data = client
+    add = lambda row: c.post("/api/txns", json={"row": row, "reason": "test"})
+    add({"date": "2022-06-16", "kind": "OPENING", "symbol": "ZZZ", "qty": "100", "price": "40", "currency": "CAD"})
+    home = c.get("/").text
+    assert "4,000.00" in home and "40.00" in home                    # total ACB and ACB/share from shares x price
+    assert "No missing history" in home                              # healthy
+    zero = add({"date": "2023-01-05", "kind": "BUY", "symbol": "ZZZ", "qty": "5", "currency": "CAD"}).json()["source"]
+    home = c.get("/").text
+    assert "Data health check" in home and "has no cost" in home and f'data-edit-txn="{zero}"' in home
+    assert 'class="vtag"' in home
+    assert c.post("/api/reset", json={"confirm": "nope"}).status_code == 400
+    assert c.post("/api/reset", json={"confirm": "ERASE"}).status_code == 200
+    assert "Welcome to ACB Tracker" in c.get("/").text
+    assert list((data / "backup").glob("before-erase-*.zip"))         # server edition keeps a copy
