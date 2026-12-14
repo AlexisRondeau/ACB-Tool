@@ -75,6 +75,20 @@ dialog .body { padding: 16px; max-height: 70vh; overflow: auto; } dialog .foot {
 .source-pane img { max-width: 100%; border-radius: 6px; }
 tr.skip td { opacity: .55; }
 td input { width: 100%; min-width: 70px; padding: 3px 5px; }
+/* import review: sized columns so the whole row fits without sideways scrolling */
+#review-table th, #review-table td { padding: 5px 4px; vertical-align: middle; }
+#review-table td { width: 1%; } #review-table td:last-child { width: auto; }
+#review-table td input, #review-table td select { min-width: 0; padding: 3px 4px; }
+#review-table [data-col=date] { width: 7.3em; } #review-table [data-col=kind] { width: 9.6em; }
+#review-table [data-col=symbol] { width: 4.8em; } #review-table [data-col=currency] { width: 4.8em; }
+#review-table [data-col=qty], #review-table [data-col=fees] { width: 5em; }
+#review-table [data-col=price], #review-table [data-col=amount] { width: 6em; }
+#review-table .pill { white-space: normal; line-height: 1.25; }
+#review-table [data-col=qty], #review-table [data-col=price], #review-table [data-col=fees],
+#review-table [data-col=amount] { text-align: right; font-variant-numeric: tabular-nums; }
+#review-table [data-col=account] { width: 7em; } #review-table [data-col=note] { width: 100%; min-width: 7em; }
+details.source-pane { position: static; max-height: none; } details.source-pane summary { cursor: pointer; }
+details.source-pane[open] summary { margin-bottom: 8px; } details.source-pane pre { max-height: 50vh; overflow: auto; }
 #toast { position: fixed; bottom: 18px; right: 18px; background: var(--text); color: var(--surface); padding: 10px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 420px; }
 #toast.show { opacity: .95; } #toast.err { background: var(--error); color: #fff; }
 /* charts */

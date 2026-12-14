@@ -146,6 +146,7 @@ function initReview() {
   const rows = JSON.parse($("#rows-json").textContent);
   const cols = ["date", "kind", "symbol", "qty", "price", "fees", "amount", "currency", "account", "note"];
   const tbody = $("tbody", tbl);
+  const kinds = $$("#txn-dialog select[name=kind] option").map(o => o.value);
   const STATUS = { new: ["ok", "New"], already_imported: ["gray", "Already imported"],
                    before_opening: ["gray", "Covered by history"], possible_duplicate: ["warn", "Possible duplicate"],
                    deleted_before: ["gray", "Deleted earlier"] };
@@ -158,8 +159,12 @@ function initReview() {
     const [cls, label] = STATUS[r.status] || ["gray", r.status]; pill.className = "pill " + cls; pill.textContent = label;
     pill.title = r.why || ""; cs.append(pill); tr.append(cs);
     for (const c of cols) {
-      const td = document.createElement("td"); const inp = document.createElement("input");
-      inp.value = r.row[c] ?? ""; inp.dataset.col = c; inp.dataset.i = i; td.append(inp); tr.append(td);
+      const td = document.createElement("td"), val = r.row[c] ?? "";
+      const opts = c === "kind" ? kinds : c === "currency" ? ["USD", "CAD"] : null;
+      const inp = document.createElement(opts ? "select" : "input");
+      if (opts) for (const o of (opts.includes(val) || !val ? opts : [val, ...opts])) inp.add(new Option(o, o));
+      else if (["qty", "price", "fees", "amount"].includes(c)) inp.inputMode = "decimal";
+      inp.value = val; inp.title = val; inp.dataset.col = c; inp.dataset.i = i; td.append(inp); tr.append(td);
     }
     tbody.append(tr);
   });
@@ -168,7 +173,7 @@ function initReview() {
     for (const cb of $$("input[type=checkbox][data-i]", tbody)) {
       if (!cb.checked) continue;
       const i = +cb.dataset.i, row = { ...rows[i].row, _status: rows[i].status };
-      for (const inp of $$(`input[data-i="${i}"][data-col]`, tbody)) row[inp.dataset.col] = inp.value.trim();
+      for (const inp of $$(`[data-i="${i}"][data-col]`, tbody)) row[inp.dataset.col] = inp.value.trim();
       picked.push(row);
     }
     const j = await api("POST", acbPath().replace("/import/", "/api/import/") + "/accept", { rows: picked });
