@@ -418,6 +418,19 @@ def reconcile(snap: Snapshot, symbol: str, broker_qty: Decimal | None = None) ->
             out["hints"].append("Your broker shows more shares than the app. Usually a vest, ESPP purchase or transfer in "
                                 "is missing: import both Schwab files (Equity Awards and brokerage) from your first vest "
                                 "to today.")
+        if diff < 0:
+            # Sales come from the brokerage files: shares received before the earliest of them may have been sold unseen.
+            sale_accounts = {t.account for t in snap.txns if t.symbol == symbol and t.kind == Kind.SELL}
+            dates = [t.date for t in snap.txns if t.account in sale_accounts]
+            start = min(dates) if dates else None
+            early = sum((x.shares_change for x in r.ledger if x.shares_change > 0 and (start is None or x.txn.date < start)),
+                        ZERO)
+            if early > 0:
+                out["hints"].append(
+                    f"{early.normalize():f} share(s) were received before your brokerage history starts"
+                    + (f" ({start})" if start else "") + ". Any sale before that date is missing: export the brokerage "
+                    "history from your first vest onwards (choose the widest date range) and import it. Also import the "
+                    "history of any other account your shares were moved to (sales and reinvested dividends there).")
         if snap.fallbacks:
             out["hints"].append(f"{len(snap.fallbacks)} sell-to-cover sale(s) weren't found in the brokerage file.")
     return out

@@ -333,3 +333,13 @@ def test_holdings_check_explains_the_share_count(client):
     assert c.get("/holdings/NOPE").status_code == 404
     imp = c.get("/import").text
     assert "which Schwab files do I need" in imp and "Your data so far" in imp and "Schwab Equity Awards" in imp
+
+
+def test_holdings_check_flags_shares_received_before_brokerage_history(client):
+    c, data = client
+    add = lambda **r: c.post("/api/txns", json={"row": {"symbol": "XYZ", "currency": "USD", **r}})
+    add(date="2024-03-15", kind="VEST", qty="100", price="10", account="Plan")
+    add(date="2025-06-18", kind="VEST", qty="50", price="12", account="Plan")
+    add(date="2025-07-01", kind="SELL", qty="20", price="15", account="Brokerage")
+    html = c.get("/holdings/XYZ?broker=60").text
+    assert "Difference: -70" in html and "received before your brokerage history starts (2025-07-01)" in html
