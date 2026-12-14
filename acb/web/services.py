@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -22,6 +22,7 @@ class Snapshot:
     fallbacks: list[Txn]
     settings: dict
     errors: list[str] = field(default_factory=list)
+    designation_effect: list[dict] = field(default_factory=list)   # per tax year, gains without vs with s.47(3)
 
 
 def snapshot(store: Store, fx: BankOfCanadaFx) -> Snapshot:
@@ -42,7 +43,25 @@ def snapshot(store: Store, fx: BankOfCanadaFx) -> Snapshot:
     except FxError as e:
         errors.append(str(e))
         results = {}
-    return Snapshot(txns, results, fallbacks, s, errors)
+    effect = []
+    if results and not opt.designate_47_3 and not s.get("hide_47_3_hint"):
+        vest_lots = {t.lot for t in txns if t.kind == Kind.VEST and t.lot}
+        if any(t.kind == Kind.SELL and t.lot in vest_lots for t in txns):
+            try:
+                alt = compute(txns, fx, replace(opt, designate_47_3=True))
+            except FxError:
+                alt = {}
+
+            def by_year(res):
+                out = defaultdict(lambda: ZERO)
+                for r in res.values():
+                    for d in r.dispositions:
+                        out[d.tax_year] += d.gain
+                return out
+            now, then = by_year(results), by_year(alt)
+            effect = [{"year": y, "now": now[y], "designated": then[y]}
+                      for y in sorted(set(now) | set(then), reverse=True) if alt and abs(now[y] - then[y]) >= 1]
+    return Snapshot(txns, results, fallbacks, s, errors, effect)
 
 
 def years_in(snap: Snapshot) -> list[int]:
@@ -187,6 +206,16 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
             "Treated as shares withheld for tax. If the shares were really sold, import the brokerage export "
             "covering those dates.", [{"label": "Import files", "href": "/import"},
                                       {"label": "View those vests", "href": "/transactions?view=rows&kind=VEST"}])
+    if snap.designation_effect:
+        lines = "; ".join(f"{e['year']}: C${e['now']:,.0f} now, C${e['designated']:,.0f} with it"
+                          for e in snap.designation_effect)
+        add("info", "Sell-to-cover sales: the s.47(3) designation would change your capital gains",
+            f"{lines}. With the designation, shares sold within 30 days of vesting use their vest-date value "
+            "instead of your average cost. You must also designate them in your tax return: confirm with your "
+            "accountant before relying on it.",
+            [{"label": "Turn it on", "post": "/api/settings/designate-47-3", "primary": True},
+             {"label": "Keep it off", "post": "/api/settings/hide-47-3-hint"},
+             {"label": "Settings", "href": "/settings"}])
     pend = store.pending_imports()
     if pend:
         add("warn", f"{len(pend)} import(s) waiting for review", ", ".join(p["filename"] for p in pend),

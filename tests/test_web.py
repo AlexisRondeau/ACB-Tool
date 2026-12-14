@@ -136,6 +136,25 @@ def test_events_view_groups_a_vest_with_its_sell_to_cover(client):
     assert c.get("/compare").status_code == 200   # no AdjustedCostBase.ca export stored: explains what to do
 
 
+def test_health_check_shows_s47_3_effect_and_can_turn_it_on_or_hide_it(client):
+    c, data = client
+    for f in (EAC, BRK):
+        iid = upload(c, f)
+        c.post(f"/api/import/{iid}/accept", json={"rows": [r["row"] for r in staged(data, iid)["rows"] if r["include"]]})
+    # an older purchase at a different price makes the average cost differ from the vest-date value
+    c.post("/api/txns", json={"row": {"date": "2025-01-10", "kind": "BUY", "symbol": "ACME", "qty": "10",
+                                      "price": "50", "currency": "USD"}})
+    tip = "Sell-to-cover sales: the s.47(3) designation would change"
+    assert tip in c.get("/").text
+    assert c.post("/api/settings/hide-47-3-hint").status_code == 200
+    assert tip not in c.get("/").text
+    c.post("/api/settings", json={"hide_47_3_hint": False})
+    assert tip in c.get("/").text
+    assert c.post("/api/settings/designate-47-3").status_code == 200
+    html = c.get("/").text
+    assert tip not in html and "Data health check" in html
+
+
 # ---------------- duplicate protection when files overlap ----------------
 def _accept_new(c, data, iid):
     rows = [{**r["row"], "_status": r["status"]} for r in staged(data, iid)["rows"] if r["include"]]

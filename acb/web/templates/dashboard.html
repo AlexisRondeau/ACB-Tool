@@ -46,8 +46,10 @@
 {% for e in snap.errors %}<div class="check"><span class="pill error">⛔ Error</span><div>{{ e }}</div></div>{% endfor %}
 
 {% if has_data %}{% if health %}
-<div class="card health" style="margin-bottom:12px"><b>Data health check</b> <span class="pill error">{{ health|length }} to fix</span>
-  {% for h in health %}<div class="check"><span class="pill {{ h.level }}">{{ "⛔ Fix" if h.level == "error" else "⚠ Review" }}</span>
+{% set todo = health|rejectattr("level", "equalto", "info")|list %}
+<div class="card health" style="margin-bottom:12px"><b>Data health check</b>
+  {% if todo %}<span class="pill error">{{ todo|length }} to fix</span>{% else %}<span class="pill ok">✓ nothing to fix</span>{% endif %}
+  {% for h in health %}<div class="check"><span class="pill {{ h.level }}">{{ "⛔ Fix" if h.level == "error" else "💡 Tip" if h.level == "info" else "⚠ Review" }}</span>
     <div><div class="t">{{ h.title }}</div><div class="d">{{ h.detail }}</div>{{ actions(h.actions) }}</div></div>{% endfor %}
 </div>{% else %}
 <div class="card health ok" style="margin-bottom:12px"><span class="pill ok">✓ Data health check</span>
