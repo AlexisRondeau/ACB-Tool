@@ -19,7 +19,8 @@
       "Check against your broker: also shows the moves between your accounts (Equity Awards → brokerage, to another broker), which are not counted again.",
       "Stock splits: Schwab brokerage rows dated before a known split (e.g. AVGO 10-for-1 on 2024-07-15) are converted to the post-split basis, like the Equity Awards export already is, so older history can be imported safely. ACB is unchanged.",
       "Data health check: warns if a known split was also added by hand on top of already-adjusted Schwab imports.",
-      "Fixed: older Schwab vests now show the full picture on the Transactions page, e.g. \"240 shares vested · 130 withheld for tax · 110 kept\" instead of \"110 shares vested\"."
+      "Fixed: older Schwab vests now show the full picture on the Transactions page, e.g. \"240 shares vested · 130 withheld for tax · 110 kept\" instead of \"110 shares vested\".",
+      "New: import Fidelity NetBenefits \"Custom transaction summary\" PDFs. Sales are read lot by lot (grouped per day), and ESPP purchases are rebuilt from the shares sold, with their fair market value taken from an RSU vest of the same days (check it against your purchase confirmation)."
     ]
   },
   {

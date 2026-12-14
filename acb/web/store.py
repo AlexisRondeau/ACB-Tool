@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .. import journal
 from ..importers import PARSERS, acbca, schwab
-from ..importers import pdf_text
+from ..importers import fidelity, pdf_text
 from ..models import Kind, Txn
 
 DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": "0.5331",
@@ -201,6 +201,10 @@ class Store:
             if not text.strip():
                 warnings.append("This PDF has no text layer (it's a scan). OCR is not enabled: enter the rows "
                                 "manually; the PDF is kept as supporting evidence.")
+            elif fidelity.detect(text):
+                fmt = "fidelity-netbenefits"
+                txns, warnings = fidelity.parse_text(text, _safe_name(filename))
+                warnings += fidelity.fill_espp_fmv(txns, self.txns())
             else:
                 txns = pdf_text.propose(text, default_symbol)
                 if txns:
