@@ -8,7 +8,9 @@
       "Simpler add/edit form: rarely needed fields (FX override, lot, sold to cover, forced superficial loss) are under Advanced, and Dividend type only shows for dividends.",
       "Import review fits the screen: no more scrolling sideways. Type and currency are drop-down lists, and the source document is a panel you can open under the table.",
       "Fixed: Discard didn't work on an import where no rows could be read (e.g. a PDF).",
-      "Schwab brokerage import now lists the cash-only rows it leaves out (wires, and the sell-to-cover tax 'Journal' rows) so you can see nothing was missed."
+      "Schwab brokerage import now lists the cash-only rows it leaves out (wires, and the sell-to-cover tax 'Journal' rows) so you can see nothing was missed.",
+      "Data health check: if you have sell-to-cover sales, a tip shows how much the s.47(3) designation would change your capital gains each year, with buttons to turn it on or keep it off.",
+      "A PDF with no readable transactions now says so clearly and points to the CSV exports that hold the same figures."
     ]
   },
   {

@@ -26,7 +26,7 @@ from ..importers import PARSERS, acbca, schwab
 from ..importers import pdf_text
 from ..models import Kind, Txn
 
-DEFAULT_SETTINGS = {"designate_47_3": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": "0.5331",
+DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": "0.5331",
                     "province": "QC", "inclusion_rate": "0.5"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"}
 YEAR_STATUSES = ["Not started", "In progress", "Ready for accountant", "Sent to accountant", "Filed", "Amended"]
@@ -198,8 +198,14 @@ class Store:
                                 "manually; the PDF is kept as supporting evidence.")
             else:
                 txns = pdf_text.propose(text, default_symbol)
-                warnings.append(f"{len(txns)} row(s) proposed from the PDF text. Check every value against "
-                                "the document before accepting.")
+                if txns:
+                    warnings.append(f"{len(txns)} row(s) proposed from the PDF text. Check every value against "
+                                    "the document before accepting.")
+                else:
+                    warnings.append("No transactions could be read from this PDF. Broker PDFs (e.g. a Schwab "
+                                    "sell-to-cover confirmation or statement) have the same figures as the CSV "
+                                    "exports: import the Equity Awards and brokerage CSV files instead. Press "
+                                    "Discard: the PDF stays under Documents as supporting evidence.")
         elif ext in IMAGE_EXT:
             fmt = "image"
             warnings.append("Screenshot stored as evidence. OCR is not enabled: add the transactions manually "

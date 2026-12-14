@@ -391,6 +391,17 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         store.save_settings(b)
         return {"ok": True}
 
+    @app.post("/api/settings/designate-47-3")
+    async def designate_47_3():
+        store.save_settings({"designate_47_3": True})
+        store.log("settings.designate_47_3", on=True, via="health check")
+        return {"ok": True}
+
+    @app.post("/api/settings/hide-47-3-hint")
+    async def hide_47_3_hint():
+        store.save_settings({"hide_47_3_hint": True})
+        return {"ok": True}
+
     @app.post("/api/locks")
     async def set_lock(request: Request):
         b = await body(request)
