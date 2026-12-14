@@ -88,10 +88,13 @@ async function openTxn(source = null, preset = {}) {
   // On a review page, manual entries are linked to the document being reviewed by default.
   if (form.elements.doc) form.elements.doc.value = (!source && $("#review-doc")?.dataset.doc) || "";
   form.elements.reason.value = "";
+  // Advanced fields open only when the row uses one of them.
+  $("#txn-advanced").open = ["fx", "lot", "sell_to_cover_qty"].some((n) => form.elements[n].value) || form.elements.superficial.checked;
   showHint(); d.showModal();
 }
 function showHint() {
   const f = $("#txn-dialog form").elements, k = f.kind.value;
+  for (const el of document.querySelectorAll("#txn-dialog [data-kinds]")) el.hidden = !el.dataset.kinds.split(",").includes(k);
   let text = HINTS[k] || "";
   if (k === "OPENING") {
     const q = parseFloat(f.qty.value), p = parseFloat(f.price.value), a = parseFloat(f.amount.value);

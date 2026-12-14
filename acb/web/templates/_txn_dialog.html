@@ -11,13 +11,16 @@
         <label>Fees / commission<input name="fees" inputmode="decimal"></label>
         <label>Amount (dividends, ROC, opening ACB…)<input name="amount" inputmode="decimal"></label>
         <label>Currency<select name="currency"><option>USD</option><option>CAD</option></select></label>
-        <label>FX override (CAD per unit)<input name="fx" inputmode="decimal" placeholder="blank = Bank of Canada"></label>
         <label>Account<input name="account" placeholder="Broker or plan name"></label>
-        <label>Lot (s.47(3) link)<input name="lot"></label>
-        <label>Sold to cover (vests)<input name="sell_to_cover_qty" inputmode="decimal"></label>
-        <label>Dividend type<select name="dividend_type"><option value="">auto</option><option>foreign</option><option>eligible</option><option>non-eligible</option></select></label>
-        <label style="flex-direction:row; align-items:center; gap:6px"><input type="checkbox" name="superficial"> Superficial loss (force)</label>
+        <label data-kinds="DIVIDEND">Dividend type<select name="dividend_type"><option value="">auto</option><option>foreign</option><option>eligible</option><option>non-eligible</option></select></label>
         <label class="wide">Note<input name="note"></label>
+        <details class="wide" id="txn-advanced"><summary>Advanced (rarely needed; filled in by imports)</summary>
+          <div class="form-grid" style="margin-top:8px">
+            <label>FX override (CAD per unit)<input name="fx" inputmode="decimal" placeholder="blank = Bank of Canada"></label>
+            <label title="Links a sell-to-cover sale to its vest for the s.47(3) designation">Lot (s.47(3) link)<input name="lot"></label>
+            <label title="Shares sold at vest to pay the tax (sell-to-cover)">Sold to cover (vests)<input name="sell_to_cover_qty" inputmode="decimal"></label>
+            <label style="flex-direction:row; align-items:center; gap:6px" title="Deny this loss even if the 30-day test doesn't find the repurchase (e.g. bought in another security or account the app doesn't track)"><input type="checkbox" name="superficial"> Superficial loss (force)</label>
+          </div></details>
         <label class="wide">Reason for this change (kept in the change log; required when editing)<input name="reason"></label>
         {% if docs %}<label class="wide">Supporting document to link<select name="doc"><option value="">—</option>
           {% for d in docs %}<option value="{{ d.sha256 }}">{{ d.name }} · {{ d.uploaded_at[:10] }}</option>{% endfor %}</select></label>{% endif %}
