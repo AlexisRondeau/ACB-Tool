@@ -70,7 +70,7 @@ def _account_name(path: Path) -> str:
 def parse_brokerage(path: Path) -> tuple[list[Txn], list[str]]:
     account = _account_name(path)
     ids = _Ids("schwab-brk")
-    txns, warnings = [], []
+    txns, warnings, cash_only = [], [], {}
     with path.open(newline="", encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):
             if not r.get("Date") or not r["Date"][:1].isdigit():
@@ -99,10 +99,17 @@ def parse_brokerage(path: Path) -> tuple[list[Txn], list[str]]:
                 txns.append(Txn(kind=Kind.TRANSFER, qty=qty,
                                 **{**common, "note": "Shares moved between own accounts (e.g. to another broker): no ACB effect"}))
             elif a in CASH_ONLY:
+                cash_only[action] = cash_only.get(action, 0) + 1
                 continue
             else:
                 warnings.append(f"{path.name}: skipped unrecognized action '{action}' on {d} "
                                 f"({sym} qty={qty} amount={amount}); enter it manually if it matters.")
+    if cash_only:
+        warnings.append("Cash-only rows not imported (no effect on ACB): "
+                        + ", ".join(f"{n} × {a}" for a, n in cash_only.items())
+                        + (". 'Journal' rows such as \"Gencash transaction for SPS RS Lapse Tool\" are the tax "
+                           "paid from sell-to-cover proceeds; the sales themselves are the 'Sell' rows, matched to "
+                           "their vests automatically." if "Journal" in cash_only else "."))
     return txns, warnings
 
 
