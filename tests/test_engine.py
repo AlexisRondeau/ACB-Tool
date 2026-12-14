@@ -177,3 +177,15 @@ def test_fx_on_settlement_date_for_trades_only():
     settle = compute([buy], Fx(), Options(fx_settlement=True))["ZZZ"].acb
     assert trade == D(1000) * D("1.316") and settle == D(1000) * D("1.317")
     assert compute([vest], Fx(), Options(fx_settlement=True))["ZZZ"].acb == D(100) * D("1.316")
+
+
+def test_schwab_withholding_reported_as_sale_at_fmv_is_not_a_missing_sale():
+    from acb.engine import link_sell_to_cover
+    withheld = Txn(date=date(2024, 6, 17), kind=Kind.VEST, symbol="X", qty=D("100"), price=D("173.51"), lot="A@1",
+                   sell_to_cover_qty=D("60"), note="RSU award A: 100 vested at FMV 173.51; 60 sold to cover at $173.51")
+    sold = Txn(date=date(2025, 12, 15), kind=Kind.VEST, symbol="X", qty=D("100"), price=D("339.81"), lot="B@1",
+               sell_to_cover_qty=D("55"), note="RSU award B: 100 vested; 55 sold to cover at $332.85")
+    fallbacks = link_sell_to_cover([withheld, sold])
+    assert fallbacks == [sold]                           # only the real sale that's missing is reported
+    assert withheld.qty == 40 and "withheld for tax at FMV" in withheld.note
+    assert sold.qty == 45

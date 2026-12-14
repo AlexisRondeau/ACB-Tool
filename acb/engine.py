@@ -10,6 +10,7 @@ Rules implemented (see SPEC.md §2):
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -100,10 +101,23 @@ def link_sell_to_cover(txns: list[Txn], max_days: int = 7) -> list[Txn]:
                 break
         else:
             vest.qty -= vest.sell_to_cover_qty
-            vest.note += f" | sell-to-cover sale not found: treated as {vest.sell_to_cover_qty} sh withheld"
-            fallbacks.append(vest)
+            if _withheld_at_fmv(vest):
+                # Schwab reports withheld shares with a "sale price" equal to the vest FMV and no brokerage sale:
+                # nothing was sold, so this is expected, not a gap in the history.
+                vest.note += f" | {vest.sell_to_cover_qty} sh withheld for tax at FMV (no sale)"
+            else:
+                vest.note += f" | sell-to-cover sale not found: treated as {vest.sell_to_cover_qty} sh withheld"
+                fallbacks.append(vest)
             vest.sell_to_cover_qty = Decimal(0)
     return fallbacks
+
+
+_STC_PRICE = re.compile(r"sold to cover at \$?([\d,]+(?:\.\d+)?)")
+
+
+def _withheld_at_fmv(vest: Txn) -> bool:
+    m = _STC_PRICE.search(vest.note or "")
+    return bool(m) and Decimal(m.group(1).replace(",", "")) == vest.price
 
 
 def compute(txns: list[Txn], fx: FxProvider, options: Options | None = None) -> dict[str, SecurityResult]:
