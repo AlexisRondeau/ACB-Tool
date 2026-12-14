@@ -421,6 +421,26 @@ class Store:
         self.log("backup.restore", files=len(names))
         return len(self.txns())
 
+    def erase(self, keep_copy: bool) -> None:
+        """Start over: delete every transaction, document, import, setting and the change log.
+        keep_copy=True first saves a zip of the current data in backup/ (server edition); False leaves nothing
+        behind (browser edition, e.g. a shared computer)."""
+        import shutil
+        if self.is_demo:
+            raise ValueError("Demo data can't be erased this way: leave the demo first.")
+        if keep_copy and self.journal_path.exists():
+            safety = self.root / "backup"
+            safety.mkdir(exist_ok=True)
+            (safety / f"before-erase-{datetime.now():%Y%m%d-%H%M%S}.zip").write_bytes(self.backup_zip())
+        for p in list(self.root.iterdir()):
+            if keep_copy and p.name == "backup":
+                continue
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+        for sub in ("staging", "documents"):
+            (self.root / sub).mkdir(exist_ok=True)
+        if keep_copy:
+            self.log("data.erase", note="all data erased; a copy was kept in backup/")
+
     # ---------- tax-year status ----------
     def years(self) -> dict:
         return self._read_json("years.json", {})

@@ -163,10 +163,16 @@ def _compute_symbol(symbol: str, txns: list[Txn], fx: FxProvider, opt: Options) 
         rate = t.fx if t.fx is not None else fx.rate(t.currency, t.date)
 
         if t.kind == Kind.OPENING:
-            cost = t.amount * rate
+            # Total ACB in Amount; if only an ACB per share was entered (Price), use shares x price.
+            total = t.amount if t.amount else t.qty * t.price + t.fees
+            cost = total * rate
             pool_q += t.qty
             pool_acb += cost
-            row(t, rate, t.qty, cost, note="opening balance")
+            note = "opening balance" if t.amount else "opening balance (shares x ACB per share)"
+            if not cost and t.qty:
+                note += ": no ACB entered, counted as $0"
+                res.warnings.append(f"{t.date} OPENING {t.qty}: no ACB entered, the shares count as costing $0")
+            row(t, rate, t.qty, cost, note=note)
 
         elif t.acquires_shares:
             cost = (t.qty * t.price + t.fees) * rate

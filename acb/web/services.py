@@ -126,6 +126,48 @@ def missing_actions(snap: Snapshot, symbols) -> list[dict]:
     return acts
 
 
+ACQUIRE_NAMES = {Kind.OPENING: "opening balance", Kind.BUY: "purchase", Kind.VEST: "RSU vest",
+                 Kind.ESPP: "ESPP purchase", Kind.DRIP: "reinvested dividend"}
+
+
+def health(store: Store, snap: Snapshot) -> list[dict]:
+    """Whole-history data problems, each with a way to fix it. Empty list = healthy."""
+    out = []
+
+    def add(level, title, detail, actions=()):
+        out.append({"level": level, "title": title, "detail": detail, "actions": list(actions)})
+
+    for e in snap.errors:
+        add("error", "Exchange rates unavailable", e + " Check your internet connection, or enter the rate in the "
+            "transaction's FX field.", [{"label": "View transactions", "href": "/transactions?view=rows"}])
+    for sym, r in snap.results.items():
+        if r.missing_shares:
+            add("error", f"{sym}: {r.missing_shares.normalize():f} share(s) sold that were never bought",
+                f"First short sale on {r.first_missing}. Their ACB counts as $0, so gains are overstated.",
+                missing_actions(snap, [sym]))
+        free = [x for x in r.ledger if x.txn.kind in ACQUIRE_NAMES and x.shares_change > 0 and not x.acb_change]
+        for x in free[:5]:
+            t = x.txn
+            add("error", f"{sym}: {ACQUIRE_NAMES[t.kind]} of {t.qty.normalize():f} share(s) on {t.date} has no cost",
+                "These shares count as costing $0, which overstates your gain when they're sold. "
+                + ("Enter the total ACB in Amount, or the ACB per share in Price." if t.kind == Kind.OPENING
+                   else "Enter the price per share."),
+                [{"label": "Fix this transaction", "edit": t.source}])
+        if len(free) > 5:
+            add("error", f"{sym}: {len(free) - 5} more acquisition(s) with no cost", "Check the ACB ledger.",
+                [{"label": "Open ACB ledger", "href": f"/ledger/{sym}"}])
+    if snap.fallbacks:
+        add("warn", f"{len(snap.fallbacks)} sell-to-cover vest(s) without a matching brokerage sale",
+            "Treated as shares withheld for tax. If the shares were really sold, import the brokerage export "
+            "covering those dates.", [{"label": "Import files", "href": "/import"},
+                                      {"label": "View those vests", "href": "/transactions?view=rows&kind=VEST"}])
+    pend = store.pending_imports()
+    if pend:
+        add("warn", f"{len(pend)} import(s) waiting for review", ", ".join(p["filename"] for p in pend),
+            [{"label": "Review imports", "href": "/import"}])
+    return out
+
+
 def checklist(store: Store, snap: Snapshot, year: int) -> list[dict]:
     """Items to resolve before the year goes to the accountant. level: error | warn | info | ok."""
     items = []

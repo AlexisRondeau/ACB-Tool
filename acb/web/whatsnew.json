@@ -1,12 +1,22 @@
 [
-  {"date": "2026-12-14", "items": [
-    "The tax-year sales table now totals the number of shares sold (also in the PDF summary and Excel).",
-    "The app now shows its version and when it was last updated (bottom of every page and Settings → About).",
-    "When sales exceed the shares the app knows about, the dashboard shows the shortfall in red, with buttons to import files or add an opening balance."
-  ]},
-  {"date": "2026-12-13", "items": [
-    "First public release of the browser edition: nothing to install, your data stays on your device.",
-    "Duplicate protection: re-importing a file, or one that overlaps, never adds a transaction twice.",
-    "Chart tooltips show what happened each day (shares bought or sold, gains)."
-  ]}
+  {
+    "date": "2026-12-14",
+    "items": [
+      "The tax-year sales table now totals the number of shares sold (also in the PDF summary and Excel).",
+      "The app now shows its version and when it was last updated (bottom of every page and Settings → About).",
+      "When sales exceed the shares the app knows about, the dashboard shows the shortfall in red, with buttons to import files or add an opening balance.",
+      "Opening balance: enter either the total ACB (Amount) or the ACB per share (Price); the form shows the result as you type and warns before saving shares with no cost.",
+      "New Data health check on the dashboard: missing history, shares with no cost, missing exchange rates and pending imports, each with a button to fix it.",
+      "Settings → Start over: erase all your data (e.g. on a shared computer), with a reminder to download a backup first.",
+      "The version is now also shown next to the title at the top of every page."
+    ]
+  },
+  {
+    "date": "2026-12-13",
+    "items": [
+      "First public release of the browser edition: nothing to install, your data stays on your device.",
+      "Duplicate protection: re-importing a file, or one that overlaps, never adds a transaction twice.",
+      "Chart tooltips show what happened each day (shares bought or sold, gains)."
+    ]
+  }
 ]

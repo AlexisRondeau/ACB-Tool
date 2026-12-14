@@ -39,6 +39,20 @@
 <form class="row" onsubmit="saveLock(event)" style="margin-top:8px">
   <input name="symbol" placeholder="Symbol" required size="8"><input name="until" type="date">
   <button>Set (blank date removes)</button></form>
+<h2 id="reset">Start over</h2>
+<div class="card danger-zone" style="max-width:720px">
+  {% if demo %}<p style="margin:0">This is the demo. Your own data isn't affected by anything you do here.</p>
+  {% else %}
+  <p style="margin-top:0">Erase <b>all</b> transactions, documents, imports, settings and the change log, e.g. to start from
+    scratch or before leaving a shared computer. {% if BROWSER %}Nothing is kept in this browser afterwards.{% else %}A copy
+    is kept in the <code>backup/</code> folder of your data.{% endif %}</p>
+  <p class="muted" style="font-size:12px">Want to keep your work? <a href="/backup.zip">Download a backup</a> first; you can restore it later on any computer.</p>
+  <form id="reset-form" class="row">
+    <input name="confirm" placeholder="Type ERASE to confirm" autocomplete="off" size="22">
+    <button class="danger">Erase all my data</button></form>
+  {% endif %}
+</div>
+
 <h2 id="about">About this version</h2>
 <div class="card">
   <div>Version <b>{{ APP.version }}</b>{% if APP.updated %} · last updated <time class="local-time" datetime="{{ APP.updated }}">{{ APP.updated[:16].replace("T", " ") }} UTC</time>{% endif %}</div>
