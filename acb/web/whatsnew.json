@@ -4,7 +4,8 @@
     "items": [
       "New \"What if I sell?\" card on the dashboard: estimated gain and tax of a sale today, with superficial-loss warnings (including your next expected vest). Nothing is saved.",
       "New \"Start from a known ACB\" page: enter your shares and total (or per-share) ACB on a date when you don't have older history. Older imported rows are skipped, with a dashboard warning to keep that choice or use the detailed history instead.",
-      "New setting: convert purchases and sales at the settlement-date exchange rate instead of the trade date."
+      "New setting: convert purchases and sales at the settlement-date exchange rate instead of the trade date.",
+      "Simpler add/edit form: rarely needed fields (FX override, lot, sold to cover, forced superficial loss) are under Advanced, and Dividend type only shows for dividends."
     ]
   },
   {
