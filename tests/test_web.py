@@ -352,3 +352,12 @@ def test_health_check_flags_a_known_split_added_on_top_of_restated_imports(clien
     add(date="2024-03-15", kind="VEST", qty="100", price="123.55", account="Schwab Equity Awards")
     add(date="2024-07-15", kind="SPLIT", qty="10")
     assert "split on 2024-07-15 is probably counted twice" in c.get("/").text
+
+
+def test_vest_summary_shows_shares_withheld_at_fmv(client):
+    c, data = client
+    c.post("/api/txns", json={"row": {"date": "2025-03-17", "kind": "VEST", "symbol": "AVGO", "qty": "20", "price": "195.54",
+                                      "currency": "USD", "lot": "A@1", "sell_to_cover_qty": "11",
+                                      "note": "RSU award A: 20 vested at FMV 195.54; 11 sold to cover at $195.54"}})
+    html = c.get("/transactions").text
+    assert "20 shares vested" in html and "11 withheld for tax" in html and "9 kept" in html

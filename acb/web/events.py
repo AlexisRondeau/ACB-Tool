@@ -91,7 +91,7 @@ def events(snap) -> list[Event]:
         deposits = [t for t in txns if t.kind == Kind.TRANSFER and t.symbol == sym and t.source not in used
                     and d <= t.date <= d + timedelta(days=5) and "Equity Award" in t.note]
         vested = sum((v.qty for v in vests), ZERO)
-        withheld = sum((Decimal(m.group(1)) for v in vests for m in [re.search(r"(\d+) withheld for tax", v.note)] if m),
+        withheld = sum((Decimal(m.group(1)) for v in vests for m in [re.search(r"(\d+(?:\.\d+)?) (?:sh )?withheld", v.note)] if m),
                        ZERO)
         sold = sum((s.qty for s in sells), ZERO)
         fmvs = sorted({v.price for v in vests})
