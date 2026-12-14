@@ -213,3 +213,16 @@ def test_similar_rows_are_matched_one_to_one(client, tmp_path):
                '"03/04/2026","Sell","ACME","ACME CORP","10","$102.00","$0.05","$1019.95"\n')
     statuses = sorted(r["status"] for r in staged(data, upload(c, f))["rows"])
     assert statuses == ["new", "possible_duplicate"]   # one manual sale can't hide two imported sales
+
+
+def test_sales_beyond_holdings_show_in_the_red_with_fixes(client):
+    c, _ = client
+    for row in ({"date": "2026-03-02", "kind": "BUY", "symbol": "ZZZ", "qty": "10", "price": "5"},
+                {"date": "2026-06-17", "kind": "SELL", "symbol": "ZZZ", "qty": "25", "price": "6"}):
+        assert c.post("/api/txns", json={"row": row, "reason": "test"}).status_code == 200
+    home = c.get("/").text
+    assert "-15" in home and "In the red" in home                 # 10 held - 25 sold
+    assert 'href="/import"' in home and "Add ZZZ opening balance" in home
+    assert "2026-06-16" in home                                    # opening balance proposed the day before
+    year = c.get("/years/2026").text
+    assert "exceed known holdings" in year and "Add ZZZ opening balance" in year and 'id="txn-dialog"' in year

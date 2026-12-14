@@ -47,6 +47,13 @@ class SecurityResult:
     warnings: list[str] = field(default_factory=list)
     shares: Decimal = ZERO
     acb: Decimal = ZERO
+    missing_shares: Decimal = ZERO          # sold beyond recorded holdings (history is incomplete)
+    first_missing: date | None = None       # first sale that exceeded holdings
+
+    @property
+    def net_shares(self) -> Decimal:
+        """Recorded shares minus shares sold without a known purchase: negative when history is missing."""
+        return self.shares - self.missing_shares
 
     @property
     def acb_per_share(self) -> Decimal:
@@ -201,6 +208,8 @@ def _compute_symbol(symbol: str, txns: list[Txn], fx: FxProvider, opt: Options) 
                         f"Sold {t.qty} but only {pool_q} held in the pool: history before this date is "
                         f"missing. Add an OPENING balance or import older statements.")
                     take = pool_q
+                    res.missing_shares += t.qty - max(pool_q, ZERO)
+                    res.first_missing = res.first_missing or t.date
                 acb_out = pool_acb * take / pool_q if pool_q > 0 else ZERO
                 pool_q -= take
                 pool_acb -= acb_out

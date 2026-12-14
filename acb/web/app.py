@@ -63,7 +63,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     import hashlib
     static_version = hashlib.sha256(b"".join((HERE / "static" / f).read_bytes()
                                              for f in ("app.js", "app.css"))).hexdigest()[:10]
-    tpl.env.globals.update(KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser, STATIC_VERSION=static_version)
+    tpl.env.globals.update(KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser, STATIC_VERSION=static_version,
+                           missing_actions=services.missing_actions)
 
     def page(request: Request, name: str, **ctx):
         ctx.setdefault("pending", len(store.pending_imports()))

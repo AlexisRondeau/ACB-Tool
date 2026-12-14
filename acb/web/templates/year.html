@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_actions.html" import actions %}
 {% block content %}
 <div class="row"><h1>Tax year {{ year }}</h1><span class="spacer"></span>
   <a class="btn" href="/export/{{ year }}.pdf">PDF summary</a>
@@ -19,7 +20,7 @@
     {% for i in items %}<div class="check">
       <span class="pill {{ i.level }}">{{ {"error": "⛔ Fix", "warn": "⚠ Review", "info": "ℹ Note", "ok": "✓ OK"}[i.level] }}</span>
       <div><div class="t">{% if i.link %}<a href="{{ i.link }}">{{ i.title }}</a>{% else %}{{ i.title }}{% endif %}</div>
-        {% if i.detail %}<div class="d">{{ i.detail }}</div>{% endif %}</div></div>{% endfor %}
+        {% if i.detail %}<div class="d">{{ i.detail }}</div>{% endif %}{{ actions(i.actions) }}</div></div>{% endfor %}
   </div>
   <div class="card"><b>Status &amp; notes</b>
     <div class="row" style="margin:8px 0"><select id="year-status">{% for s in YEAR_STATUSES %}<option {{ "selected" if ystat.status == s }}>{{ s }}</option>{% endfor %}</select></div>
@@ -57,4 +58,5 @@
 
 <h2>Method (included in every export)</h2>
 <ul class="card" style="padding-left:28px">{% for n in notes %}<li style="margin:4px 0">{{ n }}</li>{% endfor %}</ul>
+{% include "_txn_dialog.html" %}
 {% endblock %}

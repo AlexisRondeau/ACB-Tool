@@ -258,5 +258,12 @@ window.acbInit = () => {
   $("#txn-dialog form")?.elements.kind.addEventListener("change", showHint);
 };
 document.addEventListener("DOMContentLoaded", () => window.acbInit());
+// Buttons that open the add-transaction dialog with fields filled in (e.g. "Add opening balance").
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest?.("[data-add-txn]"); if (!b) return;
+  ev.preventDefault();
+  let preset = {}; try { preset = JSON.parse(b.dataset.addTxn); } catch (e) {}
+  openTxn(null, preset);
+});
 let resizeTimer;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(initCharts, 200); });
