@@ -90,7 +90,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         return page(request, "dashboard.html", snap=snap, gains=services.gains_by_year(snap),
                     backup_days=backup_days, has_data=bool(snap.txns), health=services.health(store, snap),
                     series=script_json(services.series(snap)), year_cards=year_cards,
-                    imports=list(reversed(store.imports()))[:8], settings=snap.settings)
+                    imports=list(reversed(store.imports()))[:8], settings=snap.settings,
+                    usd=services.usd_view(snap, fx))
 
     @app.get("/transactions", response_class=HTMLResponse)
     def transactions(request: Request, year: int | None = None, symbol: str = "", kind: str = "",

@@ -443,3 +443,39 @@ def reconcile(snap: Snapshot, symbol: str, broker_qty: Decimal | None = None) ->
         if snap.fallbacks:
             out["hints"].append(f"{len(snap.fallbacks)} sell-to-cover sale(s) weren't found in the brokerage file.")
     return out
+
+
+def usd_view(snap: Snapshot, fx) -> dict[str, dict]:
+    """Per security, the ACB in USD two ways (information only: Canadian ACB is the CAD figure):
+    - `now`: the CAD ACB converted at the latest Bank of Canada rate (compare with today's US price);
+    - `paid`: historical USD cost, average-cost pooled in USD without exchange rates (like a US cost basis)."""
+    try:
+        today = fx.rate("USD", date.today())
+    except FxError:
+        today = None
+    out = {}
+    for sym, r in snap.results.items():
+        pool_q = usd = ZERO
+        try:
+            for x in r.ledger:
+                t = x.txn
+                if x.shares_change < 0:
+                    if pool_q > 0:
+                        usd -= usd * (-x.shares_change) / pool_q
+                    pool_q += x.shares_change
+                    continue
+                if x.acb_change:
+                    rate = x.fx if t.currency == "USD" and x.fx else fx.rate("USD", t.date)
+                    usd += x.acb_change / rate
+                pool_q += x.shares_change
+        except FxError:
+            usd = None
+        shares = r.shares
+        out[sym] = {
+            "rate": today,
+            "now": r.acb / today if today else None,
+            "now_ps": r.acb / today / shares if today and shares else None,
+            "paid": usd if usd is not None and shares else None,
+            "paid_ps": usd / shares if usd is not None and shares else None,
+        }
+    return out

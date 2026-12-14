@@ -361,3 +361,14 @@ def test_vest_summary_shows_shares_withheld_at_fmv(client):
                                       "note": "RSU award A: 20 vested at FMV 195.54; 11 sold to cover at $195.54"}})
     html = c.get("/transactions").text
     assert "20 shares vested" in html and "11 withheld for tax" in html and "9 kept" in html
+
+
+def test_dashboard_shows_acb_in_usd_two_ways(client):
+    c, data = client
+    add = lambda **r: c.post("/api/txns", json={"row": {"symbol": "XYZ", **r}})
+    add(date="2025-01-10", kind="BUY", qty="10", price="100", currency="USD")     # US$1,000, C$1,350 at 1.35
+    add(date="2025-02-10", kind="SELL", qty="5", price="120", currency="USD")
+    html = c.get("/").text
+    # 5 shares left: CAD ACB 675.00 -> US$500.00 at today's (fixed) rate; paid in USD: US$500.00
+    assert "675.00" in html and "≈ US$500.00 at today" in html and "US$500.00 paid in USD" in html
+    assert "≈ US$100.00 at today" in html and "US$100.00 paid in USD" in html

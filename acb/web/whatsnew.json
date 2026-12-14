@@ -2,53 +2,21 @@
   {
     "date": "2026-12-14",
     "items": [
-      "New \"What if I sell?\" card on the dashboard: estimated gain and tax of a sale today, with superficial-loss warnings (including your next expected vest). Nothing is saved.",
-      "New \"Start from a known ACB\" page: enter your shares and total (or per-share) ACB on a date when you don't have older history. Older imported rows are skipped, with a dashboard warning to keep that choice or use the detailed history instead.",
-      "New setting: convert purchases and sales at the settlement-date exchange rate instead of the trade date.",
-      "Simpler add/edit form: rarely needed fields (FX override, lot, sold to cover, forced superficial loss) are under Advanced, and Dividend type only shows for dividends.",
-      "Import review fits the screen: no more scrolling sideways. Type and currency are drop-down lists, and the source document is a panel you can open under the table.",
-      "Fixed: Discard didn't work on an import where no rows could be read (e.g. a PDF).",
-      "Schwab brokerage import now lists the cash-only rows it leaves out (wires, and the sell-to-cover tax 'Journal' rows) so you can see nothing was missed.",
-      "Data health check: if you have sell-to-cover sales, a tip shows how much the s.47(3) designation would change your capital gains each year, with buttons to turn it on or keep it off.",
-      "A PDF with no readable transactions now says so clearly and points to the CSV exports that hold the same figures.",
-      "Fixed: older Schwab vests where shares were withheld for tax (reported with a 'sale price' equal to the vest value) no longer show as missing sell-to-cover sales.",
-      "New \"Check against your broker\" (Dashboard, under shares held): enter the share count your broker shows; the app compares it with its own and shows where its shares come from (vests, withheld for tax, sold to cover, ESPP, your sales) and shares moved to another account.",
-      "Import page: a tip on which Schwab files you need (Equity Awards and brokerage, from your first vest to today) and a summary of the dates each account covers.",
-      "Fixed: Schwab brokerage account names no longer include an internal file code.",
-      "Check against your broker: when the app counts more shares than your broker, it now says how many shares were received before your brokerage history starts (sales from that period are missing).",
-      "Check against your broker: also shows the moves between your accounts (Equity Awards → brokerage, to another broker), which are not counted again.",
-      "Stock splits: Schwab brokerage rows dated before a known split (e.g. AVGO 10-for-1 on 2024-07-15) are converted to the post-split basis, like the Equity Awards export already is, so older history can be imported safely. ACB is unchanged.",
-      "Data health check: warns if a known split was also added by hand on top of already-adjusted Schwab imports.",
-      "Fixed: older Schwab vests now show the full picture on the Transactions page, e.g. \"240 shares vested · 130 withheld for tax · 110 kept\" instead of \"110 shares vested\".",
-      "New: import Fidelity NetBenefits \"Custom transaction summary\" PDFs. Sales are read lot by lot (grouped per day), and ESPP purchases are rebuilt from the shares sold, with their fair market value taken from an RSU vest of the same days (check it against your purchase confirmation).",
-      "New: import TD Direct Investing monthly statement PDFs (French or English): buys and sells (commission worked out from the cash amount), dividends and US withholding. Income from a security you don't track is left unticked."
-    ]
-  },
-  {
-    "date": "2026-12-14",
-    "items": [
-      "Fixed: Edit didn't open in the browser edition (\"Not Found\").",
-      "Fixed: an opening balance entered as ACB per share now shows its total (e.g. 500 × US$142.00) on the Transactions page."
-    ]
-  },
-  {
-    "date": "2026-12-14",
-    "items": [
-      "The tax-year sales table now totals the number of shares sold (also in the PDF summary and Excel).",
-      "The app now shows its version and when it was last updated (bottom of every page and Settings → About).",
-      "When sales exceed the shares the app knows about, the dashboard shows the shortfall in red, with buttons to import files or add an opening balance.",
-      "Opening balance: enter either the total ACB (Amount) or the ACB per share (Price); the form shows the result as you type and warns before saving shares with no cost.",
-      "New Data health check on the dashboard: missing history, shares with no cost, missing exchange rates and pending imports, each with a button to fix it.",
-      "Settings → Start over: erase all your data (e.g. on a shared computer), with a reminder to download a backup first.",
-      "The version is now also shown next to the title at the top of every page."
+      "Import more brokers: Fidelity NetBenefits and TD Direct Investing PDFs, in addition to Schwab (Equity Awards and brokerage).",
+      "Check against your broker: compare the app's share count with your broker's and see where every share comes from.",
+      "ACB in USD on the dashboard: at today's exchange rate, and what you actually paid in USD.",
+      "\"What if I sell?\" on the dashboard: estimated gain and tax of a sale, with superficial-loss warnings.",
+      "Start from a known ACB when you don't have your older history.",
+      "Data health check: missing history, shares with no cost, pending imports and the s.47(3) designation, each with a button to fix it.",
+      "More accurate Schwab history: sell-to-cover, shares withheld for tax and stock splits (e.g. AVGO 10-for-1) are handled automatically.",
+      "Start over (Settings) to erase your data, e.g. on a shared computer."
     ]
   },
   {
     "date": "2026-12-13",
     "items": [
       "First public release of the browser edition: nothing to install, your data stays on your device.",
-      "Duplicate protection: re-importing a file, or one that overlaps, never adds a transaction twice.",
-      "Chart tooltips show what happened each day (shares bought or sold, gains)."
+      "Duplicate protection: re-importing a file, or one that overlaps, never adds a transaction twice."
     ]
   }
 ]
