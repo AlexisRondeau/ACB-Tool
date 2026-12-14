@@ -27,6 +27,7 @@ from ..engine import link_sell_to_cover
 from ..fx import BankOfCanadaFx
 from ..models import Kind
 from . import events as events_mod
+from .. import version
 from . import export, security, services
 from .store import IMAGE_EXT, YEAR_STATUSES, Store
 
@@ -64,7 +65,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     static_version = hashlib.sha256(b"".join((HERE / "static" / f).read_bytes()
                                              for f in ("app.js", "app.css"))).hexdigest()[:10]
     tpl.env.globals.update(KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser, STATIC_VERSION=static_version,
-                           missing_actions=services.missing_actions)
+                           missing_actions=services.missing_actions,
+                           APP=version.info(), WHATS_NEW=version.whats_new())
 
     def page(request: Request, name: str, **ctx):
         ctx.setdefault("pending", len(store.pending_imports()))

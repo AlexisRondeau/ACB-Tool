@@ -1,0 +1,12 @@
+[
+  {"date": "2026-12-14", "items": [
+    "The tax-year sales table now totals the number of shares sold (also in the PDF summary and Excel).",
+    "The app now shows its version and when it was last updated (bottom of every page and Settings → About).",
+    "When sales exceed the shares the app knows about, the dashboard shows the shortfall in red, with buttons to import files or add an opening balance."
+  ]},
+  {"date": "2026-12-13", "items": [
+    "First public release of the browser edition: nothing to install, your data stays on your device.",
+    "Duplicate protection: re-importing a file, or one that overlaps, never adds a transaction twice.",
+    "Chart tooltips show what happened each day (shares bought or sold, gains)."
+  ]}
+]

@@ -252,8 +252,27 @@ async function saveLock(ev) {
   await api("POST", "/api/locks", { symbol: f.symbol.value, until: f.until.value }); reloadPage();
 }
 
+// Dates stored in UTC, shown in the viewer's own time zone.
+function localTimes() {
+  for (const t of document.querySelectorAll("time.local-time")) {
+    const d = new Date(t.getAttribute("datetime"));
+    if (!isNaN(d)) t.textContent = d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  }
+}
+// One-time "what's new" banner after an update (not shown on a first visit).
+function whatsNew() {
+  const el = $("#whatsnew"); if (!el) return;
+  const KEY = "acb-seen-notes", notes = el.dataset.notes;
+  let seen = null; try { seen = localStorage.getItem(KEY); } catch (e) { return; }
+  const remember = () => { try { localStorage.setItem(KEY, notes); } catch (e) {} };
+  if (!seen) return remember();
+  if (seen === notes) return;
+  el.hidden = false;
+  $("#whatsnew-close").addEventListener("click", () => { remember(); el.hidden = true; });
+}
+
 window.acbInit = () => {
-  initDropzone(); initReview(); initCharts();
+  initDropzone(); initReview(); initCharts(); localTimes(); whatsNew();
   $("#txn-dialog form")?.addEventListener("submit", saveTxn);
   $("#txn-dialog form")?.elements.kind.addEventListener("change", showHint);
 };
