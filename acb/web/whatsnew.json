@@ -11,7 +11,10 @@
       "Schwab brokerage import now lists the cash-only rows it leaves out (wires, and the sell-to-cover tax 'Journal' rows) so you can see nothing was missed.",
       "Data health check: if you have sell-to-cover sales, a tip shows how much the s.47(3) designation would change your capital gains each year, with buttons to turn it on or keep it off.",
       "A PDF with no readable transactions now says so clearly and points to the CSV exports that hold the same figures.",
-      "Fixed: older Schwab vests where shares were withheld for tax (reported with a 'sale price' equal to the vest value) no longer show as missing sell-to-cover sales."
+      "Fixed: older Schwab vests where shares were withheld for tax (reported with a 'sale price' equal to the vest value) no longer show as missing sell-to-cover sales.",
+      "New \"Check against your broker\" (Dashboard, under shares held): enter the share count your broker shows; the app compares it with its own and shows where its shares come from (vests, withheld for tax, sold to cover, ESPP, your sales) and shares moved to another account.",
+      "Import page: a tip on which Schwab files you need (Equity Awards and brokerage, from your first vest to today) and a summary of the dates each account covers.",
+      "Fixed: Schwab brokerage account names no longer include an internal file code."
     ]
   },
   {

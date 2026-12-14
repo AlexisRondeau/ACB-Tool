@@ -317,3 +317,19 @@ def test_whatif_estimates_without_saving(client):
     assert any(n["level"] == "error" for n in r["notes"])
     assert c.post("/api/whatif", json={"symbol": "ZZZ", "qty": "0", "price": "1"}).status_code == 400
     assert 'id="whatif-form"' in c.get("/").text
+
+
+def test_holdings_check_explains_the_share_count(client):
+    c, data = client
+    for f in (EAC, BRK):
+        iid = upload(c, f)
+        c.post(f"/api/import/{iid}/accept", json={"rows": [r["row"] for r in staged(data, iid)["rows"] if r["include"]]})
+    assert "/holdings/ACME" in c.get("/").text
+    html = c.get("/holdings/ACME").text
+    assert "RSU vests" in html and "Sold to cover tax at vest" in html and "ESPP purchases" in html
+    # fixture: vests 10 + 4 (6 withheld), 6 sold to cover, ESPP 5, one own sale of 6 = 9 shares
+    assert "✓ Match" in c.get("/holdings/ACME?broker=9").text
+    assert "Difference: -2" in c.get("/holdings/ACME?broker=7").text
+    assert c.get("/holdings/NOPE").status_code == 404
+    imp = c.get("/import").text
+    assert "which Schwab files do I need" in imp and "Your data so far" in imp and "Schwab Equity Awards" in imp

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ rec.symbol }}: check your share count</h1>
+<p class="sub">Compare the app's total with what your broker shows today. If they differ, a file or transaction is
+  missing or counted twice, and your ACB will be off too.</p>
+
+<form class="card row" method="get" action="/holdings/{{ rec.symbol }}" style="margin-bottom:12px">
+  <label>Shares your broker shows today (all your accounts together)
+    <input name="broker" value="{{ broker }}" inputmode="decimal" placeholder="e.g. 1010.2141" style="margin-left:8px" required></label>
+  <button class="primary">Compare</button>
+</form>
+
+{% if rec.diff is not none %}
+<div class="card" style="margin-bottom:12px; border-color:{{ 'var(--ok)' if rec.diff == 0 else 'var(--warn)' }}">
+  {% if rec.diff == 0 %}<span class="pill ok">✓ Match</span> The app and your broker agree: {{ rec.total|qty }} shares.
+  {% else %}<span class="pill warn">⚠ Difference: {{ rec.diff|qty }}</span>
+    Broker {{ rec.broker|qty }} − app {{ rec.total|qty }}.
+    {% for h in rec.hints %}<p style="margin:6px 0 0">{{ h }}</p>{% endfor %}{% endif %}
+</div>{% endif %}
+
+<div class="tablewrap" style="max-width:720px"><table>
+  <tr><th>Where the app's shares come from</th><th class="n">Transactions</th><th class="n">Shares</th></tr>
+  {% for row in rec.rows %}<tr><td>{{ row.label }}{% if row.label.startswith("RSU") and rec.withheld %}
+      <div class="muted" style="font-size:12px">{{ rec.withheld|qty }} share(s) withheld for tax are already left out</div>{% endif %}</td>
+    <td class="n">{{ row.count }}</td><td class="n {{ 'neg' if row.qty < 0 }}">{{ row.qty|qty }}</td></tr>{% endfor %}
+  <tr class="total"><td>Shares in the app</td><td></td><td class="n">{{ rec.total|qty }}</td></tr>
+</table></div>
+
+{% if rec.moved_out %}
+<h2>Moved out of the broker (still counted as yours)</h2>
+<ul>{% for t in rec.moved_out %}<li>{{ t.date }}: {{ (-t.qty)|qty }} share(s), {{ t.note }}</li>{% endfor %}</ul>
+<p class="muted">Moving shares to another of your accounts doesn't change your ACB, so they stay in the total. If they went
+  to someone else (a gift, a spouse), record a sale or gift instead.</p>
+{% endif %}
+<p><a href="/ledger/{{ rec.symbol }}">Open the full ACB ledger →</a> · <a href="/transactions?symbol={{ rec.symbol }}">Transactions →</a></p>
+{% endblock %}

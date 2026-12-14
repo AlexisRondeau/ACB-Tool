@@ -11,6 +11,23 @@
     &nbsp;·&nbsp; Images: stored as supporting documents (OCR not enabled)</div>
   <input type="file" id="fileinput" multiple hidden accept=".csv,.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic">
 </div>
+<details class="card" style="margin-top:10px" {% if not coverage %}open{% endif %}><summary><b>Tip: which Schwab files do I need?</b></summary>
+  <p style="margin:8px 0 4px">Both of these, each covering <b>from your first vest to today</b> (choose the widest date range;
+    files that overlap are fine, duplicates are skipped):</p>
+  <ol style="margin:0; padding-left:20px">
+    <li><b>Equity Award Center</b> → Transactions → Export: <code>EquityAwardsCenter_Transactions_….csv</code>.
+      RSU vests (with the shares withheld or sold for tax), ESPP purchases.</li>
+    <li><b>Brokerage account</b> → History → Export: <code>Individual_XXX…_Transactions_….csv</code>.
+      Your sales, the sell-to-cover sales, dividends and transfers.</li>
+  </ol>
+  <p class="muted" style="margin:6px 0 0">With only the first file, sales are missing. With only the second, vests have no cost.
+    Then use <b>Dashboard → Check against your broker</b> to confirm the share count.</p>
+</details>
+{% if coverage %}<div class="card" style="margin-top:10px"><b>Your data so far</b>
+  <table style="margin-top:6px"><tr><th>Account</th><th>From</th><th>To</th><th class="n">Transactions</th></tr>
+  {% for acc, c in coverage %}<tr><td>{{ acc }}</td><td>{{ c[0] }}</td><td>{{ c[1] }}</td><td class="n">{{ c[2] }}</td></tr>{% endfor %}
+  </table><div class="muted" style="font-size:12px; margin-top:4px">If one account starts much later than the other, export
+  its older history too.</div></div>{% endif %}
 <div class="row" style="margin-top:8px"><label class="muted">Default symbol for PDFs without a ticker:
   <input id="defsym" placeholder="XYZ" size="8"></label></div>
 
