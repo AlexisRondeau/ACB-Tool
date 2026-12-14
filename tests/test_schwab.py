@@ -72,3 +72,22 @@ def test_account_name_ignores_stored_file_prefix(tmp_path):
     f.write_bytes(BRK.read_bytes())
     _, txns, _ = parse(f)
     assert {t.account for t in txns} == {"Schwab Individual XXX999"}
+
+
+def test_brokerage_rows_before_a_known_split_are_restated(tmp_path):
+    f = tmp_path / "Individual_XXX999_Transactions_20240801-000000.csv"
+    f.write_text('"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount"\n'
+                 '"07/22/2024","Sell","AVGO","BROADCOM INC","50","$160.00","$0.05","$7999.95"\n'
+                 '"07/12/2024","Stock Split","AVGO","BROADCOM INC","180","","",""\n'
+                 '"06/20/2024","Sell","AVGO","BROADCOM INC","2","$1,700.00","$0.05","$3399.95"\n'
+                 '"06/18/2024","Stock Plan Activity","AVGO","BROADCOM INC","20","","",""\n')
+    _, txns, warnings = parse(f)
+    pre = [t for t in txns if t.date == date(2024, 6, 20)][0]
+    assert pre.qty == 20 and pre.price == D("170") and pre.fees == D("0.05") and "x10" in pre.note
+    post = [t for t in txns if t.date == date(2024, 7, 22)][0]
+    assert post.qty == 50 and post.price == D("160")
+    moved = [t for t in txns if t.kind == Kind.TRANSFER][0]
+    assert moved.qty == 200
+    assert not any(t.kind == Kind.SPLIT for t in txns)
+    assert any("converted to the post-split basis" in w for w in warnings)
+    assert any("2 row(s) dated before a stock split" in w for w in warnings)

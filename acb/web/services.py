@@ -9,6 +9,7 @@ from decimal import Decimal
 
 from ..engine import Options, SecurityResult, compute, link_sell_to_cover
 from ..fx import BankOfCanadaFx, FxError
+from ..importers import splits
 from ..income import summarize as income_summary
 from ..models import Kind, Txn
 from .store import Store
@@ -207,6 +208,13 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
             "Treated as shares withheld for tax. If the shares were really sold, import the brokerage export "
             "covering those dates.", [{"label": "Import files", "href": "/import"},
                                       {"label": "View those vests", "href": "/transactions?view=rows&kind=VEST"}])
+    for t in snap.txns:
+        if t.kind == Kind.SPLIT and splits.is_known_split(t.symbol, t.date) and any(
+                x.symbol == t.symbol and x.date < t.date and x.account.startswith("Schwab") for x in snap.txns):
+            add("error", f"{t.symbol}: split on {t.date} is probably counted twice",
+                "Schwab imports are already on the post-split basis (earlier quantities x ratio), so this Split "
+                "transaction multiplies your shares again. Delete it unless your other rows use pre-split numbers.",
+                [{"label": "Fix this transaction", "edit": t.source, "primary": True}])
     if snap.designation_effect:
         lines = "; ".join(f"{e['year']}: C${e['now']:,.0f} now, C${e['designated']:,.0f} with it"
                           for e in snap.designation_effect)

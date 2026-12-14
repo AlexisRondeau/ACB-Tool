@@ -16,6 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from ..models import ZERO, Kind, Txn
+from . import splits
 
 BROKERAGE_HEADER = ["Date", "Action", "Symbol", "Description", "Quantity", "Price", "Fees & Comm", "Amount"]
 EAC_HEADER_START = ["Date", "Action", "Symbol", "Description", "Quantity", "FeesAndCommissions"]
@@ -99,12 +100,25 @@ def parse_brokerage(path: Path) -> tuple[list[Txn], list[str]]:
             elif a == "security transfer":
                 txns.append(Txn(kind=Kind.TRANSFER, qty=qty,
                                 **{**common, "note": "Shares moved between own accounts (e.g. to another broker): no ACB effect"}))
+            elif "split" in a and splits.is_known_split(sym, d):
+                warnings.append(f"{path.name}: {action} on {d} ({sym}): earlier rows were converted to the "
+                                "post-split basis (shares x ratio, price / ratio), like the Equity Awards export, so "
+                                "this row isn't needed. Your ACB doesn't change.")
+            elif "split" in a:
+                warnings.append(f"{path.name}: {action} on {d} ({sym} qty={qty}) isn't in the app's list of known "
+                                "splits. Add it by hand as a Split transaction (ratio in Quantity, e.g. 10), and check "
+                                "that earlier rows from all your files use the same basis.")
             elif a in CASH_ONLY:
                 cash_only[action] = cash_only.get(action, 0) + 1
                 continue
             else:
                 warnings.append(f"{path.name}: skipped unrecognized action '{action}' on {d} "
                                 f"({sym} qty={qty} amount={amount}); enter it manually if it matters.")
+    adjusted = [splits.restate(t) for t in txns if splits.factor(t.symbol, t.date) != 1]
+    if adjusted:
+        warnings.append(f"{len(adjusted)} row(s) dated before a stock split were converted to today's share basis "
+                        "(e.g. AVGO 10-for-1 on 2024-07-15: 20 shares at $1,400 become 200 at $140), matching the "
+                        "Equity Awards export. Total amounts and ACB are unchanged.")
     if cash_only:
         warnings.append("Cash-only rows not imported (no effect on ACB): "
                         + ", ".join(f"{n} × {a}" for a, n in cash_only.items())
