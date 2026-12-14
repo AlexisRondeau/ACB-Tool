@@ -58,3 +58,19 @@ def test_demo_is_separate_from_my_data(b, tmp_path):
     s, _, body = req(b, "GET", "/")
     assert b"Welcome to ACB Tracker" in body
     assert (tmp_path / "mode.txt").read_text() == "mine"
+
+
+def test_edit_a_transaction_whose_id_is_url_encoded(b):
+    """Ids like manual:abc are sent as manual%3Aabc: the browser bridge must decode them like a web server."""
+    from urllib.parse import quote
+    js = {"content-type": "application/json"}
+    row = {"date": "2022-06-16", "kind": "OPENING", "symbol": "ZZZ", "qty": "500", "price": "142", "currency": "USD"}
+    s, _, body = req(b, "POST", "/api/txns", json.dumps({"row": row}).encode(), js)
+    src = json.loads(body)["source"]
+    s, _, body = req(b, "GET", "/api/txns/" + quote(src, safe=""))
+    assert s == 200 and json.loads(body)["row"]["qty"] == "500"
+    s, _, _ = req(b, "PUT", "/api/txns/" + quote(src, safe=""),
+                  json.dumps({"row": {**row, "qty": "400"}, "reason": "fix"}).encode(), js)
+    assert s == 200
+    s, _, body = req(b, "GET", "/transactions")
+    assert "400 shares, total ACB US$56,800.00".encode() in body

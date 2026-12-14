@@ -176,7 +176,10 @@ def events(snap) -> list[Event]:
         if t.kind == Kind.SPLIT:
             s = f"{_q(t.qty)}-for-1 split: share count × {_q(t.qty)}, total ACB unchanged"
         elif t.kind == Kind.OPENING:
-            s = f"{_q(t.qty)} shares, total ACB {_usd(t.amount, t.currency)}"
+            total = t.amount if t.amount else t.qty * t.price + t.fees
+            s = f"{_q(t.qty)} shares, total ACB {_usd(total, t.currency)}"
+            if not t.amount and t.price:
+                s += f" ({_q(t.qty)} × {_usd(t.price, t.currency)})"
         else:
             s = f"{_usd(t.amount, t.currency)}" if t.amount else ""
         ev(t.kind.value.lower(), titles.get(t.kind, t.kind.value.title()), s, [t])
