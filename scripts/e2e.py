@@ -132,6 +132,14 @@ def browser_edition(p) -> None:
         ready()
         check(pg.locator("tr.ev-row").count() == events, "data is kept after a reload")
 
+        pg.evaluate("acbGo('/transactions?view=rows')")
+        pg.wait_for_selector("td >> text=Edit")
+        pg.click("td >> text=Edit")
+        pg.wait_for_function("document.querySelector('#txn-dialog').open && "
+                             "document.querySelector('#txn-dialog input[name=date]').value !== ''", timeout=30_000)
+        check(pg.inner_text("#txn-title") == "Edit transaction", "an imported transaction opens for editing")
+        pg.click("#txn-dialog >> text=Cancel")
+
         pg.evaluate("acbGo('/years/2025')")
         pg.wait_for_selector("text=Audit package")
         with pg.expect_download(timeout=60_000) as d:

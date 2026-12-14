@@ -11,7 +11,7 @@ calculation and test is shared. Data lives in the browser's IndexedDB, mounted a
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 ROOT = Path("/idb")
 MODES = ("mine", "demo")
@@ -83,7 +83,7 @@ async def handle(method: str, url: str, body=None, headers=None):
     if body:
         hdrs.append((b"content-length", str(len(body)).encode()))
     scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method.upper(),
-             "scheme": "https", "path": u.path or "/", "raw_path": (u.path or "/").encode(),
+             "scheme": "https", "path": unquote(u.path or "/"), "raw_path": (u.path or "/").encode(),   # ASGI: path is decoded
              "query_string": u.query.encode(), "headers": hdrs, "client": ("127.0.0.1", 0),
              "server": ("acb.local", 443), "root_path": ""}
     sent = False

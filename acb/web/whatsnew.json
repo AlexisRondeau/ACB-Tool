@@ -2,6 +2,13 @@
   {
     "date": "2026-12-14",
     "items": [
+      "Fixed: Edit didn't open in the browser edition (\"Not Found\").",
+      "Fixed: an opening balance entered as ACB per share now shows its total (e.g. 500 × US$142.00) on the Transactions page."
+    ]
+  },
+  {
+    "date": "2026-12-14",
+    "items": [
       "The tax-year sales table now totals the number of shares sold (also in the PDF summary and Excel).",
       "The app now shows its version and when it was last updated (bottom of every page and Settings → About).",
       "When sales exceed the shares the app knows about, the dashboard shows the shortfall in red, with buttons to import files or add an opening balance.",
