@@ -26,7 +26,7 @@ from ..importers import PARSERS, acbca, schwab
 from ..importers import pdf_text
 from ..models import Kind, Txn
 
-DEFAULT_SETTINGS = {"designate_47_3": False, "superficial_loss": True, "marginal_rate": "0.5331",
+DEFAULT_SETTINGS = {"designate_47_3": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": "0.5331",
                     "province": "QC", "inclusion_rate": "0.5"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"}
 YEAR_STATUSES = ["Not started", "In progress", "Ready for accountant", "Sent to accountant", "Filed", "Amended"]
@@ -354,6 +354,56 @@ class Store:
         self._write_json(f"staging/{import_id}.json", rec)
         self._save_import({k: v for k, v in rec.items() if k not in ("rows", "text")} | {"proposed": len(rec["rows"])})
         self.log("import.discard", id=import_id, filename=rec["filename"])
+
+    # ---------- rows skipped because an opening balance covers them ----------
+    NO_ACB_EFFECT = (Kind.DIVIDEND, Kind.WITHHOLDING, Kind.TRANSFER)
+
+    def skipped_before_opening(self) -> dict[str, list[dict]]:
+        """{symbol: [row, ...]} imported rows that were not added because they're dated on or before that
+        symbol's opening balance (rows that don't change ACB, like dividends, are left out). Dismissed
+        symbols are excluded."""
+        dismissed = set(self._read_json("meta.json", {}).get("dismissed_skips", []))
+        out: dict[str, list[dict]] = {}
+        for imp in self.imports():
+            if imp["status"] != "accepted":
+                continue
+            try:
+                rec = self.staged(imp["id"])
+            except KeyError:
+                continue
+            for r in rec["rows"]:
+                row = r["row"]
+                if (r["status"] == "before_opening" and row.get("source") not in rec["added"]
+                        and row["symbol"] not in dismissed and Kind(row["kind"]) not in self.NO_ACB_EFFECT):
+                    out.setdefault(row["symbol"], []).append({**row, "_doc": rec["doc"]})
+        return out
+
+    def dismiss_skipped(self, symbol: str) -> None:
+        meta = self._read_json("meta.json", {})
+        meta["dismissed_skips"] = sorted(set(meta.get("dismissed_skips", [])) | {symbol})
+        self._write_json("meta.json", meta)
+        self.log("opening.keep", symbol=symbol, note="kept the opening balance; skipped earlier rows stay out")
+
+    def replace_opening(self, symbol: str) -> int:
+        """Use the detailed history instead of the opening balance: remove the symbol's OPENING row(s) and add
+        the imported rows that were skipped because of it. Returns the number of rows added."""
+        rows = self.skipped_before_opening().get(symbol, [])
+        txns = self.txns()
+        openings = [t for t in txns if t.symbol == symbol and t.kind == Kind.OPENING]
+        if not openings:
+            raise ValueError(f"No opening balance for {symbol}.")
+        keep = [t for t in txns if t not in openings]
+        fresh = self.classify([journal.row_to_txn(r) for r in rows], keep)
+        picked = [r for r, f in zip(rows, fresh) if f["status"] in ("new", "possible_duplicate")]
+        new = [journal.row_to_txn(r) for r in picked]
+        self._save(keep + new)
+        for r, t in zip(picked, new):
+            self.link(r["_doc"], [t.source])
+        for t in openings:
+            self.log("txn.delete", source=t.source, before=journal.txn_to_row(t),
+                     reason=f"replaced by {len(new)} imported transaction(s) dated before it")
+        self.log("opening.replace", symbol=symbol, added=[t.source for t in new])
+        return len(new)
 
     def pending_imports(self) -> list[dict]:
         return [r for r in self.imports() if r["status"] == "staged"]

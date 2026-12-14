@@ -13,6 +13,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from .. import journal
+from ..engine import fx_date
 from ..models import Kind
 from . import services
 from .store import Store
@@ -28,7 +29,9 @@ def method_notes(snap, year: int) -> list[str]:
         "Method: adjusted cost base (ACB) by the average-cost method, identical shares pooled across all of the "
         "taxpayer's non-registered accounts (Income Tax Act s.47).",
         "Currency: each USD amount converted to CAD at the Bank of Canada daily rate (series FXUSDCAD) for the "
-        "transaction date (trade date for sales, vest/purchase date for acquisitions); when no rate is published "
+        + ("settlement date of purchases and sales (vest, ESPP and dividend dates otherwise)"
+           if s["fx_settlement"] else "transaction date (trade date for sales, vest/purchase date for acquisitions)")
+        + "; when no rate is published "
         "(weekend/holiday) the previous business day's rate is used. The rate and its date are shown per line.",
         "RSU vests: cost = fair market value on the vest date (amount included in employment income, T4/RL-1). "
         "Shares withheld for tax are never received; sell-to-cover shares are acquired then sold.",
@@ -139,7 +142,7 @@ def excel(store: Store, fx, year: int) -> bytes:
             if x.txn.date.year > year:
                 continue
             t = x.txn
-            fxd = fx.rate_date(t.currency, t.date) if t.currency != "CAD" and t.fx is None else None
+            fxd = fx.rate_date(t.currency, fx_date(t, bool(snap.settings["fx_settlement"]))) if t.currency != "CAD" and t.fx is None else None
             led.append([sym, t.date, t.kind.value, t.account, x.shares_change, t.price or t.amount or None, t.currency,
                         x.fx, fxd or ("override" if t.fx is not None and t.currency != "CAD" else ""), x.acb_change,
                         x.shares_after, x.acb_after, x.acb_per_share, x.gain, x.note, t.note, t.source,

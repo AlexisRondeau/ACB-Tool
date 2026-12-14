@@ -259,3 +259,42 @@ def test_opening_balance_per_share_health_check_and_reset(client):
     assert c.post("/api/reset", json={"confirm": "ERASE"}).status_code == 200
     assert "Welcome to ACB Tracker" in c.get("/").text
     assert list((data / "backup").glob("before-erase-*.zip"))         # server edition keeps a copy
+
+
+def test_opening_wizard_skips_older_imports_with_a_warning_and_undo(client):
+    c, _ = client
+    assert "Start from a known ACB" in c.get("/opening?symbol=acme&date=2025-06-30&shares=5").text
+    c.post("/api/txns", json={"row": {"date": "2025-12-31", "kind": "OPENING", "symbol": "ACME", "qty": "100",
+                                      "price": "50", "currency": "USD"}, "reason": "wizard"})
+    iid = upload(c, EAC)                                   # fixture rows are all in 2025, before the opening
+    rows = [{**r["row"], "_status": r["status"]} for r in staged(client[1], iid)["rows"] if r["include"]]
+    c.post(f"/api/import/{iid}/accept", json={"rows": rows})
+    home = c.get("/").text
+    assert "dated before your opening balance were skipped" in home and "Keep opening balance" in home
+    assert c.post("/api/opening/ACME/keep").status_code == 200
+    assert "dated before your opening balance were skipped" not in c.get("/").text
+
+
+def test_replace_opening_with_the_skipped_history(client):
+    c, data = client
+    c.post("/api/txns", json={"row": {"date": "2025-12-31", "kind": "OPENING", "symbol": "ACME", "qty": "100",
+                                      "amount": "5000", "currency": "USD"}, "reason": "wizard"})
+    iid = upload(c, EAC)
+    c.post(f"/api/import/{iid}/accept", json={"rows": []})
+    r = c.post("/api/opening/ACME/replace").json()
+    assert r["added"] > 0
+    assert "OPENING" not in (data / "journal.csv").read_text()
+
+
+def test_whatif_estimates_without_saving(client):
+    c, data = client
+    c.post("/api/txns", json={"row": {"date": "2024-01-10", "kind": "BUY", "symbol": "ZZZ", "qty": "100",
+                                      "price": "10", "currency": "CAD"}, "reason": "t"})
+    before = (data / "journal.csv").read_text()
+    r = c.post("/api/whatif", json={"symbol": "ZZZ", "qty": "40", "price": "15", "currency": "CAD", "fees": "5"}).json()
+    assert r["acb"] == "400.00" and r["gain"] == "195.00" and r["proceeds"] == "600.00"
+    assert (data / "journal.csv").read_text() == before
+    r = c.post("/api/whatif", json={"symbol": "ZZZ", "qty": "500", "price": "15", "currency": "CAD"}).json()
+    assert any(n["level"] == "error" for n in r["notes"])
+    assert c.post("/api/whatif", json={"symbol": "ZZZ", "qty": "0", "price": "1"}).status_code == 400
+    assert 'id="whatif-form"' in c.get("/").text

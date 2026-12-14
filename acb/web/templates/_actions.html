@@ -1,5 +1,6 @@
 {% macro actions(list) %}{% if list %}<div class="row actions" style="margin-top:6px; gap:6px; flex-wrap:wrap">
-  {% for a in list %}{% if a.preset %}<button type="button" class="btn small{{ ' primary' if loop.index == 2 }}" data-add-txn="{{ a.preset|tojson|forceescape }}">{{ a.label }}</button>
-  {% elif a.edit %}<button type="button" class="btn small primary" data-edit-txn="{{ a.edit }}">{{ a.label }}</button>
-  {% else %}<a class="btn small{{ ' primary' if loop.first }}" href="{{ a.href }}">{{ a.label }}</a>{% endif %}{% endfor %}
+  {% for a in list %}{% set cls = "btn small" ~ (" primary" if a.primary else "") %}
+  {% if a.edit %}<button type="button" class="{{ cls }}" data-edit-txn="{{ a.edit }}">{{ a.label }}</button>
+  {% elif a.post %}<button type="button" class="{{ cls }}" data-post="{{ a.post }}" data-confirm="{{ a.confirm or '' }}">{{ a.label }}</button>
+  {% else %}<a class="{{ cls }}" href="{{ a.href }}">{{ a.label }}</a>{% endif %}{% endfor %}
 </div>{% endif %}{% endmacro %}

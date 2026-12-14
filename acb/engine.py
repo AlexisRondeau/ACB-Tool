@@ -37,6 +37,13 @@ class Options:
     superficial_loss: bool = True
     designate_47_3: bool = False
     today: date = field(default_factory=date.today)
+    fx_settlement: bool = False      # convert purchases and sales at the settlement-date rate instead of trade date
+
+
+def fx_date(t: Txn, settlement: bool = False) -> date:
+    """Date whose Bank of Canada rate converts this transaction. Only market trades (BUY/SELL) settle later;
+    vests, ESPP purchases, DRIP and dividends always use their own date."""
+    return settle_date(t.date) if settlement and t.kind in (Kind.BUY, Kind.SELL) else t.date
 
 
 @dataclass
@@ -160,7 +167,7 @@ def _compute_symbol(symbol: str, txns: list[Txn], fx: FxProvider, opt: Options) 
     for t in txns:
         if t.kind in (Kind.DIVIDEND, Kind.WITHHOLDING, Kind.TRANSFER):
             continue
-        rate = t.fx if t.fx is not None else fx.rate(t.currency, t.date)
+        rate = t.fx if t.fx is not None else fx.rate(t.currency, fx_date(t, opt.fx_settlement))
 
         if t.kind == Kind.OPENING:
             # Total ACB in Amount; if only an ACB per share was entered (Price), use shares x price.

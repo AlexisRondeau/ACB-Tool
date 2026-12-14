@@ -159,3 +159,21 @@ def test_flagged_superficial_loss_is_denied_even_without_repurchase_in_same_secu
     assert r.dispositions[0].raw_gain == -100 and r.dispositions[0].gain == 0
     assert r.shares == 0
     assert any("could not be added" in w for w in r.warnings)  # denied amount must go to the kept shares
+
+
+def test_fx_on_settlement_date_for_trades_only():
+    from datetime import date
+    from decimal import Decimal as D
+    from acb.engine import Options, compute
+    from acb.models import Kind, Txn
+
+    class Fx:                      # a different rate every day: 1.30 + day/1000
+        def rate(self, cur, d):
+            return D("1.30") + D(d.day) / 1000
+
+    buy = Txn(date(2026, 6, 16), Kind.BUY, "ZZZ", qty=D(10), price=D(100), currency="USD")   # Tue, settles Wed 17
+    vest = Txn(date(2026, 6, 16), Kind.VEST, "ZZZ", qty=D(1), price=D(100), currency="USD")
+    trade = compute([buy], Fx(), Options())["ZZZ"].acb
+    settle = compute([buy], Fx(), Options(fx_settlement=True))["ZZZ"].acb
+    assert trade == D(1000) * D("1.316") and settle == D(1000) * D("1.317")
+    assert compute([vest], Fx(), Options(fx_settlement=True))["ZZZ"].acb == D(100) * D("1.316")

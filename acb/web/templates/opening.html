@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Start from a known ACB</h1>
+<p class="sub">Don't have every transaction since your first share? Enter what you held on a given date and its total
+  cost (adjusted cost base): from last year's records, an accountant, or AdjustedCostBase.ca. Then import your broker
+  files from that date on.</p>
+
+<form id="opening-form" class="card" style="max-width:720px">
+  <div class="form-grid">
+    <label>① Security (symbol)<input name="symbol" value="{{ symbol }}" placeholder="e.g. XYZ" required autocomplete="off"></label>
+    <label>② On which date?<input name="date" type="date" value="{{ day }}" required></label>
+    <label>③ Shares held at the end of that day<input name="qty" value="{{ shares }}" inputmode="decimal" required></label>
+    <label>Currency of the amount below<select name="currency"><option>CAD</option><option>USD</option></select></label>
+  </div>
+  <fieldset style="border:0; padding:0; margin:12px 0 0">
+    <legend style="font-weight:600; margin-bottom:6px">④ What do you know?</legend>
+    <label class="inline"><input type="radio" name="mode" value="total" checked> The total ACB</label>
+    <label class="inline" style="margin-left:16px"><input type="radio" name="mode" value="per"> The ACB per share</label>
+    <div class="form-grid" style="margin-top:8px">
+      <label id="value-label">Total ACB<input name="value" inputmode="decimal" required></label>
+      <label>Where does this number come from? (kept for an audit)<input name="note" placeholder="e.g. 2025 ACB.ca report, accountant's letter"></label>
+    </div>
+  </fieldset>
+  <div class="hint-box" id="opening-preview" style="margin-top:12px">Fill in the fields to see the result.</div>
+  <ul class="muted" style="font-size:12px; padding-left:18px">
+    <li>In USD, the amount is converted at the Bank of Canada rate of that date. If your number is already in CAD, choose CAD.</li>
+    <li>Imported transactions dated on or before this date are skipped, because this balance already includes them.
+      You'll see a warning on the dashboard and can undo that choice there.</li>
+  </ul>
+  <div class="row"><button class="primary">Save opening balance</button><a class="btn" href="/">Cancel</a></div>
+</form>
+{% endblock %}

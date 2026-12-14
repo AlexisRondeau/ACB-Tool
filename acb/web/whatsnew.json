@@ -2,6 +2,14 @@
   {
     "date": "2026-12-14",
     "items": [
+      "New \"What if I sell?\" card on the dashboard: estimated gain and tax of a sale today, with superficial-loss warnings (including your next expected vest). Nothing is saved.",
+      "New \"Start from a known ACB\" page: enter your shares and total (or per-share) ACB on a date when you don't have older history. Older imported rows are skipped, with a dashboard warning to keep that choice or use the detailed history instead.",
+      "New setting: convert purchases and sales at the settlement-date exchange rate instead of the trade date."
+    ]
+  },
+  {
+    "date": "2026-12-14",
+    "items": [
       "Fixed: Edit didn't open in the browser edition (\"Not Found\").",
       "Fixed: an opening balance entered as ACB per share now shows its total (e.g. 500 × US$142.00) on the Transactions page."
     ]

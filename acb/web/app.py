@@ -23,8 +23,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .. import journal
-from ..engine import link_sell_to_cover
-from ..fx import BankOfCanadaFx
+from ..engine import fx_date, link_sell_to_cover
+from ..fx import BankOfCanadaFx, FxError
 from ..models import Kind
 from . import events as events_mod
 from .. import version
@@ -95,7 +95,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.get("/transactions", response_class=HTMLResponse)
     def transactions(request: Request, year: int | None = None, symbol: str = "", kind: str = "",
                      undocumented: int = 0, q: str = "", stc: int = 0, view: str = "events",
-                     transfers: int = 0, ev: str = ""):
+                     transfers: int = 0, ev: str = "", until: str = ""):
         if view != "rows":
             return events_page(request, year, symbol, q, stc, transfers, ev)
         txns = sorted(store.txns(), key=lambda t: (t.date, t.symbol), reverse=True)
@@ -115,6 +115,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             txns = [t for t in txns if t.symbol == symbol.upper()]
         if kind:
             txns = [t for t in txns if t.kind.value == kind]
+        if until:
+            txns = [t for t in txns if t.date.isoformat() <= until]
         if undocumented:
             txns = [t for t in txns if not linked.get(t.source)]
         if q:
@@ -206,7 +208,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         for d in store.documents().values():
             for s in d["links"]:
                 docs.setdefault(s, []).append(d)
-        rows = [(x, fx.rate_date(x.txn.currency, x.txn.date) if x.txn.currency != "CAD" and x.txn.fx is None else None)
+        rows = [(x, fx.rate_date(x.txn.currency, fx_date(x.txn, bool(store.settings()["fx_settlement"]))) if x.txn.currency != "CAD" and x.txn.fx is None else None)
                 for x in reversed(r.ledger)]
         return page(request, "ledger.html", sym=symbol.upper(), r=r, rows=rows, docs=docs)
 
@@ -335,6 +337,40 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         data = await request.body()
         n = guard(store.restore_zip, data)
         return {"ok": True, "transactions": n}
+
+    @app.get("/opening", response_class=HTMLResponse)
+    def opening_page(request: Request, symbol: str = "", date: str = "", shares: str = ""):
+        return page(request, "opening.html", symbol=symbol.upper(), day=date, shares=shares)
+
+    @app.post("/api/opening/{symbol}/keep")
+    def opening_keep(symbol: str):
+        store.dismiss_skipped(symbol.upper())
+        return {"ok": True}
+
+    @app.post("/api/opening/{symbol}/replace")
+    def opening_replace(symbol: str):
+        return {"ok": True, "added": guard(store.replace_opening, symbol.upper())}
+
+    @app.get("/api/fx/{currency}")
+    def fx_latest(currency: str):
+        return services.latest_rate(fx, currency.upper())
+
+    @app.post("/api/whatif")
+    async def whatif(request: Request):
+        b = await body(request)
+        try:
+            qty, price = Decimal(str(b["qty"])), Decimal(str(b["price"]))
+            rate = Decimal(str(b["fx"])) if b.get("fx") else None
+            fees = Decimal(str(b.get("fees") or 0))
+            nxt = date.fromisoformat(b["next_acq"]) if b.get("next_acq") else None
+        except (KeyError, ArithmeticError, ValueError):
+            raise HTTPException(400, "Enter the number of shares and a price")
+        if qty <= 0 or price <= 0:
+            raise HTTPException(400, "Shares and price must be above 0")
+        try:
+            return guard(services.whatif, store, fx, b["symbol"], qty, price, b.get("currency", "USD"), rate, fees, nxt)
+        except FxError as e:
+            raise HTTPException(400, f"{e} Enter the exchange rate yourself.")
 
     @app.post("/api/reset")
     async def reset(request: Request):
