@@ -43,7 +43,7 @@
       {% if d.kind == "ROC_EXCESS" %}<span class="pill warn">ROC excess</span>{% endif %}
       {% for w in d.warnings %}<span class="pill warn" title="{{ w }}">⚠</span>{% endfor %}</td></tr>
   {% else %}<tr><td colspan="11" class="muted">No sales settled in {{ year }}.</td></tr>{% endfor %}
-  {% if g %}<tr class="total"><td colspan="4">Total</td><td class="n">{{ g.proceeds|money }}</td><td class="n">{{ g.acb|money }}</td>
+  {% if g %}<tr class="total"><td colspan="3">Total</td><td class="n">{{ g.shares|qty }}{% if g.shares_by|length > 1 %}{% for sym, n in g.shares_by|dictsort %}<div class="muted" style="font-weight:400; font-size:12px">{{ sym }} {{ n|qty }}</div>{% endfor %}{% endif %}</td><td class="n">{{ g.proceeds|money }}</td><td class="n">{{ g.acb|money }}</td>
     <td class="n">{{ g.outlays|money }}</td><td></td><td class="n">{{ g.denied|money }}</td><td class="n">{{ g.gain|money }}</td><td></td></tr>{% endif %}
 </table></div>
 

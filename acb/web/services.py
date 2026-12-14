@@ -51,10 +51,13 @@ def years_in(snap: Snapshot) -> list[int]:
 
 def gains_by_year(snap: Snapshot) -> list[dict]:
     inc, rate = Decimal(str(snap.settings["inclusion_rate"])), Decimal(str(snap.settings["marginal_rate"]))
-    by = defaultdict(lambda: dict(proceeds=ZERO, acb=ZERO, outlays=ZERO, gain=ZERO, denied=ZERO, sales=0))
-    for r in snap.results.values():
+    by = defaultdict(lambda: dict(proceeds=ZERO, acb=ZERO, outlays=ZERO, gain=ZERO, denied=ZERO, sales=0,
+                                   shares=ZERO, shares_by={}))
+    for sym, r in snap.results.items():
         for d in r.dispositions:
             y = by[d.tax_year]
+            y["shares"] += d.qty
+            y["shares_by"][sym] = y["shares_by"].get(sym, ZERO) + d.qty
             y["proceeds"] += d.proceeds
             y["acb"] += d.acb
             y["outlays"] += d.outlays

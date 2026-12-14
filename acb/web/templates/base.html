@@ -21,10 +21,15 @@
     <a href="/settings">Settings</a>
   </nav>
 </header>
+{% set wn = WHATS_NEW[0] if WHATS_NEW else None %}
 <main>
+{% if wn %}<div id="whatsnew" class="whatsnew" hidden data-notes="{{ wn.date }}">
+  <div class="row"><b>✨ Updated: what's new ({{ wn.date }})</b><span class="spacer"></span>
+    <a href="/settings#about">All changes</a><button class="small" id="whatsnew-close">Got it</button></div>
+  <ul>{% for i in wn["items"] %}<li>{{ i }}</li>{% endfor %}</ul></div>{% endif %}
 {% block content %}{% endblock %}
 </main>
-<footer class="muted">{% if BROWSER %}Runs in your browser · your data never leaves this device · keep a backup (Settings){% else %}Runs locally · data stays in your <code>data/</code> folder{% endif %} · not tax advice: review with your accountant<br><a class="support" href="https://buymeacoffee.com/alexisrondeau" target="_blank" rel="noopener noreferrer">☕ Find this useful? Buy me a coffee</a></footer>
+<footer class="muted">{% if BROWSER %}Runs in your browser · your data never leaves this device · keep a backup (Settings){% else %}Runs locally · data stays in your <code>data/</code> folder{% endif %} · not tax advice: review with your accountant<br><span class="version">Version {{ APP.version }}{% if APP.updated %} · updated <time class="local-time" datetime="{{ APP.updated }}">{{ APP.updated[:16].replace("T", " ") }} UTC</time>{% endif %} · <a href="/settings#about">What's new</a></span><br><a class="support" href="https://buymeacoffee.com/alexisrondeau" target="_blank" rel="noopener noreferrer">☕ Find this useful? Buy me a coffee</a></footer>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/static/app.js?v={{ STATIC_VERSION }}"></script>
 {% block scripts %}{% endblock %}

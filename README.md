@@ -128,6 +128,12 @@ with each run.
 - Changes are only accepted from the app's own pages (protection against other websites sending commands),
   uploaded documents are never run as web pages, and financial pages aren't kept in the browser cache.
 
+## Versions and release notes
+
+The app shows its version (date of the last change + commit code) and when it was updated, in every page's footer
+and in **Settings → About**. When you publish a change users should know about, add a plain-language entry at the
+top of `acb/web/whatsnew.json`: each user sees it once, as a "What's new" banner.
+
 ## Privacy when contributing
 
 Your data lives in `data/` (and `private_samples/`, `demo-data/`), which git ignores. After cloning, enable the

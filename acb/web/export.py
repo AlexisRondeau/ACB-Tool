@@ -126,7 +126,11 @@ def excel(store: Store, fx, year: int) -> bytes:
            ["Security", "Shares", "Trade date", "Settlement date", "Proceeds", "ACB", "Outlays (selling fees)", "Gain/(loss) before SL",
             "Superficial loss denied", "Reported gain/(loss)", "s.47(3) designated", "Type", "Notes"],
            [[s, d.qty, d.trade_date, d.settle_date, d.proceeds, d.acb, d.outlays, d.raw_gain, d.denied_loss, d.gain,
-             "yes" if d.designated_47_3 else "", d.kind, " | ".join(d.warnings)] for s, d in disp],
+             "yes" if d.designated_47_3 else "", d.kind, " | ".join(d.warnings)] for s, d in disp]
+           + ([["Total", sum(d.qty for _, d in disp), None, None]
+               + [sum(getattr(d, a) for _, d in disp) for a in ("proceeds", "acb", "outlays", "raw_gain",
+                                                               "denied_loss", "gain")]
+               + ["", "", ""]] if disp else []),
            money_cols=(5, 6, 7, 8, 9, 10), widths={13: 60})
 
     led = []
@@ -190,7 +194,7 @@ def summary_html(store: Store, fx, year: int, autoprint: bool = False) -> str:
     divs = "".join(f"<tr><td>{e(l.symbol)}</td><td>{e(l.dividend_type)}</td><td class=n>{m(l.gross_cad)}</td>"
                    f"<td class=n>{m(l.withheld_cad)}</td></tr>" for l in inc)
     notes = "".join(f"<li>{e(n)}</li>" for n in method_notes(snap, year))
-    tot = (f"<tr class=t><td colspan=4>Total</td><td class=n>{m(g['proceeds'])}</td><td class=n>{m(g['acb'])}</td>"
+    tot = (f"<tr class=t><td colspan=3>Total</td><td class=n>{g['shares'].normalize():f}</td><td class=n>{m(g['proceeds'])}</td><td class=n>{m(g['acb'])}</td>"
            f"<td class=n>{m(g['outlays'])}</td><td class=n>{m(g['denied'])}</td><td class=n><b>{m(g['gain'])}</b></td>"
            "<td></td></tr>") if g else ""
     doc = f"""<html><head><style>

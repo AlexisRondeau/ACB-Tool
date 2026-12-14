@@ -226,3 +226,18 @@ def test_sales_beyond_holdings_show_in_the_red_with_fixes(client):
     assert "2026-06-16" in home                                    # opening balance proposed the day before
     year = c.get("/years/2026").text
     assert "exceed known holdings" in year and "Add ZZZ opening balance" in year and 'id="txn-dialog"' in year
+
+
+def test_version_footer_whats_new_and_share_total(client):
+    from acb import version
+    c, _ = client
+    for row in ({"date": "2026-03-02", "kind": "BUY", "symbol": "ZZZ", "qty": "30", "price": "5"},
+                {"date": "2026-06-17", "kind": "SELL", "symbol": "ZZZ", "qty": "12", "price": "6"},
+                {"date": "2026-07-17", "kind": "SELL", "symbol": "ZZZ", "qty": "8.5", "price": "6"}):
+        c.post("/api/txns", json={"row": row, "reason": "test"})
+    home = c.get("/").text
+    v = version.info()["version"]
+    assert f"Version {v}" in home and 'id="whatsnew"' in home
+    assert version.whats_new()[0]["items"][0] in c.get("/settings").text
+    year = c.get("/years/2026").text
+    assert '<td colspan="3">Total</td><td class="n">20.5' in year

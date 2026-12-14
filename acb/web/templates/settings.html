@@ -39,4 +39,11 @@
 <form class="row" onsubmit="saveLock(event)" style="margin-top:8px">
   <input name="symbol" placeholder="Symbol" required size="8"><input name="until" type="date">
   <button>Set (blank date removes)</button></form>
+<h2 id="about">About this version</h2>
+<div class="card">
+  <div>Version <b>{{ APP.version }}</b>{% if APP.updated %} · last updated <time class="local-time" datetime="{{ APP.updated }}">{{ APP.updated[:16].replace("T", " ") }} UTC</time>{% endif %}</div>
+  {% for r in WHATS_NEW %}<h3 style="margin:12px 0 4px; font-size:14px">{{ r.date }}</h3>
+  <ul style="margin:0; padding-left:20px">{% for i in r["items"] %}<li>{{ i }}</li>{% endfor %}</ul>{% endfor %}
+  <p class="muted" style="font-size:12px">Full technical history: <a href="https://github.com/AlexisRondeau/ACB-Tool/commits/main" target="_blank" rel="noopener noreferrer">GitHub</a></p>
+</div>
 {% endblock %}

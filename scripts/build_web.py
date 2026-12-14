@@ -84,11 +84,20 @@ def package_zip() -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted((ROOT / "acb").rglob("*")):
-            if p.is_file() and "__pycache__" not in p.parts and p.suffix in (".py", ".html", ".css", ".js"):
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix in (".py", ".html", ".css", ".js", ".json") \
+                    and p.name != "_build.json":
                 info = zipfile.ZipInfo(str(p.relative_to(ROOT)), date_time=(2020, 1, 1, 0, 0, 0))  # reproducible
                 info.compress_type = zipfile.ZIP_DEFLATED
                 z.writestr(info, p.read_bytes())
+        info = zipfile.ZipInfo("acb/_build.json", date_time=(2020, 1, 1, 0, 0, 0))   # version shown in the app
+        z.writestr(info, json.dumps(build_info()))
     return buf.getvalue()
+
+
+def build_info() -> dict:
+    sys.path.insert(0, str(ROOT))
+    from acb.version import git_info
+    return git_info(ROOT) or {"version": "dev", "commit": "", "updated": ""}
 
 
 def main() -> None:
@@ -110,7 +119,7 @@ def main() -> None:
     (OUT / "index.html").write_text(html)
     (OUT / ".nojekyll").write_text("")
     size = sum(p.stat().st_size for p in OUT.rglob("*") if p.is_file())
-    print(f"Browser edition built in {OUT} (version {version}, {size / 1e6:.1f} MB in total)")
+    print(f"Browser edition built in {OUT} (app {build_info()['version']}, build {version}, {size / 1e6:.1f} MB in total)")
 
 
 if __name__ == "__main__":
