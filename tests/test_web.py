@@ -238,7 +238,8 @@ def test_version_footer_whats_new_and_share_total(client):
     home = c.get("/").text
     v = version.info()["version"]
     assert f"Version {v}" in home and 'id="whatsnew"' in home
-    assert version.whats_new()[0]["items"][0] in c.get("/settings").text
+    import html
+    assert html.escape(version.whats_new()[0]["items"][0]) in c.get("/settings").text
     year = c.get("/years/2026").text
     assert '<td colspan="3">Total</td><td class="n">20.5' in year
 
