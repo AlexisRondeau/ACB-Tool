@@ -327,6 +327,7 @@ def test_holdings_check_explains_the_share_count(client):
     assert "/holdings/ACME" in c.get("/").text
     html = c.get("/holdings/ACME").text
     assert "RSU vests" in html and "Sold to cover tax at vest" in html and "ESPP purchases" in html
+    assert "Moves between your accounts" in html and "Not counted" in html
     # fixture: vests 10 + 4 (6 withheld), 6 sold to cover, ESPP 5, one own sale of 6 = 9 shares
     assert "✓ Match" in c.get("/holdings/ACME?broker=9").text
     assert "Difference: -2" in c.get("/holdings/ACME?broker=7").text

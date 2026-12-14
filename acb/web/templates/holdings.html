@@ -23,6 +23,9 @@
   {% for row in rec.rows %}<tr><td>{{ row.label }}{% if row.label.startswith("RSU") and rec.withheld %}
       <div class="muted" style="font-size:12px">{{ rec.withheld|qty }} share(s) withheld for tax are already left out</div>{% endif %}</td>
     <td class="n">{{ row.count }}</td><td class="n {{ 'neg' if row.qty < 0 }}">{{ row.qty|qty }}</td></tr>{% endfor %}
+  {% if rec.transfers %}<tr><td>Moves between your accounts (e.g. Equity Awards → brokerage, or to another broker)
+      <div class="muted" style="font-size:12px">Not counted: the shares were already counted when they vested or were bought</div></td>
+    <td class="n">{{ rec.transfers }}</td><td class="n">0</td></tr>{% endif %}
   <tr class="total"><td>Shares in the app</td><td></td><td class="n">{{ rec.total|qty }}</td></tr>
 </table></div>
 
