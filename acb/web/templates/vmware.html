@@ -52,10 +52,14 @@
       <li>{{ d.paid.strftime("%b %-d, %Y") }}: US${{ d.per_share }} a share{% if has_history %}: you held
         <b>{{ d.held|qty }}</b> share{{ "s" if d.held != 1 }} on the record date ({{ d.record }}){% if d.held %}, about
         <b>US${{ "{:,.2f}".format(d.held * d.per_share) }}</b>{% endif %}{% endif %}. The US called {{ d.us_roc }} of it a
-        “return of capital”; in Canada the whole amount is normally foreign dividend income, reported in that year.</li>{% endfor %}
+        “return of capital”; in Canada the whole amount is normally foreign dividend income, reported in that year.
+        {% if d.added %}<span class="pill ok">✓ in your records</span>{% endif %}</li>{% endfor %}
     </ul>
-    It's income, not a sale: if you want it in your records, add it on the Transactions page as a Dividend (and the US tax
-    withheld as Withholding). Confirm the treatment with your accountant.</div>
+    It's income, not a sale. Confirm the treatment with your accountant.
+    {% set to_add = dividends|selectattr("held")|rejectattr("added")|list %}
+    {% if to_add %}<div class="row" style="margin-top:6px"><button class="btn" id="vmw-div-btn">Add {{ "this dividend" if to_add|length == 1 else "these dividends" }} to my records</button>
+      <span class="muted" style="font-size:12px">As dividend income (no change to your ACB). Add the US tax withheld
+        separately if you want it tracked.</span></div>{% endif %}</div>
   <p class="muted" style="margin:6px 0 0; font-size:12px">Already have a VMware ledger on AdjustedCostBase.ca? Import its
     export instead of steps 1–3 (not both: the history would be counted twice).
     {% if p.opening %}You started VMware from an opening balance.{% endif %}</p>
