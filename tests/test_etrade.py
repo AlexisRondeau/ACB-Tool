@@ -161,3 +161,21 @@ def test_vmware_page_lists_releases_without_a_value_and_saves_them(tmp_path):
     assert c.post("/api/vest-values", json={"values": {src: "150.25"}}).json()["updated"] == 1
     assert "without a value" not in c.get("/vmware").text
     assert c.post("/api/vest-values", json={"values": {src: "-1"}}).status_code == 400
+
+
+def test_vmware_page_checklist_ticks_off_as_files_are_imported(tmp_path):
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    html = c.get("/vmware").text
+    assert "Starting from scratch: 6 steps" in html and html.count("to do") == 5
+    c.post("/api/txns", json={"row": {"date": "2022-03-01", "kind": "VEST", "symbol": "VMW", "qty": "10", "price": "120",
+                                      "currency": "USD", "account": "E*TRADE Stock Plan"}})
+    c.post("/api/txns", json={"row": {"date": "2022-03-01", "kind": "SELL", "symbol": "VMW", "qty": "4", "price": "120",
+                                      "currency": "USD", "account": "E*TRADE Stock Plan"}})
+    html = c.get("/vmware").text
+    assert "Found 1 release/purchase" in html and "Sales found for 2022" in html and html.count("to do") == 2
+    c.post("/api/vmware-merger", json={"cash_shares": "3", "stock_shares": "3", "avgo_fmv": "979.50"})
+    c.post("/api/txns", json={"row": {"date": "2024-03-15", "kind": "VEST", "symbol": "AVGO", "qty": "5", "price": "1200",
+                                      "currency": "USD", "account": "Schwab Equity Awards"}})
+    html = c.get("/vmware").text
+    assert "to do" not in html and "1 Broadcom row after the merger" in html and "(Schwab Equity Awards)" in html
+    assert "6-step checklist" in c.get("/import").text
