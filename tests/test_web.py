@@ -333,7 +333,7 @@ def test_holdings_check_explains_the_share_count(client):
     assert "Difference: -2" in c.get("/holdings/ACME?broker=7").text
     assert c.get("/holdings/NOPE").status_code == 404
     imp = c.get("/import").text
-    assert "which Schwab files do I need" in imp and "Your data so far" in imp and "Schwab Equity Awards" in imp
+    assert "How to get your files" in imp and "Custom transaction summary" in imp and "Equity Award Center" in imp and "Your data so far" in imp and "Schwab Equity Awards" in imp
 
 
 def test_holdings_check_flags_shares_received_before_brokerage_history(client):
@@ -378,7 +378,8 @@ def test_documents_page_is_a_page_and_feedback_button_needs_a_form_link(client, 
     assert "Documents" in c.get("/documents").text
     bridge = (Path(__file__).parents[1] / "web" / "bridge.js").read_text()
     assert r"/^\/(export|documents\/|backup)/" in bridge          # /documents itself isn't a download
-    assert "💬 Feedback" not in c.get("/").text                     # no form configured
+    home = c.get("/").text
+    assert "💬 Feedback" in home and 'href="https://forms.gle/' in home and 'target="_blank"' in home
     from acb import version
     monkeypatch.setattr(version, "HERE", data.parent)
     (data.parent / "web").mkdir(exist_ok=True)
@@ -386,3 +387,22 @@ def test_documents_page_is_a_page_and_feedback_button_needs_a_form_link(client, 
                                                         '"version_entry": "entry.42"}')
     assert version.feedback_url("2026.12.15-abc") == \
         "https://docs.google.com/forms/d/e/X/viewform?usp=pp_url&entry.42=2026.12.15-abc"
+
+
+def test_backup_warning_after_an_import_and_when_old(client):
+    c, data = client
+    assert "backup-warn" not in c.get("/").text                        # nothing to back up yet
+    iid = upload(c, EAC)
+    c.post(f"/api/import/{iid}/accept", json={"rows": [r["row"] for r in staged(data, iid)["rows"] if r["include"]]})
+    for page in ("/", "/transactions"):
+        assert "You added transactions since your last backup" in c.get(page).text
+    assert c.get("/backup.zip").status_code == 200
+    assert "backup-warn" not in c.get("/").text and "backup-warn" not in c.get("/transactions").text
+    meta = json.loads((data / "meta.json").read_text())
+    meta["last_backup"] = "2020-01-01T00:00:00"
+    (data / "meta.json").write_text(json.dumps(meta))
+    imports = json.loads((data / "imports.json").read_text())
+    for i in imports:
+        i["accepted_at"] = "2019-12-31T00:00:00"                       # imported before that old backup
+    (data / "imports.json").write_text(json.dumps(imports))
+    assert "days old" in c.get("/").text

@@ -11,17 +11,41 @@
     &nbsp;·&nbsp; Images: stored as supporting documents (OCR not enabled)</div>
   <input type="file" id="fileinput" multiple hidden accept=".csv,.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic">
 </div>
-<details class="card" style="margin-top:10px" {% if not coverage %}open{% endif %}><summary><b>Tip: which Schwab files do I need?</b></summary>
-  <p style="margin:8px 0 4px">Both of these, each covering <b>from your first vest to today</b> (choose the widest date range;
-    files that overlap are fine, duplicates are skipped):</p>
-  <ol style="margin:0; padding-left:20px">
-    <li><b>Equity Award Center</b> → Transactions → Export: <code>EquityAwardsCenter_Transactions_….csv</code>.
-      RSU vests (with the shares withheld or sold for tax), ESPP purchases.</li>
-    <li><b>Brokerage account</b> → History → Export: <code>Individual_XXX…_Transactions_….csv</code>.
-      Your sales, the sell-to-cover sales, dividends and transfers.</li>
-  </ol>
-  <p class="muted" style="margin:6px 0 0">With only the first file, sales are missing. With only the second, vests have no cost.
-    Then use <b>Dashboard → Check against your broker</b> to confirm the share count.</p>
+<details class="card howto" style="margin-top:10px" {% if not coverage %}open{% endif %}><summary><b>How to get your files</b>
+  <span class="muted">· Schwab · Fidelity · TD</span></summary>
+  <p class="muted" style="margin:8px 0">Get everything <b>from your first vest or purchase to today</b>, from every account that ever
+    held the shares. Files that overlap are fine: duplicates are skipped. Then check the total with
+    <b>Dashboard → Check against your broker</b>.</p>
+  <div class="grid g3">
+    <div><h3>Schwab: two CSV files</h3>
+      <ol>
+        <li>Log in at schwab.com → <b>Accounts</b> → <b>Transaction History</b>.</li>
+        <li>In the account menu, choose your brokerage account (<b>Individual …123</b>).</li>
+        <li>Pick the widest date range (custom range starting before your first vest), then click <b>Export</b> (top right) → CSV.
+          You get <code>Individual_XXX123_Transactions_….csv</code>: your sales, sell-to-cover sales, dividends, transfers.</li>
+        <li>Open the account menu again, choose <b>Equity Award Center</b> (under Other Accounts), same date range,
+          <b>Export</b>. You get <code>EquityAwardsCenter_Transactions_….csv</code>: RSU vests with the shares withheld or sold
+          for tax, ESPP purchases.</li>
+      </ol>
+      <p class="muted">You need both: without the brokerage file sales are missing; without Equity Awards, vests have no cost.</p></div>
+    <div><h3>Fidelity NetBenefits: one PDF per year</h3>
+      <ol>
+        <li>Log in at netbenefits.com → <b>Stock plans</b> → <b>Statements &amp; records</b>.</li>
+        <li>Choose <b>Custom transaction summary</b>.</li>
+        <li>Under <b>Select calendar year</b>, pick a year, then click <b>View transactions</b>.</li>
+        <li>Save it as PDF (Download, or Print → Save as PDF).</li>
+        <li>Repeat for every year you had shares there (e.g. 2023, 2024, 2025, 2026).</li>
+      </ol>
+      <p class="muted">The app reads the sales lot by lot and rebuilds ESPP purchases from them; RSU vests come from your
+        Equity Awards file.</p></div>
+    <div><h3>TD Direct Investing: monthly statements</h3>
+      <ol>
+        <li>Log in to WebBroker → <b>Accounts</b> → <b>Statements &amp; Documents</b>.</li>
+        <li>Download the monthly <b>account statement</b> PDF for each month with a purchase, sale or dividend
+          (French or English).</li>
+      </ol>
+      <p class="muted">Shares moved in from another of your accounts need nothing: transfers don't change your ACB.</p></div>
+  </div>
 </details>
 {% if coverage %}<div class="card" style="margin-top:10px"><b>Your data so far</b>
   <table style="margin-top:6px"><tr><th>Account</th><th>From</th><th>To</th><th class="n">Transactions</th></tr>

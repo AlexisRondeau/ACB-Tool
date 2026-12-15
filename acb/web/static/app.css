@@ -35,6 +35,7 @@ h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 24px 0 8p
 .muted { color: var(--muted); } .sub { color: var(--text-2); margin: 0 0 16px; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
 .grid { display: grid; gap: 12px; } .g2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+.g3 { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
 .g4 { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
 .tile .label { color: var(--text-2); font-size: 12px; } .tile .value { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .tile .hint { color: var(--muted); font-size: 12px; }
@@ -122,3 +123,5 @@ button.danger, .btn.danger { background: var(--error); border-color: var(--error
 label.inline { display: inline-flex; flex-direction: row; gap: 6px; align-items: center; color: var(--text); }
 .form-grid details.wide { grid-column: 1 / -1; font-size: 12px; color: var(--text-2); }
 .form-grid details.wide summary { cursor: pointer; }
+
+.howto h3 { font-size: 15px; margin: 4px 0; } .howto ol { padding-left: 20px; margin: 4px 0; } .howto li { margin: 3px 0; }

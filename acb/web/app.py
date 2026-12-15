@@ -72,6 +72,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     def page(request: Request, name: str, **ctx):
         ctx.setdefault("pending", len(store.pending_imports()))
         ctx.setdefault("demo", store.is_demo)
+        if name in ("dashboard.html", "transactions.html", "events.html"):
+            ctx.setdefault("bw", store.backup_warning())
         return tpl.TemplateResponse(request, name, ctx)
 
     # ---------------- pages ----------------
@@ -86,10 +88,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             year_cards.append({"year": y, "level": services.year_level(items),
                                "status": ystat.get(str(y), {}).get("status", "Not started"),
                                "issues": [i for i in items if i["level"] in ("error", "warn")]})
-        last = store.last_backup()
-        backup_days = (date.today() - date.fromisoformat(last[:10])).days if last else None
         return page(request, "dashboard.html", snap=snap, gains=services.gains_by_year(snap),
-                    backup_days=backup_days, has_data=bool(snap.txns), health=services.health(store, snap),
+                    has_data=bool(snap.txns), health=services.health(store, snap),
                     series=script_json(services.series(snap)), year_cards=year_cards,
                     imports=list(reversed(store.imports()))[:8], settings=snap.settings,
                     usd=services.usd_view(snap, fx))
