@@ -1,0 +1,116 @@
+"""E*TRADE stock plan files and the VMware -> Broadcom merger (made-up numbers)."""
+from datetime import date
+from decimal import Decimal as D
+
+import openpyxl
+import pytest
+from fastapi.testclient import TestClient
+
+from acb.fx import FixedFx
+from acb.importers import etrade
+from acb.models import Kind
+from acb.web.app import create_app
+
+GL_HEAD = ["Record Type", "Symbol", "Plan Type", "Quantity", "Date Acquired", "Date Acquired (Wash Sale Toggle = On)",
+           "Acquisition Cost", "Acquisition Cost Per Share", "Ordinary Income Recognized", "Ordinary Income Recognized Per Share",
+           "Adjusted Cost Basis", "Adjusted Cost Basis Per Share", "Date Sold", "Total Proceeds", "Proceeds Per Share"]
+
+
+def _xlsx(path, sheets):
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for name, rows in sheets.items():
+        ws = wb.create_sheet(name)
+        for r in rows:
+            ws.append(r)
+    wb.save(path)
+    return path
+
+
+def _gl(tmp_path):
+    rows = [GL_HEAD, ["Summary", 13.5, 100],
+            ["Sell", "AVGO", "", 10, "02/28/2021", "", 0, 0, "--", "--", "--", "--", "06/24/2020", 1200, 120],
+            ["Sell", "AVGO", "", 0.5, "09/01/2023", "", 0, 0, "--", "--", "--", "--", "11/24/2023", 450, 900],
+            ["Sell", "AVGO", "", 2, "05/01/2023", "", 0, 0, "--", "--", "--", "--", "12/11/2023", 2000, 1000],
+            ["Sell", "AVGO", "", 1, "09/01/2023", "", 0, 0, "--", "--", "--", "--", "12/11/2023", 1000, 1000]]
+    return _xlsx(tmp_path / "G&L_Expanded2023.xlsx", {"G&L_Expanded": rows})
+
+
+def _benefit(tmp_path):
+    espp = [["Record Type", "Symbol", "Purchase Date", "Purchase Price", "Purchased Qty.", "Tax Collection Shares",
+             "Net Shares", "Sellable Qty.", "Est. Market Value", "Grant Date", "Discount Percent", "Grant Date FMV",
+             "Purchase Date FMV"],
+            ["Purchase", "AVGO", "28-FEB-2021", 100.0, 20, 0, 20, 0, 0, "01-MAR-2020", "15%", 120, "$130.00"],
+            ["Event", "02/28/2021", "PURCHASE", 20]]
+    h = ["Record Type", "Symbol", "Grant Date", "Settlement Type", "Granted Qty.", "Withheld Qty.", "Vested Qty.",
+         "Deferred / Pending Release Qty.", "Sellable Qty.", "Est. Market Value", "Grant Number", "Achieved Qty.",
+         "Unvested Qty.", "Type", "Unreleased Dividend Value", "Award Price", "Class", "Status", "Pending Sale Qty.",
+         "Blocked Qty.", "Cancelled Qty.", "Date", "Event Type", "Qty. or Amount"]
+    grant = ["Grant", "AVGO", "29-JUN-2022", "Stock", 100] + [None] * 5 + ["G1"] + [None] * 13
+    ev = lambda d, t, q: ["Event"] + [None] * 9 + ["G1"] + [None] * 10 + [d, t, q]
+    rs = [h, grant, ev("03/01/2023", "Shares vested", 20), ev("03/01/2023", "Shares released", 9),
+          ev("11/22/2023", "Shares canceled", 80)]
+    return _xlsx(tmp_path / "BenefitHistory.xlsx", {"ESPP": espp, "Restricted Stock": rs, "OSPS": [["Record Type"]]})
+
+
+def test_gains_losses_relabels_vmware_and_restates_post_merger_avgo(tmp_path):
+    f = _gl(tmp_path)
+    assert etrade.detect_xlsx(f) == "etrade-gains-losses"
+    txns, warnings = etrade.parse_xlsx(f)
+    got = [(t.date, t.symbol, t.qty, t.price) for t in txns]
+    assert got == [(date(2020, 6, 24), "VMW", D("10"), D("120")),                # before the merger: VMware
+                   (date(2023, 11, 24), "AVGO", D("5"), D("90")),                 # fraction, split-adjusted x10
+                   (date(2023, 12, 11), "AVGO", D("30"), D("100"))]               # same-day lots added together
+    assert any("VMware (VMW)" in w for w in warnings)
+
+
+def test_benefit_history_espp_with_fmv_and_rsu_releases(tmp_path):
+    f = _benefit(tmp_path)
+    assert etrade.detect_xlsx(f) == "etrade-benefit-history"
+    txns, _ = etrade.parse_xlsx(f)
+    espp = [t for t in txns if t.kind == Kind.ESPP][0]
+    assert (espp.symbol, espp.qty, espp.price, espp.amount) == ("VMW", D("20"), D("130.00"), D("2000.00"))
+    vest = [t for t in txns if t.kind == Kind.VEST][0]
+    assert (vest.date, vest.symbol, vest.qty, vest.price) == (date(2023, 3, 1), "VMW", D("9"), 0)
+
+
+STATEMENT = """CORPORATE ACTIONS 11/24 Exchange Delivered Out VMW SHARES AZH26 UNACCEPTED SHARES (100.000)
+11/24 Exchange Delivered Out VMW SHARES AZH26 TENDER PAYMENT PRORATED  52.09% (100.000)
+11/24 Exchange Received In BROADCOM INC TENDER DISTRIBUTION FOR VMW SHARES AZH26 25.000
+11/24 Service Fee VOLUNTARY REORG FEE VMW SHARES AZH26 $(38.00)
+11/27 11/27 Redemption CONTRA VMWARE, INC EXCHANGE FOR CASH SUBJECT TO SECTION 302 CUSIP: 928PRO037 100.000 142.5000 14,250.00
+11/27 Tax Withholding CONTRA VMWARE, INC (2,137.50)"""
+
+
+def test_merger_statement_gives_a_taxable_exchange():
+    assert etrade.detect_merger_statement(STATEMENT)
+    txns, warnings = etrade.parse_merger_statement(STATEMENT, "nov.pdf")
+    sell, buy, tax = txns
+    assert sell.symbol == "VMW" and sell.qty == 200 and sell.fees == 38 and sell.date == date(2023, 11, 22)
+    assert abs(sell.qty * sell.price - (D("14250") + D("25.2") * D("979.50"))) < D("0.01")
+    assert (buy.symbol, buy.qty, buy.price) == ("AVGO", D("252.0000"), D("97.95"))   # 25.2 pre-split, x10
+    assert tax.kind == Kind.WITHHOLDING and tax.amount == D("2137.50")
+    assert any("52.09%" in w for w in warnings)
+
+
+def test_vmware_merger_page_records_it_once(tmp_path):
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    assert "VMware → Broadcom merger" in c.get("/vmware").text
+    body = {"cash_shares": "100", "stock_shares": "100", "avgo_fmv": "979.50", "fees": "38", "us_tax": "2137.50",
+            "open_shares": "200", "open_acb": "30000", "open_currency": "CAD"}
+    assert c.post("/api/vmware-merger", json=body).json()["added"] == 4
+    assert c.post("/api/vmware-merger", json=body).status_code == 409
+    rows = c.get("/transactions?view=rows&symbol=VMW").text
+    assert "VMware merger" in rows
+    html = c.get("/").text
+    assert "still held after the Broadcom merger" not in html
+    assert c.post("/api/vmware-merger", json={"cash_shares": "0", "stock_shares": "0"}).status_code == 400
+
+
+def test_health_check_flags_vmware_left_after_the_merger(tmp_path):
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    c.post("/api/txns", json={"row": {"date": "2021-02-28", "kind": "BUY", "symbol": "VMW", "qty": "210", "price": "130",
+                                      "currency": "USD"}})
+    assert "still held after the Broadcom merger" in c.get("/").text
+    c.post("/api/vmware-merger", json={"cash_shares": "100", "stock_shares": "100", "avgo_fmv": "979.50"})
+    assert "10 share(s) left after the Broadcom merger" in c.get("/").text

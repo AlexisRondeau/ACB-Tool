@@ -12,7 +12,7 @@ import mimetypes
 def script_json(obj) -> str:
     """JSON that is safe to embed in a <script> tag (imported text could contain '</script>')."""
     return json.dumps(obj, default=str).replace("</", "<\\/").replace("<!--", "<\\!--")
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import unquote
@@ -25,7 +25,8 @@ from fastapi.templating import Jinja2Templates
 from .. import journal
 from ..engine import fx_date, link_sell_to_cover
 from ..fx import BankOfCanadaFx, FxError
-from ..models import Kind
+from ..importers import etrade
+from ..models import Kind, Txn
 from . import events as events_mod
 from .. import version
 from . import export, security, services
@@ -359,6 +360,40 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.get("/opening", response_class=HTMLResponse)
     def opening_page(request: Request, symbol: str = "", date: str = "", shares: str = ""):
         return page(request, "opening.html", symbol=symbol.upper(), day=date, shares=shares)
+
+    @app.get("/vmware", response_class=HTMLResponse)
+    def vmware_page(request: Request):
+        snap = services.snapshot(store, fx)
+        before = [x for x in snap.results["VMW"].ledger if x.txn.date < etrade.MERGER_CLOSE] if "VMW" in snap.results else []
+        held = before[-1].shares_after if before else Decimal(0)
+        done = any(t.symbol == "VMW" and t.kind == Kind.SELL and t.date == etrade.MERGER_CLOSE for t in snap.txns)
+        return page(request, "vmware.html", held=held, done=done, close=etrade.MERGER_CLOSE,
+                    fmv=etrade.AVGO_FMV_AT_CLOSE, ratio=etrade.STOCK_RATIO, cash_ps=etrade.CASH_PER_SHARE)
+
+    @app.post("/api/vmware-merger")
+    async def vmware_merger(request: Request):
+        b = await body(request)
+        try:
+            dec = lambda k: Decimal(str(b.get(k) or "0").replace(",", "").strip() or "0")
+            cash_sh, stock_sh, fmv = dec("cash_shares"), dec("stock_shares"), dec("avgo_fmv")
+            cash = dec("cash") if str(b.get("cash") or "").strip() else None
+            fees, us_tax, open_sh, open_acb = dec("fees"), dec("us_tax"), dec("open_shares"), dec("open_acb")
+        except ArithmeticError:
+            raise HTTPException(400, "Numbers only, please (e.g. 192 or 979.50).")
+        if cash_sh < 0 or stock_sh < 0 or cash_sh + stock_sh <= 0 or fmv <= 0:
+            raise HTTPException(400, "Enter the VMware shares paid in cash and/or exchanged for Broadcom, and a value above 0.")
+        rows = etrade.merger_rows(cash_sh, stock_sh, fmv, fees, us_tax, cash, account="VMware merger")
+        if open_sh > 0:
+            rows.insert(0, Txn(date=etrade.MERGER_CLOSE - timedelta(days=1), kind=Kind.OPENING, symbol="VMW",
+                               qty=open_sh, amount=open_acb, currency=str(b.get("open_currency") or "CAD"),
+                               account="VMware merger", source=f"manual:vmw-opening-{etrade.MERGER_CLOSE}",
+                               note="VMware shares and ACB just before the merger (entered on the VMware merger page)"))
+        existing = {t.source for t in store.txns()}
+        if any(r.source in existing for r in rows):
+            raise HTTPException(409, "This merger is already recorded. Edit or delete its rows on the Transactions page.")
+        for r in rows:
+            guard(store.add, journal.txn_to_row(r), "VMware merger page")
+        return {"ok": True, "added": len(rows)}
 
     @app.post("/api/opening/{symbol}/keep")
     def opening_keep(symbol: str):

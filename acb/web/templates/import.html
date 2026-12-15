@@ -7,16 +7,16 @@
 <div id="dropzone" class="dropzone">
   <div style="font-size:16px"><b>Drop files here</b> or click to choose</div>
   <div class="muted" style="margin-top:6px">
-    CSV: Schwab brokerage · Schwab Equity Awards · AdjustedCostBase.ca &nbsp;·&nbsp; PDF: Fidelity NetBenefits transaction summary · TD Direct Investing monthly statement · other text-based statements
+    CSV: Schwab brokerage · Schwab Equity Awards · AdjustedCostBase.ca &nbsp;·&nbsp; Excel: E*TRADE Benefit History, Gains &amp; Losses &nbsp;·&nbsp; PDF: Fidelity NetBenefits transaction summary · E*TRADE statement with the VMware merger · TD Direct Investing monthly statement · other text-based statements
     &nbsp;·&nbsp; Images: stored as supporting documents (OCR not enabled)</div>
-  <input type="file" id="fileinput" multiple hidden accept=".csv,.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic">
+  <input type="file" id="fileinput" multiple hidden accept=".csv,.xlsx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic">
 </div>
 <details class="card howto" style="margin-top:10px" {% if not coverage %}open{% endif %}><summary><b>How to get your files</b>
-  <span class="muted">· Schwab · Fidelity</span></summary>
+  <span class="muted">· Schwab · Fidelity · E*TRADE</span></summary>
   <p class="muted" style="margin:8px 0">Get everything <b>from your first vest or purchase to today</b>, from every account that ever
     held the shares. Files that overlap are fine: duplicates are skipped. Then check the total with
     <b>Dashboard → Check against your broker</b>.</p>
-  <div class="grid g2">
+  <div class="grid g3">
     <div><h3>Schwab: two CSV files</h3>
       <ol>
         <li>Log in at schwab.com → <b>Accounts</b> → <b>Transaction History</b>.</li>
@@ -38,6 +38,19 @@
       </ol>
       <p class="muted">The app reads the sales lot by lot and rebuilds ESPP purchases from them; RSU vests come from your
         Equity Awards file.</p></div>
+    <div><h3>E*TRADE (VMware plan): Excel files + one statement</h3>
+      <ol>
+        <li>Log in at etrade.com → <b>Stock Plan</b> → <b>My Account</b> → <b>Benefit History</b> → <b>Download</b>
+          (expanded). You get <code>BenefitHistory.xlsx</code>: ESPP purchases and RSU releases.</li>
+        <li><b>My Account</b> → <b>Gains &amp; Losses</b>: pick a year, <b>Download</b> → <b>Download Expanded</b>.
+          Repeat for every year you sold shares. You get <code>G&amp;L_Expanded….xlsx</code>.</li>
+        <li>If you held VMware shares on Nov 22, 2023: <b>Documents</b> → <b>Statements</b>, the
+          <b>October–November 2023</b> statement of your Morgan Stanley at Work account (PDF). It shows which VMware
+          shares were paid in cash and which became Broadcom shares.</li>
+        <li>For the value of each RSU release: <b>Documents</b> → <b>Confirmations</b>, the release confirmations (PDF).</li>
+      </ol>
+      <p class="muted">E*TRADE now labels old VMware rows "AVGO": the app imports rows before the merger as VMware.
+        No statement? Use the <a href="/vmware">VMware merger page</a>.</p></div>
   </div>
 </details>
 {% if coverage %}<div class="card" style="margin-top:10px"><b>Your data so far</b>

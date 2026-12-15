@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>VMware → Broadcom merger (Nov 22, 2023)</h1>
+<p class="sub">If you held VMware shares when Broadcom bought VMware, part of them were paid in cash (US${{ cash_ps }} a share)
+  and the rest exchanged for Broadcom shares ({{ ratio }} AVGO per VMware share, before the 2024 10-for-1 split).
+  In Canada this is normally a <b>taxable exchange</b>: your VMware shares are disposed of for the cash plus the value of
+  the Broadcom shares, and those Broadcom shares start with that value as their ACB. Confirm with your accountant.</p>
+
+{% if done %}<div class="hint-box backup-warn">The merger is already recorded (VMware sale on {{ close }}). To change it,
+  edit its rows on the <a href="/transactions?view=rows&symbol=VMW">Transactions page</a>.</div>{% endif %}
+
+<div class="card" style="max-width:820px; margin-bottom:12px">
+  <b>Easiest: import your E*TRADE files</b>
+  <p class="muted" style="margin:4px 0 0">On the <a href="/import">Import page</a>, drop your E*TRADE Benefit History, your
+    Gains &amp; Losses files and the Oct–Nov 2023 statement of your Morgan Stanley at Work account: the merger is read from
+    the statement automatically. Use this form only if you don't have the statement.</p>
+</div>
+
+<form id="vmware-form" class="card" style="max-width:820px">
+  <p style="margin-top:0">From your <b>October–November 2023 statement</b> (Corporate actions):</p>
+  <div class="form-grid">
+    <label>VMware shares paid in cash ("UNACCEPTED SHARES")<input name="cash_shares" inputmode="decimal" placeholder="e.g. 192"></label>
+    <label>VMware shares exchanged for Broadcom ("TENDER PAYMENT PRORATED")<input name="stock_shares" inputmode="decimal" placeholder="e.g. 209"></label>
+    <label>Cash received, US$ (blank = shares × {{ cash_ps }})<input name="cash" inputmode="decimal"></label>
+    <label>Broadcom value at closing, US$ per share (pre-split)<input name="avgo_fmv" inputmode="decimal" value="{{ fmv }}"></label>
+    <label>Reorganization fees, US$<input name="fees" inputmode="decimal" placeholder="e.g. 38"></label>
+    <label>US tax withheld on the cash, US$<input name="us_tax" inputmode="decimal" placeholder="e.g. 4104"></label>
+  </div>
+  {% if not held %}
+  <fieldset style="border:0; padding:0; margin:12px 0 0">
+    <legend style="font-weight:600">Your VMware shares and ACB just before the merger</legend>
+    <p class="muted" style="margin:2px 0 6px">The app has no VMware history for you. Enter what you held and its total ACB
+      (from your records or AdjustedCostBase.ca), or import your E*TRADE Benefit History and Gains &amp; Losses first.</p>
+    <div class="form-grid">
+      <label>VMware shares held<input name="open_shares" inputmode="decimal"></label>
+      <label>Total VMware ACB<input name="open_acb" inputmode="decimal"></label>
+      <label>Currency of that ACB<select name="open_currency"><option>CAD</option><option>USD</option></select></label>
+    </div>
+  </fieldset>
+  {% else %}<p class="muted">Your VMware history shows <b>{{ held|qty }}</b> shares just before the merger: the cash and
+    exchanged shares should add up to that.</p>{% endif %}
+  <div class="hint-box" id="vmware-preview" data-ratio="{{ ratio }}" data-cash="{{ cash_ps }}" data-held="{{ held }}">Fill in the shares to see the result.</div>
+  <ul class="muted" style="font-size:12px; padding-left:18px">
+    <li>The US${{ fmv }} value is the one Broadcom used in its US tax filing (Form 8937) according to published summaries:
+      check it with your accountant. US$97.95 after the 2024 split.</li>
+    <li>The fraction of a Broadcom share paid in cash is a small sale: it's in your 2023 Gains &amp; Losses file.</li>
+    <li>The US tax withheld (the US treated the cash as a dividend) is recorded as foreign tax: ask your accountant about a
+      foreign tax credit or an IRS refund.</li>
+  </ul>
+  <div class="row"><button class="primary" {% if done %}disabled{% endif %}>Record the merger</button><a class="btn" href="/">Cancel</a></div>
+</form>
+{% endblock %}

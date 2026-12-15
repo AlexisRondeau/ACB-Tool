@@ -1,0 +1,250 @@
+"""E*TRADE (Morgan Stanley at Work) stock plan files, and the VMware -> Broadcom merger.
+
+Files (all from E*TRADE Stock Plan -> My Account / Documents):
+- Benefit History, expanded (.xlsx): ESPP purchases (with the market value on the purchase date) and RSU
+  releases (net shares; the market value at release is on each release confirmation, not in this file).
+- Gains & Losses, expanded (.xlsx), one per year: every sale, lot by lot.
+- The client statement covering the merger (Oct-Nov 2023, PDF): which VMware shares became cash and which
+  became Broadcom shares, fees and US tax withheld.
+
+After the merger E*TRADE relabels the old VMware rows as AVGO. Rows dated before the merger closed are
+VMware (VMW) and are imported as such; AVGO rows after it are put on today's post-split basis.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+from ..models import Kind, Txn
+from . import splits
+
+MERGER_CLOSE = date(2023, 11, 22)          # Broadcom completed the VMware acquisition
+STOCK_RATIO = Decimal("0.2520")            # AVGO shares per VMware share (stock consideration, pre-split)
+CASH_PER_SHARE = Decimal("142.50")         # USD per VMware share (cash consideration)
+AVGO_FMV_AT_CLOSE = Decimal("979.50")      # USD per pre-split AVGO share used in Broadcom's Form 8937 (check it)
+ACCOUNT = "E*TRADE Stock Plan"
+RELEASE_FMV_NOTE = "market value at release needed"
+
+
+def _d(v) -> date | None:
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    s = str(v or "").strip()
+    for fmt in ("%m/%d/%Y", "%d-%b-%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except ValueError:
+            pass
+    return None
+
+
+def _n(v) -> Decimal:
+    s = str(v if v is not None else "").replace("$", "").replace(",", "").strip()
+    try:
+        return Decimal(s) if s and s != "--" else Decimal(0)
+    except ArithmeticError:
+        return Decimal(0)
+
+
+def _symbol(sym: str, d: date) -> str:
+    sym = (sym or "").strip().upper()
+    return "VMW" if sym in ("AVGO", "VMW") and d < MERGER_CLOSE else sym
+
+
+def _src(*parts) -> str:
+    return "etrade:" + hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:16]
+
+
+def _sheets(path: Path) -> dict[str, list[tuple]]:
+    import openpyxl
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        return {ws.title: [tuple(r) for r in ws.iter_rows(values_only=True)] for ws in wb.worksheets}
+    finally:
+        wb.close()
+
+
+def detect_xlsx(path: Path) -> str | None:
+    try:
+        sheets = _sheets(path)
+    except Exception:
+        return None
+    first = {name: (rows[0] if rows else ()) for name, rows in sheets.items()}
+    if any(r[:2] == ("Record Type", "Symbol") and "Date Sold" in r for r in first.values()):
+        return "etrade-gains-losses"
+    if {"ESPP", "Restricted Stock"} & set(sheets) and any(r[:1] == ("Record Type",) for r in first.values()):
+        return "etrade-benefit-history"
+    return None
+
+
+def parse_xlsx(path: Path) -> tuple[list[Txn], list[str]]:
+    kind = detect_xlsx(path)
+    if kind == "etrade-gains-losses":
+        return parse_gains_losses(path)
+    if kind == "etrade-benefit-history":
+        return parse_benefit_history(path)
+    return [], [f"{path.name}: not a recognised E*TRADE spreadsheet."]
+
+
+def parse_gains_losses(path: Path) -> tuple[list[Txn], list[str]]:
+    rows = next(iter(_sheets(path).values()))
+    head = list(rows[0])
+    col = {name: head.index(name) for name in ("Record Type", "Symbol", "Quantity", "Date Sold", "Total Proceeds")}
+    sales: dict[tuple, list] = {}
+    for r in rows[1:]:
+        if not r or r[col["Record Type"]] != "Sell":
+            continue
+        d = _d(r[col["Date Sold"]])
+        if not d:
+            continue
+        sym = _symbol(str(r[col["Symbol"]]), d)
+        s = sales.setdefault((sym, d), [Decimal(0), Decimal(0), 0])
+        s[0] += _n(r[col["Quantity"]])
+        s[1] += _n(r[col["Total Proceeds"]])
+        s[2] += 1
+    txns, adjusted = [], 0
+    for (sym, d), (qty, proceeds, lots) in sorted(sales.items(), key=lambda kv: kv[0][1]):
+        t = Txn(date=d, kind=Kind.SELL, symbol=sym, qty=qty.quantize(Decimal("0.0001")),
+                price=(proceeds / qty).quantize(Decimal("0.000001")) if qty else Decimal(0), currency="USD",
+                account=ACCOUNT, source=_src("gl", sym, d, qty, proceeds),
+                note=f"E*TRADE sale: {lots} lot(s), proceeds US${proceeds:,.2f}"
+                     + (" (VMware shares; E*TRADE now shows them as AVGO)" if sym == "VMW" else ""))
+        if splits.factor(t.symbol, t.date) != 1:
+            splits.restate(t)
+            adjusted += 1
+        txns.append(t)
+    warnings = [f"{path.name}: {len(txns)} sale(s) read (lots of the same day added together)."]
+    if any(t.symbol == "VMW" for t in txns):
+        warnings.append("Sales before the Broadcom merger (Nov 22, 2023) are VMware (VMW) shares, though E*TRADE "
+                        "now labels them AVGO.")
+    if adjusted:
+        warnings.append(f"{adjusted} AVGO sale(s) before the 2024 10-for-1 split were converted to today's share basis.")
+    return txns, warnings
+
+
+def parse_benefit_history(path: Path) -> tuple[list[Txn], list[str]]:
+    sheets = _sheets(path)
+    txns, warnings = [], []
+    espp = sheets.get("ESPP", [])
+    if espp:
+        h = list(espp[0])
+        c = {k: h.index(k) for k in ("Record Type", "Symbol", "Purchase Date", "Purchase Price", "Purchased Qty.",
+                                     "Net Shares", "Purchase Date FMV")}
+        for r in espp[1:]:
+            if not r or r[c["Record Type"]] != "Purchase":
+                continue
+            d = _d(r[c["Purchase Date"]])
+            qty, paid, fmv = _n(r[c["Net Shares"]]) or _n(r[c["Purchased Qty."]]), _n(r[c["Purchase Price"]]), \
+                _n(r[c["Purchase Date FMV"]])
+            if not d or not qty:
+                continue
+            sym = _symbol(str(r[c["Symbol"]]), d)
+            txns.append(Txn(date=d, kind=Kind.ESPP, symbol=sym, qty=qty, price=fmv, amount=(paid * qty).quantize(Decimal("0.01")),
+                            currency="USD", account=ACCOUNT, source=_src("espp", sym, d, qty, paid),
+                            note=f"E*TRADE ESPP purchase: paid US${paid}/sh, market value US${fmv}/sh"))
+    rs = sheets.get("Restricted Stock", [])
+    releases = 0
+    if rs:
+        h = list(rs[0])
+        c = {k: h.index(k) for k in ("Record Type", "Symbol", "Grant Number", "Date", "Event Type", "Qty. or Amount")}
+        sym_raw = ""
+        for r in rs[1:]:
+            if not r:
+                continue
+            if r[c["Record Type"]] == "Grant":
+                sym_raw = str(r[c["Symbol"]] or "")
+            elif r[c["Record Type"]] == "Event" and str(r[c["Event Type"]]).strip().lower() == "shares released":
+                d, qty, grant = _d(r[c["Date"]]), _n(r[c["Qty. or Amount"]]), str(r[c["Grant Number"]] or "")
+                if not d or not qty:
+                    continue
+                sym = _symbol(sym_raw, d)
+                releases += 1
+                txns.append(Txn(date=d, kind=Kind.VEST, symbol=sym, qty=qty, price=Decimal(0), currency="USD",
+                                account=ACCOUNT, lot=f"{grant}@{d.isoformat()}", source=_src("rsu", grant, d, qty),
+                                note=f"E*TRADE RSU release, grant {grant}: {qty} net shares; {RELEASE_FMV_NOTE} "
+                                     "(on the release confirmation)"))
+    for t in txns:
+        if splits.factor(t.symbol, t.date) != 1:
+            splits.restate(t)
+    if txns:
+        warnings.append(f"{path.name}: {sum(t.kind == Kind.ESPP for t in txns)} ESPP purchase(s) and {releases} RSU "
+                        "release(s) read. Sales come from the Gains & Losses files, not from this one.")
+    if releases:
+        warnings.append("RSU releases have no market value in this file: enter the price per share on the release "
+                        "date (from each release confirmation) in Price, or import the release confirmations.")
+    if any(t.symbol == "VMW" for t in txns):
+        warnings.append("Rows before the Broadcom merger (Nov 22, 2023) are VMware (VMW) shares, though E*TRADE now "
+                        "labels them AVGO. Their conversion to Broadcom is added with the merger statement or the "
+                        "VMware merger page.")
+    if "OSPS" in sheets:
+        warnings.append("The OSPS sheet (Broadcom shares received in the merger) isn't imported: the merger statement "
+                        "or the VMware merger page records them.")
+    return txns, warnings
+
+
+# ------------------------------------------------------------------ the merger itself
+def merger_rows(cash_shares: Decimal, stock_shares: Decimal, avgo_fmv: Decimal = AVGO_FMV_AT_CLOSE,
+                fees: Decimal = Decimal(0), us_tax: Decimal = Decimal(0), cash: Decimal | None = None,
+                day: date = MERGER_CLOSE, account: str = ACCOUNT) -> list[Txn]:
+    """Canadian view of the merger (taxable exchange): all VMware shares are disposed of for the cash plus the
+    market value of the Broadcom shares received; those Broadcom shares start with that value as their ACB."""
+    vmw = cash_shares + stock_shares
+    cash = cash if cash is not None else cash_shares * CASH_PER_SHARE
+    avgo = stock_shares * STOCK_RATIO                       # pre-split, including the fraction paid in cash
+    proceeds = cash + avgo * avgo_fmv
+    key = f"{day}|{cash_shares}|{stock_shares}"
+    rows = [Txn(date=day, kind=Kind.SELL, symbol="VMW", qty=vmw, price=(proceeds / vmw).quantize(Decimal("0.000001")),
+                fees=fees, currency="USD", account=account, source=_src("merger-vmw", key),
+                note=(f"VMware merger: {cash_shares.normalize():f} sh for cash (US${cash:,.2f}) + "
+                      f"{stock_shares.normalize():f} sh for {avgo.normalize():f} AVGO at US${avgo_fmv}: taxable "
+                      "exchange in Canada (confirm with your accountant)")),
+            Txn(date=day, kind=Kind.BUY, symbol="AVGO", qty=avgo, price=avgo_fmv, currency="USD", account=account,
+                source=_src("merger-avgo", key),
+                note=f"Received in the VMware merger ({stock_shares.normalize():f} VMW x {STOCK_RATIO}); ACB = market "
+                     f"value at closing US${avgo_fmv}")]
+    splits.restate(rows[1])
+    if us_tax:
+        rows.append(Txn(date=day, kind=Kind.WITHHOLDING, symbol="VMW", amount=us_tax, currency="USD", account=account,
+                        source=_src("merger-tax", key),
+                        note="US tax withheld on the merger cash (treated by the US as a dividend). In Canada the cash "
+                             "is sale proceeds: ask your accountant about a foreign tax credit or an IRS refund."))
+    return rows
+
+
+def detect_merger_statement(text: str) -> bool:
+    return "VMW" in text and ("TENDER PAYMENT" in text or "UNACCEPTED SHARES" in text) and "BROADCOM" in text
+
+
+def parse_merger_statement(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
+    flat = re.sub(r"\s+", " ", text)
+    num = r"\(?([\d,]+(?:\.\d+)?)\)?"
+    cash_m = re.search(rf"UNACCEPTED SHARES {num}", flat)
+    stock_m = re.search(rf"PRORATED\s+([\d.]+)%\s*{num}", flat)
+    if not (cash_m and stock_m):
+        return [], [f"{filename}: the merger lines (unaccepted / prorated VMware shares) weren't found."]
+    cash_shares, stock_shares = _n(cash_m.group(1)), _n(stock_m.group(2))
+    cash_m2 = re.search(rf"EXCHANGE FOR CASH (?:SUBJECT TO SECTION 302 )?(?:CUSIP: \S+ )?{num} 142\.5000 {num}", flat)
+    cash = _n(cash_m2.group(2)) if cash_m2 else None
+    tax_m = re.search(rf"Tax Withholding CONTRA VMWARE, INC {num}", flat)
+    fees = sum((_n(m.group(1)) for m in re.finditer(rf"VOLUNTARY REORG FEE (?:VMW SHARES \S+ )?\$?{num}", flat)),
+               Decimal(0))
+    rows = merger_rows(cash_shares, stock_shares, fees=fees, us_tax=_n(tax_m.group(1)) if tax_m else Decimal(0),
+                       cash=cash)
+    avgo = stock_shares * STOCK_RATIO
+    warnings = [
+        f"VMware merger: {cash_shares.normalize():f} VMware shares were paid in cash and {stock_shares.normalize():f} "
+        f"were exchanged for {avgo.normalize():f} Broadcom shares (prorated {stock_m.group(1)}%).",
+        f"The Broadcom shares are valued at US${AVGO_FMV_AT_CLOSE} each at closing (Nov 22, 2023; US$97.95 after the "
+        "2024 split), the figure in Broadcom's Form 8937 per published summaries: check it, and edit the Price if your "
+        "accountant uses another value.",
+        "The fraction of a Broadcom share paid in cash shows up as a small sale in your 2023 Gains & Losses file.",
+        "In Canada this is treated as a taxable exchange (no rollover because cash was received): confirm with your "
+        "accountant. Your VMware ACB comes from your VMware history (Benefit History + Gains & Losses, or an "
+        "opening balance).",
+    ]
+    return rows, warnings
