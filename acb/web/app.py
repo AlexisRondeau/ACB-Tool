@@ -367,8 +367,34 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         before = [x for x in snap.results["VMW"].ledger if x.txn.date < etrade.MERGER_CLOSE] if "VMW" in snap.results else []
         held = before[-1].shares_after if before else Decimal(0)
         done = any(t.symbol == "VMW" and t.kind == Kind.SELL and t.date == etrade.MERGER_CLOSE for t in snap.txns)
-        return page(request, "vmware.html", held=held, done=done, close=etrade.MERGER_CLOSE,
+        no_value = sorted((t for t in snap.txns if t.kind == Kind.VEST and t.symbol == "VMW" and not t.price),
+                          key=lambda t: t.date)
+        return page(request, "vmware.html", held=held, done=done, close=etrade.MERGER_CLOSE, no_value=no_value,
                     fmv=etrade.AVGO_FMV_AT_CLOSE, ratio=etrade.STOCK_RATIO, cash_ps=etrade.CASH_PER_SHARE)
+
+    @app.post("/api/vest-values")
+    async def vest_values(request: Request):
+        """Market value per share for several RSU releases at once: {"values": {source: price}}."""
+        b = await body(request)
+        done = 0
+        for src, v in (b.get("values") or {}).items():
+            v = str(v or "").replace(",", "").replace("$", "").strip()
+            if not v:
+                continue
+            try:
+                price = Decimal(v)
+            except ArithmeticError:
+                raise HTTPException(400, f"'{v}' isn't a number.")
+            if price <= 0:
+                raise HTTPException(400, "Values must be above 0.")
+            t = store.get(src)
+            if t is None or t.kind != Kind.VEST:
+                raise HTTPException(404, "Release not found.")
+            guard(store.update, src, {"price": str(price), "note": t.note.replace(
+                etrade.RELEASE_FMV_NOTE, f"market value US${price.normalize():f}/sh entered on the VMware page")},
+                reason="RSU release value entered on the VMware merger page")
+            done += 1
+        return {"ok": True, "updated": done}
 
     @app.post("/api/vmware-merger")
     async def vmware_merger(request: Request):

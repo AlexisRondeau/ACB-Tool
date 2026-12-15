@@ -147,3 +147,17 @@ def test_fractional_share_cash_is_never_a_superficial_loss(tmp_path):
     buy = etrade.merger_rows(D("0"), D("100"))[1]                       # 252 AVGO (split-adjusted) at 97.95
     r = compute([buy, frac], FixedFx("1"), Options())["AVGO"]
     assert r.dispositions[0].gain < 0 and r.dispositions[0].denied_loss == 0
+
+
+def test_vmware_page_lists_releases_without_a_value_and_saves_them(tmp_path):
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    f = _benefit(tmp_path)
+    r = c.post("/api/upload", content=f.read_bytes(), headers={"x-filename": f.name}).json()
+    rows = [x["row"] for x in __import__("json").loads((tmp_path / "data" / "staging" / f"{r['id']}.json").read_text())["rows"]]
+    c.post(f"/api/import/{r['id']}/accept", json={"rows": rows})
+    page = c.get("/vmware").text
+    assert "1 VMware RSU release without a value" in page
+    src = [x["source"] for x in rows if x["kind"] == "VEST"][0]
+    assert c.post("/api/vest-values", json={"values": {src: "150.25"}}).json()["updated"] == 1
+    assert "without a value" not in c.get("/vmware").text
+    assert c.post("/api/vest-values", json={"values": {src: "-1"}}).status_code == 400
