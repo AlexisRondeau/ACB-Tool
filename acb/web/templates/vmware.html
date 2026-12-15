@@ -16,6 +16,21 @@
     the statement automatically. Use this form only if you don't have the statement.</p>
 </div>
 
+{% if no_value %}
+<form id="vest-values-form" class="card" style="max-width:820px; margin-bottom:12px">
+  <b>{{ no_value|length }} VMware RSU release{{ "s" if no_value|length != 1 }} without a value</b>
+  <p class="muted" style="margin:4px 0 8px">Their cost is the VMware market value per share on the release date: it's on
+    each release confirmation (E*TRADE → Documents → Confirmations) and on your pay stub. Importing the confirmations fills
+    these in automatically; otherwise type them here (US$).</p>
+  <div class="tablewrap"><table>
+    <tr><th>Release date</th><th>Grant</th><th class="n">Shares received</th><th>Value per share (US$)</th></tr>
+    {% for t in no_value %}<tr><td>{{ t.date }}</td><td>{{ t.lot.split("@")[0] }}</td><td class="n">{{ t.qty|qty }}</td>
+      <td><input name="{{ t.source }}" inputmode="decimal" placeholder="e.g. 123.34" style="width:9em"></td></tr>{% endfor %}
+  </table></div>
+  <div class="row" style="margin-top:8px"><button class="primary">Save values</button></div>
+</form>
+{% endif %}
+
 <form id="vmware-form" class="card" style="max-width:820px">
   <p style="margin-top:0">From your <b>October–November 2023 statement</b> (Corporate actions):</p>
   <div class="form-grid">

@@ -376,6 +376,13 @@ window.acbInit = () => {
   initWhatif();
   const of = $("#opening-form");
   if (of) { of.addEventListener("input", openingPreview); of.addEventListener("submit", saveOpening); openingPreview(); }
+  $("#vest-values-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const values = Object.fromEntries([...new FormData(ev.target)].filter(([, v]) => v.trim()));
+    if (!Object.keys(values).length) return toast("Type at least one value", true);
+    const j = await api("POST", "/api/vest-values", { values });
+    toast(`${j.updated} release value(s) saved`); setTimeout(() => reloadPage(), 500);
+  });
   const vf = $("#vmware-form");
   if (vf) { vf.addEventListener("input", vmwarePreview); vf.addEventListener("submit", saveVmware); vmwarePreview(); }
   const form = $("#txn-dialog form");
