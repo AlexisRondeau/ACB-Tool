@@ -1,0 +1,5 @@
+{
+  "_help": "Feedback button (top right). url: your Google Form link (empty = no button). version_entry: optional pre-filled field id from the form's 'Get pre-filled link', e.g. entry.123456789, filled with the app version.",
+  "url": "",
+  "version_entry": ""
+}

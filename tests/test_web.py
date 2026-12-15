@@ -363,12 +363,26 @@ def test_vest_summary_shows_shares_withheld_at_fmv(client):
     assert "20 shares vested" in html and "11 withheld for tax" in html and "9 kept" in html
 
 
-def test_dashboard_shows_acb_in_usd_two_ways(client):
+def test_dashboard_shows_acb_per_share_in_usd_at_todays_rate(client):
     c, data = client
     add = lambda **r: c.post("/api/txns", json={"row": {"symbol": "XYZ", **r}})
     add(date="2025-01-10", kind="BUY", qty="10", price="100", currency="USD")     # US$1,000, C$1,350 at 1.35
     add(date="2025-02-10", kind="SELL", qty="5", price="120", currency="USD")
     html = c.get("/").text
-    # 5 shares left: CAD ACB 675.00 -> US$500.00 at today's (fixed) rate; paid in USD: US$500.00
-    assert "675.00" in html and "≈ US$500.00 at today" in html and "US$500.00 paid in USD" in html
-    assert "≈ US$100.00 at today" in html and "US$100.00 paid in USD" in html
+    # 5 shares left: CAD ACB 675.00 (135.00/share) -> US$100.00/share at today's (fixed) rate; one USD value only
+    assert "675.00" in html and "US$100.00</b> at today" in html and "paid in USD" not in html
+
+
+def test_documents_page_is_a_page_and_feedback_button_needs_a_form_link(client, monkeypatch):
+    c, data = client
+    assert "Documents" in c.get("/documents").text
+    bridge = (Path(__file__).parents[1] / "web" / "bridge.js").read_text()
+    assert r"/^\/(export|documents\/|backup)/" in bridge          # /documents itself isn't a download
+    assert "💬 Feedback" not in c.get("/").text                     # no form configured
+    from acb import version
+    monkeypatch.setattr(version, "HERE", data.parent)
+    (data.parent / "web").mkdir(exist_ok=True)
+    (data.parent / "web" / "feedback.json").write_text('{"url": "https://docs.google.com/forms/d/e/X/viewform", '
+                                                        '"version_entry": "entry.42"}')
+    assert version.feedback_url("2026.12.15-abc") == \
+        "https://docs.google.com/forms/d/e/X/viewform?usp=pp_url&entry.42=2026.12.15-abc"

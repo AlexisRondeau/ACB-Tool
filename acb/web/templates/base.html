@@ -18,8 +18,12 @@
     <a href="/transactions">Transactions</a>
     <a href="/import">Import{% if pending %} <span class="badge">{{ pending }}</span>{% endif %}</a>
     <a href="/documents">Documents</a>
+  </nav>
+  <nav class="nav-right">
     <a href="/history">Change log</a>
     <a href="/settings">Settings</a>
+    {% if FEEDBACK_URL %}<a class="btn small" href="{{ FEEDBACK_URL }}" target="_blank" rel="noopener noreferrer"
+       title="Ideas, problems, questions: opens a short form (please don't include amounts or personal details)">💬 Feedback</a>{% endif %}
   </nav>
 </header>
 {% set wn = WHATS_NEW[0] if WHATS_NEW else None %}

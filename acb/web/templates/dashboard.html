@@ -30,8 +30,8 @@
 </div>
 {% else %}
 {% if not demo and (backup_days is none or backup_days > 30) %}
-<div class="hint-box" style="display:flex; gap:10px; align-items:center">
-  <span>💾 {% if backup_days is none %}You haven't downloaded a backup yet.{% else %}Your last backup is {{ backup_days }} days old.{% endif %}
+<div class="hint-box backup-warn" style="display:flex; gap:10px; align-items:center" role="alert">
+  <span>⚠️ 💾 {% if backup_days is none %}You haven't downloaded a backup yet.{% else %}Your last backup is {{ backup_days }} days old.{% endif %}
     {% if BROWSER %}Your data lives only in this browser.{% endif %}</span>
   <span class="spacer"></span><a class="btn small primary" href="/backup.zip">Download backup</a>
 </div>
@@ -68,12 +68,9 @@
     <div class="hint"><a href="/holdings/{{ sym }}">Check against your broker →</a> · <a href="/ledger/{{ sym }}">Ledger</a></div></div>
   {% endif %}
   {% set u = usd.get(sym, {}) %}
-  <div class="card tile"><div class="label">Total ACB (CAD)</div><div class="value">{{ r.acb|money }}</div>
-    {% if u.now is not none %}<div class="hint" title="CAD ACB converted at the latest Bank of Canada rate">≈ US${{ u.now|money }} at today's rate ({{ "%.4f"|format(u.rate) }})</div>{% endif %}
-    {% if u.paid is not none %}<div class="hint" title="What you paid in USD, average cost without exchange rates (like a US cost basis)">US${{ u.paid|money }} paid in USD</div>{% endif %}</div>
+  <div class="card tile"><div class="label">Total ACB (CAD)</div><div class="value">{{ r.acb|money }}</div></div>
   <div class="card tile"><div class="label">ACB per share (CAD)</div><div class="value">{{ r.acb_per_share|money }}</div>
-    {% if u.now_ps is not none %}<div class="hint" title="CAD ACB per share converted at the latest Bank of Canada rate">≈ US${{ u.now_ps|money }} at today's rate</div>{% endif %}
-    {% if u.paid_ps is not none %}<div class="hint" title="Average USD cost per share, without exchange rates">US${{ u.paid_ps|money }} paid in USD</div>{% endif %}</div>
+    {% if u.now_ps is not none %}<div class="hint" title="Your CAD ACB per share converted at the latest Bank of Canada rate ({{ "%.4f"|format(u.rate) }}), to compare with the share price in USD">≈ <b>US${{ u.now_ps|money }}</b> at today's rate</div>{% endif %}</div>
   <div class="card tile"><div class="label">Ledger events</div><div class="value">{{ r.ledger|length }}</div>
     <div class="hint">since {{ r.ledger[0].txn.date if r.ledger else "—" }}</div></div>
 </div>

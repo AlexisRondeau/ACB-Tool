@@ -137,7 +137,7 @@ document.addEventListener("click", (e) => {
   const href = a.getAttribute("href");
   if (!href.startsWith("/") || href.startsWith("//")) return;          // external links behave normally
   e.preventDefault();
-  if (/^\/(export|documents|backup)/.test(href)) {
+  if (/^\/(export|documents\/|backup)/.test(href)) {
     // open the tab now, while the click still counts as a user action (popup blockers)
     const view = (a.target === "_blank" && !href.includes("download=1")) || href.endsWith(".pdf");
     return openFile(href, view ? window.open("", "_blank") : null);

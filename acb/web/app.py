@@ -66,7 +66,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                                              for f in ("app.js", "app.css"))).hexdigest()[:10]
     tpl.env.globals.update(KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser, STATIC_VERSION=static_version,
                            missing_actions=services.missing_actions,
-                           APP=version.info(), WHATS_NEW=version.whats_new())
+                           APP=version.info(), WHATS_NEW=version.whats_new(),
+                           FEEDBACK_URL=version.feedback_url(version.info().get("version", "")))
 
     def page(request: Request, name: str, **ctx):
         ctx.setdefault("pending", len(store.pending_imports()))
