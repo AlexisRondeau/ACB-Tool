@@ -179,3 +179,13 @@ def test_vmware_page_checklist_ticks_off_as_files_are_imported(tmp_path):
     html = c.get("/vmware").text
     assert "to do" not in html and "1 Broadcom row after the merger" in html and "(Schwab Equity Awards)" in html
     assert "6-step checklist" in c.get("/import").text
+
+
+def test_vmware_page_shows_special_dividends_for_shares_held_on_the_record_date(tmp_path):
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    assert "VMware special dividends" in c.get("/vmware").text
+    c.post("/api/txns", json={"row": {"date": "2021-08-31", "kind": "VEST", "symbol": "VMW", "qty": "100", "price": "150",
+                                      "currency": "USD"}})
+    html = c.get("/vmware").text
+    assert "US$2,740.00" in html                     # 100 shares held on Oct 29, 2021 × US$27.40
+    assert "<b>0</b> shares on the record date (2018-12-27)" in html

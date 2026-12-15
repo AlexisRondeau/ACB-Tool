@@ -21,7 +21,8 @@
       purchase. E*TRADE → Stock Plan → My Account → Benefit History → Download expanded.
       {% if p.plan %}<span class="muted">Found {{ p.plan }} release{{ "s" if p.plan != 1 }}/purchase{{ "s" if p.plan != 1 }}.</span>{% endif %}</li>
     <li>{{ ok|safe if p.sales else todo|safe }} <b>E*TRADE Gains &amp; Losses</b> (Excel), <b>one file per year</b> you sold
-      VMware shares, including sell-to-cover at each release. My Account → Gains &amp; Losses → pick the year → Download
+      shares at E*TRADE: VMware (including sell-to-cover at each release) and, after the merger, the Broadcom shares you
+      received. My Account → Gains &amp; Losses → pick the year → Download
       Expanded. {% if p.sales %}<span class="muted">Sales found for {{ p.sales|join(", ") }}: add any missing year.</span>{% endif %}</li>
     <li>{{ (ok if (p.plan and not no_value) else todo)|safe }} <b>Value of each RSU release.</b> The Benefit History doesn't
       always give it: import the <b>release confirmations</b> (PDF, Documents → Confirmations) or type the values in the
@@ -33,11 +34,28 @@
       {% if held and not done %}<span class="muted">You held {{ held|qty }} VMware shares just before the merger.</span>{% endif %}</li>
     <li>{{ ok|safe if p.after else todo|safe }} <b>Your Broadcom shares since then</b>: Schwab <b>Equity Awards</b> and
       <b>brokerage</b> transaction history (CSV), and Fidelity NetBenefits transaction summaries (PDF), if you have them.
+      The Broadcom shares you got in the merger:
+      <ul style="margin:2px 0 0; padding-left:18px">
+        <li><b>sold</b> or <b>still at E*TRADE</b>: their sales are in the E*TRADE Gains &amp; Losses files (step 2);</li>
+        <li><b>moved to another broker</b>: a move is not a sale and doesn't change your ACB (the app tracks all your
+          accounts together). Import that broker's history for any sale since: Schwab CSV or TD statements; for another
+          broker, add the sales on the Transactions page.</li>
+      </ul>
       {% if p.after %}<span class="muted">{{ p.after }} Broadcom row{{ "s" if p.after != 1 }} after the merger
         ({{ p.after_accounts|join(", ") }}).</span>{% endif %}</li>
     <li><b>Check and save</b>: on the <a href="/">dashboard</a>, the <b>Holdings check</b> should match the shares your
       brokers show today. Then download a backup (Settings).</li>
   </ol>
+  <div class="hint-box" style="margin:8px 0 0">💡 <b>VMware special dividends</b> (not in the E*TRADE files, and they don't
+    change your ACB):
+    <ul style="margin:4px 0 0; padding-left:18px">{% for d in dividends %}
+      <li>{{ d.paid.strftime("%b %-d, %Y") }}: US${{ d.per_share }} a share{% if has_history %}: you held
+        <b>{{ d.held|qty }}</b> share{{ "s" if d.held != 1 }} on the record date ({{ d.record }}){% if d.held %}, about
+        <b>US${{ "{:,.2f}".format(d.held * d.per_share) }}</b>{% endif %}{% endif %}. The US called {{ d.us_roc }} of it a
+        “return of capital”; in Canada the whole amount is normally foreign dividend income, reported in that year.</li>{% endfor %}
+    </ul>
+    It's income, not a sale: if you want it in your records, add it on the Transactions page as a Dividend (and the US tax
+    withheld as Withholding). Confirm the treatment with your accountant.</div>
   <p class="muted" style="margin:6px 0 0; font-size:12px">Already have a VMware ledger on AdjustedCostBase.ca? Import its
     export instead of steps 1–3 (not both: the history would be counted twice).
     {% if p.opening %}You started VMware from an opening balance.{% endif %}</p>

@@ -381,7 +381,14 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             "after": len(after),
             "after_accounts": sorted({t.account for t in after if t.account}),
         }
+        ledger = snap.results["VMW"].ledger if "VMW" in snap.results else []
+
+        def held_on(day):
+            rows = [x for x in ledger if x.txn.date <= day]
+            return rows[-1].shares_after if rows else Decimal(0)
+        dividends = [dict(d, held=held_on(d["record"])) for d in etrade.SPECIAL_DIVIDENDS]
         return page(request, "vmware.html", held=held, done=done, close=etrade.MERGER_CLOSE, no_value=no_value, p=progress,
+                    dividends=dividends, has_history=bool(ledger),
                     fmv=etrade.AVGO_FMV_AT_CLOSE, ratio=etrade.STOCK_RATIO, cash_ps=etrade.CASH_PER_SHARE)
 
     @app.post("/api/vest-values")
