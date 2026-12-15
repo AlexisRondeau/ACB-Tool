@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+from ..engine import CASH_IN_LIEU
 from ..models import Kind, Txn
 from . import splits
 
@@ -58,6 +59,11 @@ def _symbol(sym: str, d: date) -> str:
 
 def _src(*parts) -> str:
     return "etrade:" + hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:16]
+
+
+def _rsu_src(grant: str, d: date, qty: Decimal) -> str:
+    """Same id for a release whether it comes from Benefit History or from its release confirmation."""
+    return _src("rsu", grant, d, f"{Decimal(qty).normalize():f}")
 
 
 def _sheets(path: Path) -> dict[str, list[tuple]]:
@@ -114,6 +120,8 @@ def parse_gains_losses(path: Path) -> tuple[list[Txn], list[str]]:
                 account=ACCOUNT, source=_src("gl", sym, d, qty, proceeds),
                 note=f"E*TRADE sale: {lots} lot(s), proceeds US${proceeds:,.2f}"
                      + (" (VMware shares; E*TRADE now shows them as AVGO)" if sym == "VMW" else ""))
+        if sym == "AVGO" and MERGER_CLOSE <= d <= MERGER_CLOSE + timedelta(days=10) and qty < 1:
+            t.note += " " + CASH_IN_LIEU
         if splits.factor(t.symbol, t.date) != 1:
             splits.restate(t)
             adjusted += 1
@@ -165,7 +173,7 @@ def parse_benefit_history(path: Path) -> tuple[list[Txn], list[str]]:
                 sym = _symbol(sym_raw, d)
                 releases += 1
                 txns.append(Txn(date=d, kind=Kind.VEST, symbol=sym, qty=qty, price=Decimal(0), currency="USD",
-                                account=ACCOUNT, lot=f"{grant}@{d.isoformat()}", source=_src("rsu", grant, d, qty),
+                                account=ACCOUNT, lot=f"{grant}@{d.isoformat()}", source=_rsu_src(grant, d, qty),
                                 note=f"E*TRADE RSU release, grant {grant}: {qty} net shares; {RELEASE_FMV_NOTE} "
                                      "(on the release confirmation)"))
     for t in txns:
@@ -236,7 +244,10 @@ def parse_merger_statement(text: str, filename: str = "") -> tuple[list[Txn], li
     rows = merger_rows(cash_shares, stock_shares, fees=fees, us_tax=_n(tax_m.group(1)) if tax_m else Decimal(0),
                        cash=cash)
     avgo = stock_shares * STOCK_RATIO
-    warnings = [
+    warnings = [] if tax_m else [
+        "The US tax withheld on the merger cash isn't in this document (a yearly recap doesn't show it). It's on the "
+        "Oct–Nov 2023 statement: import that too, or add a Withholding row for VMW on 2023-11-22."]
+    warnings += [
         f"VMware merger: {cash_shares.normalize():f} VMware shares were paid in cash and {stock_shares.normalize():f} "
         f"were exchanged for {avgo.normalize():f} Broadcom shares (prorated {stock_m.group(1)}%).",
         f"The Broadcom shares are valued at US${AVGO_FMV_AT_CLOSE} each at closing (Nov 22, 2023; US$97.95 after the "
@@ -248,3 +259,48 @@ def parse_merger_statement(text: str, filename: str = "") -> tuple[list[Txn], li
         "opening balance).",
     ]
     return rows, warnings
+
+
+# ------------------------------------------------------------------ RSU release confirmations
+def detect_release(text: str) -> bool:
+    return "RELEASE CONFIRMATION" in text.upper() and "Market Value Per Share" in text and "Release Date" in text
+
+
+def parse_release(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
+    """One or more "Employee Stock Plan Release Confirmation"s: release date, shares issued (after the shares
+    withheld for tax) and the market value per share, which is the ACB of the shares received."""
+    flat = re.sub(r"\s+", " ", text)
+    txns = []
+    for block in re.split(r"Release Summary", flat)[1:]:
+        g = lambda rx: (m.group(1) if (m := re.search(rx, block)) else "")
+        d = _d(g(r"Release Date (\d{2}-\d{2}-\d{4})").replace("-", "/"))
+        fmv = _n(g(r"Market Value Per Share \$?([\d,.]+)"))
+        issued = _n(g(r"Shares Issued ([\d,.]+)")) or _n(g(r"Shares Released ([\d,.]+)"))
+        released = _n(g(r"Shares Released ([\d,.]+)"))
+        grant = g(r"Award Number (\S+)")
+        sym = g(r"\(([A-Z.]{1,6})\) Award Number") or "AVGO"
+        if not (d and fmv and issued):
+            continue
+        sym = _symbol(sym, d)
+        t = Txn(date=d, kind=Kind.VEST, symbol=sym, qty=issued, price=fmv, currency="USD", account=ACCOUNT,
+                lot=f"{grant}@{d.isoformat()}", source=_rsu_src(grant, d, issued),
+                note=f"E*TRADE RSU release, grant {grant}: {released.normalize():f} released, "
+                     f"{issued.normalize():f} received after tax, market value US${fmv.normalize():f}/sh "
+                     "(release confirmation)")
+        if splits.factor(t.symbol, t.date) != 1:
+            splits.restate(t)
+        txns.append(t)
+    warnings = [f"{filename}: {len(txns)} release(s) read." if txns else
+                f"{filename}: no release found in this confirmation."]
+    return txns, warnings
+
+
+def fill_release_values(found: list[Txn], existing: list[Txn]) -> list[tuple[Txn, Decimal]]:
+    """Releases already in the journal (from Benefit History) without a value: (existing row, value to set)."""
+    by_src = {t.source: t for t in existing if t.kind == Kind.VEST}
+    out = []
+    for f in found:
+        x = by_src.get(f.source)
+        if x is not None and not x.price:
+            out.append((x, f.price))
+    return out
