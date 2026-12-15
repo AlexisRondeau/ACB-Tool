@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .. import journal
 from ..importers import PARSERS, acbca, schwab
-from ..importers import fidelity, pdf_text, td
+from ..importers import etrade, fidelity, pdf_text, td
 from ..models import Kind, Txn
 
 DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": "0.5331",
@@ -214,12 +214,23 @@ class Store:
             else:
                 warnings.append("Unrecognized CSV layout. Supported: Schwab brokerage, Schwab Equity Awards, "
                                 "AdjustedCostBase.ca. Use manual entry with the file open beside it.")
+        elif ext == ".xlsx":
+            fmt = etrade.detect_xlsx(path)
+            if fmt:
+                txns, warnings = etrade.parse_xlsx(path)
+            else:
+                fmt = "other"
+                warnings.append("Unrecognized spreadsheet. Supported: E*TRADE Benefit History and Gains & Losses "
+                                "(expanded downloads).")
         elif ext == ".pdf":
             fmt = "pdf-text"
             text = pdf_text.extract_text(path)
             if not text.strip():
                 warnings.append("This PDF has no text layer (it's a scan). OCR is not enabled: enter the rows "
                                 "manually; the PDF is kept as supporting evidence.")
+            elif etrade.detect_merger_statement(text):
+                fmt = "etrade-merger-statement"
+                txns, warnings = etrade.parse_merger_statement(text, _safe_name(filename))
             elif td.detect(text):
                 fmt = "td-statement"
                 txns, warnings = td.parse_text(text, _safe_name(filename))

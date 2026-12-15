@@ -215,6 +215,21 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
                 "Schwab imports are already on the post-split basis (earlier quantities x ratio), so this Split "
                 "transaction multiplies your shares again. Delete it unless your other rows use pre-split numbers.",
                 [{"label": "Fix this transaction", "edit": t.source, "primary": True}])
+    vmw = snap.results.get("VMW")
+    if vmw and vmw.shares > 0:
+        merged = any(t.symbol == "VMW" and t.kind == Kind.SELL and t.date == date(2023, 11, 22) for t in snap.txns)
+        if merged:
+            add("warn", f"VMware: {vmw.shares.normalize():f} share(s) left after the Broadcom merger",
+                "Every VMware share was paid in cash or exchanged on Nov 22, 2023, so a VMware sale before that is "
+                "missing. Import the E*TRADE Gains & Losses file of each year you sold VMware shares.",
+                [{"label": "Import files", "href": "/import", "primary": True},
+                 {"label": "View VMware rows", "href": "/transactions?view=rows&symbol=VMW"}])
+        else:
+            add("warn", f"VMware: {vmw.shares.normalize():f} share(s) still held after the Broadcom merger",
+                "VMware shares were paid in cash or exchanged for Broadcom shares on Nov 22, 2023. Import the E*TRADE "
+                "statement covering the merger, or record it on the VMware merger page.",
+                [{"label": "Record the merger", "href": "/vmware", "primary": True},
+                 {"label": "Import files", "href": "/import"}])
     if snap.designation_effect:
         lines = "; ".join(f"{e['year']}: C${e['now']:,.0f} now, C${e['designated']:,.0f} with it"
                           for e in snap.designation_effect)

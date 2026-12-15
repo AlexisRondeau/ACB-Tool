@@ -298,6 +298,25 @@ async function saveOpening(ev) {
   await api("POST", "/api/txns", { row, reason: "opening balance (start from a known ACB)" });
   toast("Opening balance saved"); setTimeout(() => go("/"), 500);
 }
+// VMware merger page: live preview, then save the VMware sale + Broadcom purchase.
+function vmwarePreview() {
+  const f = $("#vmware-form"), e = f.elements, box = $("#vmware-preview");
+  const n = (k) => parseFloat((e[k]?.value || "").replace(/,/g, "")) || 0;
+  const ratio = parseFloat(box.dataset.ratio), cps = parseFloat(box.dataset.cash), held = parseFloat(box.dataset.held) || 0;
+  const cs = n("cash_shares"), ss = n("stock_shares"), fmv = n("avgo_fmv");
+  if (cs + ss <= 0) { box.textContent = "Fill in the shares to see the result."; return; }
+  const cash = n("cash") || cs * cps, avgo = ss * ratio, proceeds = cash + avgo * fmv;
+  const usd = (v) => "US$" + v.toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  box.textContent = `${cs + ss} VMware shares disposed of for ${usd(proceeds)} (cash ${usd(cash)} + ${avgo.toFixed(3)} Broadcom `
+    + `shares × ${usd(fmv)}). Broadcom shares received: ${avgo.toFixed(3)} (${(avgo * 10).toFixed(2)} after the 2024 split), `
+    + `ACB ${usd(avgo * fmv)}.` + (held && Math.abs(held - cs - ss) > 0.001 ? ` ⚠ Your VMware history shows ${held} shares.` : "");
+}
+async function saveVmware(ev) {
+  ev.preventDefault();
+  const body = Object.fromEntries(new FormData(ev.target));
+  const j = await api("POST", "/api/vmware-merger", body);
+  toast(`Merger recorded (${j.added} transactions)`); setTimeout(() => go("/transactions"), 600);
+}
 // "What if I sell?" card: latest rate on load, estimate on submit (nothing is saved).
 async function initWhatif() {
   const f = $("#whatif-form"); if (!f) return;
@@ -357,6 +376,8 @@ window.acbInit = () => {
   initWhatif();
   const of = $("#opening-form");
   if (of) { of.addEventListener("input", openingPreview); of.addEventListener("submit", saveOpening); openingPreview(); }
+  const vf = $("#vmware-form");
+  if (vf) { vf.addEventListener("input", vmwarePreview); vf.addEventListener("submit", saveVmware); vmwarePreview(); }
   const form = $("#txn-dialog form");
   if (form) for (const n of ["qty", "price", "amount"]) form.elements[n].addEventListener("input", showHint);
   $("#txn-dialog form")?.addEventListener("submit", saveTxn);
