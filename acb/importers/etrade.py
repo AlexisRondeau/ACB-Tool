@@ -29,6 +29,13 @@ AVGO_FMV_AT_CLOSE = Decimal("979.50")      # USD per pre-split AVGO share used i
 ACCOUNT = "E*TRADE Stock Plan"
 RELEASE_FMV_NOTE = "market value at release needed"
 
+# VMware special dividends (US$ per share). The US treated part of each as a return of capital; in Canada a distribution
+# from a US company is normally a dividend in full (no ACB change). Sources: VMware 8-K filings.
+SPECIAL_DIVIDENDS = [
+    {"paid": date(2018, 12, 28), "record": date(2018, 12, 27), "per_share": Decimal("26.81"), "us_roc": "39.61%"},
+    {"paid": date(2021, 11, 1), "record": date(2021, 10, 29), "per_share": Decimal("27.40"), "us_roc": "about 60%"},
+]
+
 
 def _d(v) -> date | None:
     if isinstance(v, datetime):
