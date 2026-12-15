@@ -245,11 +245,32 @@ function initCharts() {
   const holder = $("#series-json"); if (!holder) return;
   const series = JSON.parse(holder.textContent);
   for (const el of $$("[data-chart]")) {
+    if (el.closest("[hidden]") || el.dataset.drawn) continue;          // hidden tab: drawn when shown (needs its width)
+    el.dataset.drawn = "1";
     const pts = series[el.dataset.symbol] || [];
     const isMoney = el.dataset.chart === "acb_per_share";
     const axisFmt = v => Number(v).toLocaleString("en-CA", { maximumFractionDigits: 0 });
     stepChart(el, pts, el.dataset.chart, el.dataset.label, isMoney ? v => fmtMoney(v) : v => fmtQty(v), axisFmt);
   }
+}
+
+/* ---------------- dashboard: one tab per security held ---------------- */
+function initSymbolTabs() {
+  const panels = $$(".tab-panel[data-panel]"); if (!panels.length) return;
+  const show = (sym) => {
+    if (!panels.some((p) => p.dataset.panel === sym)) sym = panels[0].dataset.panel;
+    for (const p of panels) p.hidden = p.dataset.panel !== sym;
+    for (const b of $$("#sym-tabs [data-tab]")) b.setAttribute("aria-selected", b.dataset.tab === sym ? "true" : "false");
+    for (const r of $$("[data-tab-row]")) r.classList.toggle("selected", panels.length > 1 && r.dataset.tabRow === sym);
+    try { localStorage.setItem("acb-dashboard-tab", sym); } catch (e) {}
+    initCharts();
+  };
+  for (const b of $$("#sym-tabs [data-tab]")) b.addEventListener("click", () => show(b.dataset.tab));
+  for (const a of $$("[data-tab-link]")) a.addEventListener("click", (ev) => {
+    ev.preventDefault(); show(a.dataset.tabLink); $("#sym-tabs")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+  let saved = null; try { saved = localStorage.getItem("acb-dashboard-tab"); } catch (e) {}
+  show(saved || panels[0].dataset.panel);
 }
 
 /* ---------------- year page ---------------- */
@@ -371,7 +392,7 @@ function whatsNew() {
 }
 
 window.acbInit = () => {
-  initDropzone(); initReview(); initCharts(); localTimes(); versionTag(); whatsNew();
+  initDropzone(); initReview(); initCharts(); initSymbolTabs(); localTimes(); versionTag(); whatsNew();
   $("#reset-form")?.addEventListener("submit", acbReset);
   initWhatif();
   const of = $("#opening-form");

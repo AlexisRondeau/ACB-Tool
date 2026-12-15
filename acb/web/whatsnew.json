@@ -2,6 +2,7 @@
   {
     "date": "2026-12-15",
     "items": [
+      "Tidier dashboard: one Holdings table for all your securities, a tab per security for its charts, and securities you no longer hold folded under “Past holdings”.",
       "Import more brokers: Fidelity NetBenefits and TD Direct Investing PDFs, in addition to Schwab (Equity Awards and brokerage).",
       "VMware → Broadcom merger, for former VMware employees with no ledger: a 6-step checklist on the VMware merger page ticks itself off as you import your E*TRADE, Schwab and Fidelity files; the shares paid in cash and those exchanged for Broadcom are recorded for you.",
       "Feedback button (top right): send ideas and problems through a short form.",

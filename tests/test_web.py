@@ -370,7 +370,7 @@ def test_dashboard_shows_acb_per_share_in_usd_at_todays_rate(client):
     add(date="2025-02-10", kind="SELL", qty="5", price="120", currency="USD")
     html = c.get("/").text
     # 5 shares left: CAD ACB 675.00 (135.00/share) -> US$100.00/share at today's (fixed) rate; one USD value only
-    assert "675.00" in html and "US$100.00</b> at today" in html and "paid in USD" not in html
+    assert "675.00" in html and "US$100.00</span>" in html and "paid in USD" not in html
 
 
 def test_documents_page_is_a_page_and_feedback_button_needs_a_form_link(client, monkeypatch):
@@ -451,3 +451,17 @@ def test_restore_refuses_oversized_backup_and_keeps_data(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="Unsafe path"):
         st.restore_zip(buf.getvalue())
     assert len(st.txns()) == 1
+
+
+def test_dashboard_holdings_table_tabs_and_past_holdings(client):
+    c, data = client
+    add = lambda **r: c.post("/api/txns", json={"row": {"currency": "CAD", **r}})
+    add(date="2025-01-10", kind="BUY", symbol="AAA", qty="10", price="100")
+    add(date="2025-01-11", kind="BUY", symbol="BBB", qty="5", price="20")
+    add(date="2025-01-12", kind="BUY", symbol="OLD", qty="3", price="50")
+    add(date="2025-03-01", kind="SELL", symbol="OLD", qty="3", price="60")
+    html = " ".join(c.get("/").text.split())
+    assert 'id="holdings-table"' in html and 'data-tab="AAA"' in html and 'data-tab="BBB"' in html
+    assert 'data-tab="OLD"' not in html and "Past holdings (1): OLD" in html      # sold out: folded away
+    assert html.count('class="tab-panel"') == 2
+    assert "OLD" in c.get("/").text.split("Realized gains by tax year")[1]         # its gain still counts
