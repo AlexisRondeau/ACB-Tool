@@ -371,7 +371,17 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         done = any(t.symbol == "VMW" and t.kind == Kind.SELL and t.date == etrade.MERGER_CLOSE for t in snap.txns)
         no_value = sorted((t for t in snap.txns if t.kind == Kind.VEST and t.symbol == "VMW" and not t.price),
                           key=lambda t: t.date)
-        return page(request, "vmware.html", held=held, done=done, close=etrade.MERGER_CLOSE, no_value=no_value,
+        vmw = [t for t in snap.txns if t.symbol == "VMW"]
+        after = [t for t in snap.txns if t.symbol == "AVGO" and t.date > etrade.MERGER_CLOSE
+                 and t.kind in (Kind.VEST, Kind.ESPP, Kind.BUY, Kind.SELL)]
+        progress = {
+            "plan": sum(t.kind in (Kind.VEST, Kind.ESPP) for t in vmw),
+            "sales": sorted({t.date.year for t in vmw if t.kind == Kind.SELL and t.date < etrade.MERGER_CLOSE}),
+            "opening": any(t.kind == Kind.OPENING for t in vmw),
+            "after": len(after),
+            "after_accounts": sorted({t.account for t in after if t.account}),
+        }
+        return page(request, "vmware.html", held=held, done=done, close=etrade.MERGER_CLOSE, no_value=no_value, p=progress,
                     fmv=etrade.AVGO_FMV_AT_CLOSE, ratio=etrade.STOCK_RATIO, cash_ps=etrade.CASH_PER_SHARE)
 
     @app.post("/api/vest-values")

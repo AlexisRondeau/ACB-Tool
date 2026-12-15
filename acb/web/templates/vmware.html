@@ -9,11 +9,38 @@
 {% if done %}<div class="hint-box backup-warn">The merger is already recorded (VMware sale on {{ close }}). To change it,
   edit its rows on the <a href="/transactions?view=rows&symbol=VMW">Transactions page</a>.</div>{% endif %}
 
-<div class="card" style="max-width:820px; margin-bottom:12px">
-  <b>Easiest: import your E*TRADE files</b>
-  <p class="muted" style="margin:4px 0 0">On the <a href="/import">Import page</a>, drop your E*TRADE Benefit History, your
-    Gains &amp; Losses files and the Oct–Nov 2023 statement of your Morgan Stanley at Work account: the merger is read from
-    the statement automatically. Use this form only if you don't have the statement.</p>
+{% set ok = '<span class="pill ok">✓</span>' %}{% set todo = '<span class="pill gray">to do</span>' %}
+<div class="card vm-steps" id="vmware-steps" style="max-width:820px; margin-bottom:12px">
+  <b style="font-size:16px">Starting from scratch: 6 steps</b>
+  <p class="muted" style="margin:4px 0 8px">No ledger needed: everything comes from files you can download from E*TRADE,
+    Schwab and Fidelity. Import them on the <a href="/import">Import page</a>, in any order (the app sorts everything by
+    date); this list ticks itself off as you go. Step-by-step download instructions are on the Import page under
+    “How to get your files”.</p>
+  <ol>
+    <li>{{ ok|safe if p.plan else todo|safe }} <b>E*TRADE Benefit History</b> (Excel): every VMware RSU release and ESPP
+      purchase. E*TRADE → Stock Plan → My Account → Benefit History → Download expanded.
+      {% if p.plan %}<span class="muted">Found {{ p.plan }} release{{ "s" if p.plan != 1 }}/purchase{{ "s" if p.plan != 1 }}.</span>{% endif %}</li>
+    <li>{{ ok|safe if p.sales else todo|safe }} <b>E*TRADE Gains &amp; Losses</b> (Excel), <b>one file per year</b> you sold
+      VMware shares, including sell-to-cover at each release. My Account → Gains &amp; Losses → pick the year → Download
+      Expanded. {% if p.sales %}<span class="muted">Sales found for {{ p.sales|join(", ") }}: add any missing year.</span>{% endif %}</li>
+    <li>{{ (ok if (p.plan and not no_value) else todo)|safe }} <b>Value of each RSU release.</b> The Benefit History doesn't
+      always give it: import the <b>release confirmations</b> (PDF, Documents → Confirmations) or type the values in the
+      table below.
+      {% if no_value %}<span class="muted">{{ no_value|length }} still missing.</span>{% endif %}</li>
+    <li>{{ ok|safe if done else todo|safe }} <b>The merger</b>: import the <b>October–November 2023 statement</b> (PDF,
+      Documents → Statements) of your Morgan Stanley at Work account. No statement? Fill in the form at the bottom of this
+      page instead.
+      {% if held and not done %}<span class="muted">You held {{ held|qty }} VMware shares just before the merger.</span>{% endif %}</li>
+    <li>{{ ok|safe if p.after else todo|safe }} <b>Your Broadcom shares since then</b>: Schwab <b>Equity Awards</b> and
+      <b>brokerage</b> transaction history (CSV), and Fidelity NetBenefits transaction summaries (PDF), if you have them.
+      {% if p.after %}<span class="muted">{{ p.after }} Broadcom row{{ "s" if p.after != 1 }} after the merger
+        ({{ p.after_accounts|join(", ") }}).</span>{% endif %}</li>
+    <li><b>Check and save</b>: on the <a href="/">dashboard</a>, the <b>Holdings check</b> should match the shares your
+      brokers show today. Then download a backup (Settings).</li>
+  </ol>
+  <p class="muted" style="margin:6px 0 0; font-size:12px">Already have a VMware ledger on AdjustedCostBase.ca? Import its
+    export instead of steps 1–3 (not both: the history would be counted twice).
+    {% if p.opening %}You started VMware from an opening balance.{% endif %}</p>
 </div>
 
 {% if no_value %}
