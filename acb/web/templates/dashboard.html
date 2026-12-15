@@ -29,13 +29,7 @@
   <p class="muted" style="font-size:12px; margin-top:16px">Not tax advice. Check the results with your accountant.</p>
 </div>
 {% else %}
-{% if not demo and (backup_days is none or backup_days > 30) %}
-<div class="hint-box backup-warn" style="display:flex; gap:10px; align-items:center" role="alert">
-  <span>⚠️ 💾 {% if backup_days is none %}You haven't downloaded a backup yet.{% else %}Your last backup is {{ backup_days }} days old.{% endif %}
-    {% if BROWSER %}Your data lives only in this browser.{% endif %}</span>
-  <span class="spacer"></span><a class="btn small primary" href="/backup.zip">Download backup</a>
-</div>
-{% endif %}
+{% include "_backup_warn.html" %}
 <h1>Dashboard</h1>
 <p class="sub">All non-registered accounts pooled · CAD ·
   s.47(3) designation <b>{{ "on" if settings.designate_47_3 else "off" }}</b> ·

@@ -469,6 +469,22 @@ class Store:
     def last_backup(self) -> str | None:
         return self._read_json("meta.json", {}).get("last_backup")
 
+    def backup_warning(self) -> dict | None:
+        """Why the user should download a backup now, or None: transactions added by an import since the last
+        backup, never backed up, or the last backup is over 30 days old."""
+        if self.is_demo or not self.journal_path.exists() or not self.txns():
+            return None
+        last = self.last_backup()
+        imported = max((i.get("accepted_at", "") for i in self.imports() if i.get("status") == "accepted"), default="")
+        days = (date.today() - date.fromisoformat(last[:10])).days if last else None
+        if imported and (not last or imported > last):
+            return {"reason": "import", "days": days}
+        if last is None:
+            return {"reason": "never", "days": None}
+        if days > 30:
+            return {"reason": "old", "days": days}
+        return None
+
     def restore_zip(self, data: bytes) -> int:
         """Replace all data with a backup made by backup_zip(). The current data is kept as a zip in backup/."""
         import io

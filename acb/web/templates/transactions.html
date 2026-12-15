@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% include "_backup_warn.html" %}
 <div class="row"><h1>Transactions</h1><span class="spacer"></span>
   <button class="primary" onclick="openTxn()">+ Add transaction</button></div>
 <p class="sub"><a href="/transactions">← Back to the events view</a> · raw broker rows, one per line. Every change is recorded in the <a href="/history">change log</a> with before/after values and your reason.</p>

@@ -1,0 +1,8 @@
+{% if bw %}<div class="hint-box backup-warn" style="display:flex; gap:10px; align-items:center" role="alert">
+  <span>⚠️ 💾 {% if bw.reason == "import" %}You added transactions since your last backup: download one now so they aren't lost.
+    {% elif bw.reason == "never" %}You haven't downloaded a backup yet.
+    {% else %}Your last backup is {{ bw.days }} days old.{% endif %}
+    {% if BROWSER %}Your data lives only in this browser.{% endif %}</span>
+  <span class="spacer"></span><a class="btn small primary" href="/backup.zip"
+    onclick="setTimeout(() => this.closest('.backup-warn')?.remove(), 500)">Download backup</a>
+</div>{% endif %}
