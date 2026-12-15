@@ -33,6 +33,25 @@ _HASHED_ACCOUNT = re.compile(r"^Schwab [0-9a-f]{16}-")
 YEAR_STATUSES = ["Not started", "In progress", "Ready for accountant", "Sent to accountant", "Filed", "Amended"]
 
 
+NOTE_LABELS = {Kind.VEST: "vest", Kind.ESPP: "ESPP purchase", Kind.BUY: "purchase", Kind.SELL: "sale",
+               Kind.DRIP: "reinvestment", Kind.DIVIDEND: "dividend", Kind.WITHHOLDING: "tax withheld",
+               Kind.TRANSFER: "transfer", Kind.OPENING: "opening balance", Kind.SPLIT: "split", Kind.ROC: "return of capital"}
+
+
+def _short_note(txns: list, warnings: list[str]) -> str:
+    """One line for the import history, e.g. "6 sales · 1 ESPP purchase · cash-only rows skipped"."""
+    counts: dict = {}
+    for t in txns:
+        counts[t.kind] = counts.get(t.kind, 0) + 1
+    parts = [f"{n} {NOTE_LABELS.get(k, k.value.lower())}{'s' if n != 1 and k != Kind.WITHHOLDING else ''}"
+             for k, n in sorted(counts.items(), key=lambda kv: -kv[1])]
+    if any(w.startswith("Cash-only rows") for w in warnings):
+        parts.append("cash-only rows skipped")
+    if not txns:
+        parts.append("no transactions read")
+    return " · ".join(parts)
+
+
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
@@ -233,6 +252,7 @@ class Store:
         self._write_json(f"staging/{rec['id']}.json", rec)
         summary = {k: v for k, v in rec.items() if k not in ("rows", "text")}
         summary["proposed"] = len(rows)
+        summary["note"] = _short_note(txns, warnings)
         self._save_import(summary)
         self.log("import.stage", id=rec["id"], filename=filename, format=fmt, proposed=len(rows))
         return rec
