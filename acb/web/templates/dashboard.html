@@ -53,24 +53,44 @@
   <span class="muted">No missing history, no $0-cost shares, all exchange rates found, no pending imports.</span></div>
 {% endif %}{% endif %}
 
-{% for sym, r in snap.results.items() %}
-<div class="grid g4" style="margin-bottom:12px">
-  {% if r.missing_shares %}
-  <div class="card tile" style="border-color:var(--error)"><div class="label">{{ sym }} · shares held</div>
-    <div class="value neg" title="Recorded shares minus shares sold without a known purchase">{{ r.net_shares|qty }}</div>
-    <div class="hint neg">In the red: {{ r.missing_shares|qty }} sold share(s) have no recorded purchase, so ACB is understated and gains overstated. See the health check above.</div>
-    <div class="hint"><a href="/holdings/{{ sym }}">Check against your broker →</a> · <a href="/ledger/{{ sym }}">Ledger</a></div></div>
-  {% else %}
-  <div class="card tile"><div class="label">{{ sym }} · shares held</div><div class="value">{{ r.shares|qty }}</div>
-    <div class="hint"><a href="/holdings/{{ sym }}">Check against your broker →</a> · <a href="/ledger/{{ sym }}">Ledger</a></div></div>
-  {% endif %}
-  {% set u = usd.get(sym, {}) %}
-  <div class="card tile"><div class="label">Total ACB (CAD)</div><div class="value">{{ r.acb|money }}</div></div>
-  <div class="card tile"><div class="label">ACB per share (CAD)</div><div class="value">{{ r.acb_per_share|money }}</div>
-    {% if u.now_ps is not none %}<div class="hint" title="Your CAD ACB per share converted at the latest Bank of Canada rate ({{ "%.4f"|format(u.rate) }}), to compare with the share price in USD">≈ <b>US${{ u.now_ps|money }}</b> at today's rate</div>{% endif %}</div>
-  <div class="card tile"><div class="label">Ledger events</div><div class="value">{{ r.ledger|length }}</div>
-    <div class="hint">since {{ r.ledger[0].txn.date if r.ledger else "—" }}</div></div>
-</div>
+{% set held = snap.results.items()|selectattr("1.shares")|list + snap.results.items()|rejectattr("1.shares")|selectattr("1.missing_shares")|list %}
+{% set past = snap.results.items()|rejectattr("1.shares")|rejectattr("1.missing_shares")|list %}
+{% if held %}
+<h2 style="margin-top:4px">Holdings</h2>
+<div class="tablewrap" id="holdings-table" style="margin-bottom:6px"><table>
+  <tr><th>Security</th><th class="n">Shares</th><th class="n">Total ACB (CAD)</th><th class="n">ACB per share (CAD)</th>
+    <th class="n" title="Your CAD ACB per share at the latest Bank of Canada rate, to compare with the share price in USD">≈ US$ per share</th>
+    <th>Since</th><th></th></tr>
+  {% for sym, r in held %}{% set u = usd.get(sym, {}) %}
+  <tr data-tab-row="{{ sym }}"><td><a href="#" data-tab-link="{{ sym }}"><b>{{ sym }}</b></a></td>
+    {% if r.missing_shares %}<td class="n neg" title="In the red: {{ r.missing_shares|qty }} sold share(s) have no recorded purchase, so ACB is understated and gains overstated. See the health check above.">{{ r.net_shares|qty }} ⛔</td>
+    {% else %}<td class="n">{{ r.shares|qty }}</td>{% endif %}
+    <td class="n">{{ r.acb|money }}</td><td class="n">{{ r.acb_per_share|money }}</td>
+    <td class="n">{% if u.now_ps is not none %}<span title="At {{ "%.4f"|format(u.rate) }} USD/CAD (Bank of Canada)">US${{ u.now_ps|money }}</span>{% else %}—{% endif %}</td>
+    <td>{{ r.ledger[0].txn.date if r.ledger else "—" }}</td>
+    <td style="white-space:nowrap"><a href="/holdings/{{ sym }}">Check against your broker</a> · <a href="/ledger/{{ sym }}">Ledger</a></td></tr>
+  {% endfor %}
+</table></div>
+{% for sym, r in held if r.missing_shares %}<div class="check"><span class="pill error">⛔ {{ sym }}</span><div>In the red:
+  {{ r.missing_shares|qty }} sold share(s) have no recorded purchase, so ACB is understated and gains overstated. See the
+  health check above.</div></div>{% endfor %}
+{% endif %}
+{% if past %}<details class="past-holdings" style="margin:4px 0 10px"><summary class="muted">Past holdings ({{ past|length }}):
+  {{ past|map(attribute="0")|join(", ") }}</summary>
+  <div class="tablewrap" style="margin-top:6px"><table>
+    <tr><th>Security</th><th>First event</th><th>Last event</th><th class="n">Events</th><th></th></tr>
+    {% for sym, r in past %}<tr><td><b>{{ sym }}</b></td><td>{{ r.ledger[0].txn.date if r.ledger else "—" }}</td>
+      <td>{{ r.ledger[-1].txn.date if r.ledger else "—" }}</td><td class="n">{{ r.ledger|length }}</td>
+      <td><a href="/ledger/{{ sym }}">Ledger</a> · <a href="/transactions?symbol={{ sym }}">Transactions</a></td></tr>{% endfor %}
+  </table></div>
+  <p class="muted" style="font-size:12px; margin:4px 0 0">No shares left. Their gains still count in the tax years below.</p>
+</details>{% endif %}
+
+{% if held %}
+{% if held|length > 1 %}<div class="tabs" role="tablist" id="sym-tabs">{% for sym, r in held %}
+  <button type="button" role="tab" class="tab" data-tab="{{ sym }}">{{ sym }}</button>{% endfor %}</div>{% endif %}
+{% for sym, r in held %}
+<section class="tab-panel" data-panel="{{ sym }}" {% if not loop.first %}hidden{% endif %}>
 <div class="grid g2" style="margin-bottom:8px">
   <div class="card"><b>{{ sym }} shares held</b><div class="chart" data-chart="shares" data-symbol="{{ sym }}" data-label="Shares held"></div></div>
   <div class="card"><b>{{ sym }} ACB per share (CAD)</b><div class="chart" data-chart="acb_per_share" data-symbol="{{ sym }}" data-label="ACB per share"></div></div>
@@ -81,7 +101,9 @@
     {% for row in r.ledger|reverse %}<tr><td>{{ row.txn.date }}</td><td>{{ row.txn.kind.value }}</td>
       <td class="n">{{ row.shares_after|qty }}</td><td class="n">{{ row.acb_after|money }}</td><td class="n">{{ row.acb_per_share|money }}</td></tr>{% endfor %}
   </table></div></details>
+</section>
 {% endfor %}
+{% endif %}
 <script type="application/json" id="series-json">{{ series|safe }}</script>
 
 {% set sellable = snap.results.items()|selectattr("1.shares")|map(attribute="0")|list %}
