@@ -30,13 +30,25 @@ def parse(path: Path) -> tuple[list[Txn], list[str]]:
     with path.open(newline="", encoding="utf-8-sig") as f:
         rows = list(csv.reader(f))
     ticker = next((r[1] for r in rows if r[:1] == ["Ticker"]), path.stem).upper()
-    start = next(i for i, r in enumerate(rows) if r[:2] == ["Date", "Transaction"])
+    # Single-security export: "Date","Transaction",...; whole-portfolio export: "Security","Date","Transaction",...
+    # with a summary table ("Name","Ticker",...) giving each security's ticker.
+    start = next(i for i, r in enumerate(rows) if r[:2] == ["Date", "Transaction"] or r[:3] == ["Security", "Date", "Transaction"])
     header = rows[start]
+    tickers = {}
+    if header[0] == "Security":
+        h = next((i for i, r in enumerate(rows) if r[:2] == ["Name", "Ticker"]), None)
+        for r in rows[h + 1:start] if h is not None else []:
+            if len(r) >= 2 and r[0]:
+                tickers[r[0]] = (r[1] or r[0]).strip().upper()
     txns, warnings, seen = [], [], {}
     for raw in rows[start + 1:]:
         if not raw or not raw[0]:
             continue
         r = dict(zip(header, raw))
+        if "Security" in r:
+            if not r.get("Date") or not r["Date"][:4].isdigit():
+                continue                                   # "Grand Total" and other summary lines
+            ticker = tickers.get(r["Security"], r["Security"].strip().upper())
         d = datetime.strptime(r["Date"], "%Y-%b-%d").date()
         typ = r["Transaction"].strip()
         qty = ZERO if "->" in r["Shares"] else _dec(r["Shares"])  # split rows: "26 -> 260"

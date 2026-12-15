@@ -414,3 +414,18 @@ def test_import_history_shows_one_short_note_per_file(client):
     imp = c.get("/import").text
     assert "2 sales" in imp and "1 dividend" in imp and "cash-only rows skipped" in imp
     assert "Gencash transaction" not in imp                               # long explanation stays on the review page
+
+
+def test_acbca_whole_portfolio_export_is_read_per_security(tmp_path):
+    from acb.importers import acbca
+    from acb.models import Kind
+    f = tmp_path / "VMW-AdjustedCostBase.ca.csv"
+    f.write_text('"Adjusted Cost Base and Capital Gains Report"\n"Compiled by AdjustedCostBase.ca"\n\n'
+                 '"Name","Ticker","Shares","ACB","ACB/Share"\n"Acme Old","OLD","0","0.00",""\n\n'
+                 '"Security","Date","Transaction","Amount","Shares","Amount/Share","Commission","Capital Gain (Loss)"\n'
+                 '"Acme Old","2020-Feb-29","Buy","1000.00","10","100.00","","",\n'
+                 '"Acme Old","2020-Jun-24","Sell","1500.00","10","150.00","10.00","490.00",\n'
+                 '"Grand Total",,,,,,,"490.00"\n', encoding="utf-8")
+    assert acbca.detect(f)
+    txns, warnings = acbca.parse(f)
+    assert [(t.symbol, t.kind, t.qty) for t in txns] == [("OLD", Kind.BUY, 10), ("OLD", Kind.SELL, 10)] and not warnings

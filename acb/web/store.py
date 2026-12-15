@@ -228,6 +228,17 @@ class Store:
             if not text.strip():
                 warnings.append("This PDF has no text layer (it's a scan). OCR is not enabled: enter the rows "
                                 "manually; the PDF is kept as supporting evidence.")
+            elif etrade.detect_release(text):
+                fmt = "etrade-release-confirmation"
+                txns, warnings = etrade.parse_release(text, _safe_name(filename))
+                filled = etrade.fill_release_values(txns, self.txns())
+                for x, value in filled:
+                    self.update(x.source, {"price": str(value), "note": x.note.replace(
+                        etrade.RELEASE_FMV_NOTE, f"market value US${value.normalize():f}/sh from the release confirmation")},
+                        reason=f"value from release confirmation {_safe_name(filename)}")
+                if filled:
+                    warnings.append(f"{len(filled)} release(s) already imported from Benefit History got their market "
+                                    "value from this confirmation.")
             elif etrade.detect_merger_statement(text):
                 fmt = "etrade-merger-statement"
                 txns, warnings = etrade.parse_merger_statement(text, _safe_name(filename))

@@ -41,6 +41,9 @@ class Options:
     fx_settlement: bool = False      # convert purchases and sales at the settlement-date rate instead of trade date
 
 
+CASH_IN_LIEU = "[cash in lieu of a fractional share]"
+
+
 def fx_date(t: Txn, settlement: bool = False) -> date:
     """Date whose Bank of Canada rate converts this transaction. Only market trades (BUY/SELL) settle later;
     vests, ESPP purchases, DRIP and dividends always use their own date."""
@@ -250,7 +253,8 @@ def _compute_symbol(symbol: str, txns: list[Txn], fx: FxProvider, opt: Options) 
                     pool_acb += denied
                 else:
                     pending_denied += denied
-            elif raw < 0 and opt.superficial_loss:
+            elif raw < 0 and opt.superficial_loss and CASH_IN_LIEU not in (t.note or ""):
+                # (cash paid for a fraction of a share in a merger isn't a sale you chose: never superficial)
                 start, end = t.date - WINDOW, t.date + WINDOW
                 s_, p_, b_ = t.qty, acquired_between(start, end), held_at(end)
                 frac = min(s_, p_, b_) / s_ if s_ else ZERO

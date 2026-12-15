@@ -114,3 +114,36 @@ def test_health_check_flags_vmware_left_after_the_merger(tmp_path):
     assert "still held after the Broadcom merger" in c.get("/").text
     c.post("/api/vmware-merger", json={"cash_shares": "100", "stock_shares": "100", "avgo_fmv": "979.50"})
     assert "10 share(s) left after the Broadcom merger" in c.get("/").text
+
+
+RELEASE = """Release Summary Account Number 99999999 Tax Payment Method Withhold Shares Company Name (Symbol)
+VMWARE INC. (VMW) Award Number G1 Award Date 11-01-2021 Award Type RSU Plan V702 Release Date 03-01-2023
+Shares Released 20.0000 Market Value Per Share $150.250000 Award Price Per Share $0.000000 Release Details
+Stock Distribution Award Shares 20.0000 Shares Traded (11.0000) Shares Issued 9.0000
+EMPLOYEE STOCK PLAN RELEASE CONFIRMATION"""
+
+
+def test_release_confirmation_fills_the_value_of_a_benefit_history_release(tmp_path):
+    assert etrade.detect_release(RELEASE) and not etrade.detect_merger_statement(RELEASE)
+    found, _ = etrade.parse_release(RELEASE, "r.pdf")
+    assert [(t.date, t.symbol, t.qty, t.price) for t in found] == [(date(2023, 3, 1), "VMW", D("9.0000"), D("150.250000"))]
+    bh, _ = etrade.parse_xlsx(_benefit(tmp_path))
+    vest = [t for t in bh if t.kind == Kind.VEST][0]
+    assert vest.source == found[0].source                               # same release, same id: no duplicate
+    assert etrade.fill_release_values(found, bh) == [(vest, D("150.250000"))]
+
+
+def test_yearly_recap_without_tax_says_where_it_is():
+    recap = STATEMENT.split("11/27 Tax Withholding")[0]
+    txns, warnings = etrade.parse_merger_statement(recap)
+    assert [t.kind for t in txns] == [Kind.SELL, Kind.BUY] and "isn't in this document" in warnings[0]
+
+
+def test_fractional_share_cash_is_never_a_superficial_loss(tmp_path):
+    txns, _ = etrade.parse_xlsx(_gl(tmp_path))
+    frac = [t for t in txns if t.date == date(2023, 11, 24)][0]
+    assert "[cash in lieu of a fractional share]" in frac.note
+    from acb.engine import Options, compute
+    buy = etrade.merger_rows(D("0"), D("100"))[1]                       # 252 AVGO (split-adjusted) at 97.95
+    r = compute([buy, frac], FixedFx("1"), Options())["AVGO"]
+    assert r.dispositions[0].gain < 0 and r.dispositions[0].denied_loss == 0
