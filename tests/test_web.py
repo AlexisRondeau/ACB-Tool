@@ -429,3 +429,25 @@ def test_acbca_whole_portfolio_export_is_read_per_security(tmp_path):
     assert acbca.detect(f)
     txns, warnings = acbca.parse(f)
     assert [(t.symbol, t.kind, t.qty) for t in txns] == [("OLD", Kind.BUY, 10), ("OLD", Kind.SELL, 10)] and not warnings
+
+
+def test_restore_refuses_oversized_backup_and_keeps_data(tmp_path, monkeypatch):
+    import io, zipfile
+    from acb.web import store as store_mod
+    from acb.web.store import Store
+    st = Store(tmp_path / "d")
+    st.add({"date": "2025-01-02", "kind": "BUY", "symbol": "XYZ", "qty": "1", "price": "10"}, "test")
+    good = st.backup_zip()
+    monkeypatch.setattr(store_mod, "MAX_RESTORE_BYTES", 10)
+    with pytest.raises(ValueError, match="more than 1 GB"):
+        st.restore_zip(good)
+    assert len(st.txns()) == 1                               # nothing was deleted
+    monkeypatch.setattr(store_mod, "MAX_RESTORE_BYTES", 1024 ** 3)
+    assert st.restore_zip(good) == 1                         # a normal backup still restores
+    assert not [p for p in (tmp_path / "d").iterdir() if p.name.startswith(".restore-")]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("journal.csv", ""); z.writestr("ACB_BACKUP.txt", ""); z.writestr("..\\evil.txt", "x")
+    with pytest.raises(ValueError, match="Unsafe path"):
+        st.restore_zip(buf.getvalue())
+    assert len(st.txns()) == 1

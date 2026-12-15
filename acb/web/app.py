@@ -354,6 +354,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/restore")
     async def restore(request: Request):
         data = await request.body()
+        if len(data) > 200 * 1024 * 1024:
+            raise HTTPException(413, "Backup too large (200 MB max)")
         n = guard(store.restore_zip, data)
         return {"ok": True, "transactions": n}
 

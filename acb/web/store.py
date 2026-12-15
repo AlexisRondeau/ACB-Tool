@@ -60,6 +60,9 @@ def _safe_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._ ()-]", "_", Path(name).name)[:120] or "file"
 
 
+MAX_RESTORE_BYTES = 1024 * 1024 * 1024     # uncompressed size of a backup being restored
+
+
 class Store:
     def __init__(self, root: Path | str = "data"):
         self.root = Path(root)
@@ -540,17 +543,30 @@ class Store:
         if "journal.csv" not in names or "ACB_BACKUP.txt" not in names:
             raise ValueError("This zip is not an ACB Tracker backup (journal.csv or ACB_BACKUP.txt missing).")
         for n in names:                                     # refuse paths escaping the data folder
-            if n.startswith("/") or ".." in Path(n).parts:
+            if n.startswith(("/", "\\")) or ".." in Path(n.replace("\\", "/")).parts:
                 raise ValueError(f"Unsafe path in backup: {n}")
+        if sum(i.file_size for i in z.infolist()) > MAX_RESTORE_BYTES:
+            raise ValueError("This backup unpacks to more than 1 GB: refused (an ACB Tracker backup is much smaller).")
+        # Unpack next to the data first: if anything fails, the current data is untouched.
+        tmp = self.root / f".restore-{uuid.uuid4().hex[:8]}"
+        try:
+            z.extractall(tmp)
+        except Exception:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise ValueError("This backup could not be unpacked; your current data was not changed.")
         safety = self.root / "backup"
         safety.mkdir(exist_ok=True)
         if self.journal_path.exists():
             (safety / f"before-restore-{datetime.now():%Y%m%d-%H%M%S}.zip").write_bytes(self.backup_zip())
         for p in list(self.root.iterdir()):
-            if p.name == "backup":
+            if p.name == "backup" or p == tmp:
                 continue
             shutil.rmtree(p) if p.is_dir() else p.unlink()
-        z.extractall(self.root)
+        for p in list(tmp.iterdir()):
+            if p.name == "backup" and (self.root / "backup").exists():
+                continue                                    # keep this machine's own safety copies
+            p.rename(self.root / p.name)
+        shutil.rmtree(tmp, ignore_errors=True)
         for sub in ("staging", "documents"):
             (self.root / sub).mkdir(exist_ok=True)
         self.log("backup.restore", files=len(names))

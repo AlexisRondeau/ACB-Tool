@@ -19,7 +19,7 @@ import ipaddress
 import os
 import secrets
 import time
-from collections import defaultdict, deque
+from collections import deque
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
@@ -60,7 +60,7 @@ def origin_matches(origin: str, host_header: str) -> bool:
 def install(app: FastAPI, password: str | None = None, allowed_hosts: set[str] | None = None) -> None:
     extra = {h.strip().lower() for h in (allowed_hosts or set()) if h.strip()}
     extra |= {h.strip().lower() for h in os.environ.get("ACB_ALLOWED_HOSTS", "").split(",") if h.strip()}
-    failures: dict[str, deque] = defaultdict(deque)
+    failures: dict[str, deque] = {}
 
     def text(status: int, msg: str, **headers) -> Response:
         return Response(msg, status_code=status, media_type="text/plain; charset=utf-8", headers=headers)
@@ -74,10 +74,12 @@ def install(app: FastAPI, password: str | None = None, allowed_hosts: set[str] |
 
         if password:
             client = request.client.host if request.client else "?"
-            q = failures[client]
+            q = failures.get(client, deque())          # only clients with recent wrong guesses are kept
             now = time.monotonic()
             while q and now - q[0] > WINDOW_S:
                 q.popleft()
+            if not q:
+                failures.pop(client, None)
             if len(q) >= MAX_FAILURES:
                 wait = int(WINDOW_S - (now - q[0])) + 1
                 return text(429, f"Too many wrong passwords. Try again in {wait // 60 + 1} minutes.",
@@ -92,10 +94,11 @@ def install(app: FastAPI, password: str | None = None, allowed_hosts: set[str] |
                     ok = False
                 if not ok:
                     q.append(now)                     # only real wrong guesses count
+                    failures[client] = q
             if not ok:
                 return text(401, "Password required",
                             **{"WWW-Authenticate": 'Basic realm="ACB Tracker", charset="UTF-8"'})
-            q.clear()
+            failures.pop(client, None)
 
         if request.method not in SAFE_METHODS:
             origin = request.headers.get("origin")
