@@ -406,3 +406,11 @@ def test_backup_warning_after_an_import_and_when_old(client):
         i["accepted_at"] = "2019-12-31T00:00:00"                       # imported before that old backup
     (data / "imports.json").write_text(json.dumps(imports))
     assert "days old" in c.get("/").text
+
+
+def test_import_history_shows_one_short_note_per_file(client):
+    c, data = client
+    upload(c, BRK)
+    imp = c.get("/import").text
+    assert "2 sales" in imp and "1 dividend" in imp and "cash-only rows skipped" in imp
+    assert "Gencash transaction" not in imp                               # long explanation stays on the review page

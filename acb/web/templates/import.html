@@ -12,11 +12,11 @@
   <input type="file" id="fileinput" multiple hidden accept=".csv,.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic">
 </div>
 <details class="card howto" style="margin-top:10px" {% if not coverage %}open{% endif %}><summary><b>How to get your files</b>
-  <span class="muted">· Schwab · Fidelity · TD</span></summary>
+  <span class="muted">· Schwab · Fidelity</span></summary>
   <p class="muted" style="margin:8px 0">Get everything <b>from your first vest or purchase to today</b>, from every account that ever
     held the shares. Files that overlap are fine: duplicates are skipped. Then check the total with
     <b>Dashboard → Check against your broker</b>.</p>
-  <div class="grid g3">
+  <div class="grid g2">
     <div><h3>Schwab: two CSV files</h3>
       <ol>
         <li>Log in at schwab.com → <b>Accounts</b> → <b>Transaction History</b>.</li>
@@ -38,13 +38,6 @@
       </ol>
       <p class="muted">The app reads the sales lot by lot and rebuilds ESPP purchases from them; RSU vests come from your
         Equity Awards file.</p></div>
-    <div><h3>TD Direct Investing: monthly statements</h3>
-      <ol>
-        <li>Log in to WebBroker → <b>Accounts</b> → <b>Statements &amp; Documents</b>.</li>
-        <li>Download the monthly <b>account statement</b> PDF for each month with a purchase, sale or dividend
-          (French or English).</li>
-      </ol>
-      <p class="muted">Shares moved in from another of your accounts need nothing: transfers don't change your ACB.</p></div>
   </div>
 </details>
 {% if coverage %}<div class="card" style="margin-top:10px"><b>Your data so far</b>
@@ -69,7 +62,7 @@
     <td>{% if i.status == "staged" %}<a class="btn small primary" href="/import/{{ i.id }}">Review</a>
         {% elif i.status == "accepted" %}<span class="pill ok">Accepted</span>{% else %}<span class="pill gray">{{ i.status }}</span>{% endif %}</td>
     <td class="n">{{ i.proposed }}</td><td class="n">{{ i.added|length }}</td>
-    <td style="font-size:12px">{{ (i.warnings or [])|join(" ") }}</td></tr>
+    <td style="font-size:12px">{{ i.note if i.note is defined else ((i.warnings or [""])[0]|truncate(100)) }}</td></tr>
   {% else %}<tr><td colspan="7" class="muted">Nothing imported yet.</td></tr>{% endfor %}
 </table></div>
 {% include "_txn_dialog.html" %}
