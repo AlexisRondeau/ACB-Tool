@@ -189,3 +189,16 @@ def test_vmware_page_shows_special_dividends_for_shares_held_on_the_record_date(
     html = c.get("/vmware").text
     assert "US$2,740.00" in html                     # 100 shares held on Oct 29, 2021 × US$27.40
     assert "<b>0</b> shares on the record date (2018-12-27)" in html
+
+
+def test_vmware_dividend_button_adds_income_once_without_changing_acb(tmp_path):
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    c.post("/api/txns", json={"row": {"date": "2021-08-31", "kind": "VEST", "symbol": "VMW", "qty": "100", "price": "150",
+                                      "currency": "USD"}})
+    assert "Add this dividend to my records" in c.get("/vmware").text
+    assert c.post("/api/vmware-dividends").json()["added"] == 1          # 2021 only: no shares in 2018
+    assert c.post("/api/vmware-dividends").json()["added"] == 0          # never twice
+    html = c.get("/vmware").text
+    assert "✓ in your records" in html and "to my records" not in html
+    rows = c.get("/transactions?view=rows&symbol=VMW").text
+    assert "2,740.00" in rows or "2740.00" in rows

@@ -383,6 +383,10 @@ window.acbInit = () => {
     const j = await api("POST", "/api/vest-values", { values });
     toast(`${j.updated} release value(s) saved`); setTimeout(() => reloadPage(), 500);
   });
+  $("#vmw-div-btn")?.addEventListener("click", async () => {
+    const j = await api("POST", "/api/vmware-dividends");
+    toast(`${j.added} dividend(s) added`); setTimeout(() => reloadPage(), 500);
+  });
   const vf = $("#vmware-form");
   if (vf) { vf.addEventListener("input", vmwarePreview); vf.addEventListener("submit", saveVmware); vmwarePreview(); }
   const form = $("#txn-dialog form");

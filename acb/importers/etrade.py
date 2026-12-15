@@ -37,6 +37,10 @@ SPECIAL_DIVIDENDS = [
 ]
 
 
+def special_dividend_source(d: dict) -> str:
+    return f"vmw-special-div:{d['paid'].isoformat()}"
+
+
 def _d(v) -> date | None:
     if isinstance(v, datetime):
         return v.date()

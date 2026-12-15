@@ -386,7 +386,9 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         def held_on(day):
             rows = [x for x in ledger if x.txn.date <= day]
             return rows[-1].shares_after if rows else Decimal(0)
-        dividends = [dict(d, held=held_on(d["record"])) for d in etrade.SPECIAL_DIVIDENDS]
+        sources = {t.source for t in snap.txns}
+        dividends = [dict(d, held=held_on(d["record"]), added=etrade.special_dividend_source(d) in sources)
+                     for d in etrade.SPECIAL_DIVIDENDS]
         return page(request, "vmware.html", held=held, done=done, close=etrade.MERGER_CLOSE, no_value=no_value, p=progress,
                     dividends=dividends, has_history=bool(ledger),
                     fmv=etrade.AVGO_FMV_AT_CLOSE, ratio=etrade.STOCK_RATIO, cash_ps=etrade.CASH_PER_SHARE)
@@ -414,6 +416,29 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                 reason="RSU release value entered on the VMware merger page")
             done += 1
         return {"ok": True, "updated": done}
+
+    @app.post("/api/vmware-dividends")
+    def vmware_dividends():
+        """Add the VMware special dividends as dividend income, for the shares held on each record date."""
+        snap = services.snapshot(store, fx)
+        ledger = snap.results["VMW"].ledger if "VMW" in snap.results else []
+        existing = {t.source for t in snap.txns}
+        added = 0
+        for d in etrade.SPECIAL_DIVIDENDS:
+            rows = [x for x in ledger if x.txn.date <= d["record"]]
+            held = rows[-1].shares_after if rows else Decimal(0)
+            src = etrade.special_dividend_source(d)
+            if held <= 0 or src in existing:
+                continue
+            guard(store.add, journal.txn_to_row(Txn(
+                date=d["paid"], kind=Kind.DIVIDEND, symbol="VMW", amount=(held * d["per_share"]).quantize(Decimal("0.01")),
+                currency="USD", dividend_type="foreign", account="E*TRADE Stock Plan", source=src,
+                note=f"VMware special dividend: {held.normalize():f} shares × US${d['per_share']} (record date "
+                     f"{d['record']}). Foreign dividend income in Canada; the US called {d['us_roc']} of it a return of "
+                     "capital. Add the US tax withheld as a Withholding row if you want it tracked.")),
+                "VMware merger page: special dividend")
+            added += 1
+        return {"ok": True, "added": added}
 
     @app.post("/api/vmware-merger")
     async def vmware_merger(request: Request):
