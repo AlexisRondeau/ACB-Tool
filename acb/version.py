@@ -44,3 +44,19 @@ def info() -> dict:
 def whats_new() -> list[dict]:
     """Plain-language release notes, newest first: [{"date": "YYYY-MM-DD", "items": [...]}]."""
     return json.loads((HERE / "web" / "whatsnew.json").read_text())
+
+
+def feedback_url(app_version: str = "") -> str:
+    """Link for the Feedback button (a Google Form), with the app version pre-filled when configured."""
+    try:
+        cfg = json.loads((HERE / "web" / "feedback.json").read_text())
+    except (OSError, ValueError):
+        return ""
+    url = (cfg.get("url") or "").strip()
+    if not url.startswith("https://"):
+        return ""
+    entry = (cfg.get("version_entry") or "").strip()
+    if entry and app_version:
+        from urllib.parse import quote
+        url += ("&" if "?" in url else "?") + f"usp=pp_url&{quote(entry)}={quote(app_version)}"
+    return url

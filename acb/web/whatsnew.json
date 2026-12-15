@@ -4,7 +4,7 @@
     "items": [
       "Import more brokers: Fidelity NetBenefits and TD Direct Investing PDFs, in addition to Schwab (Equity Awards and brokerage).",
       "Check against your broker: compare the app's share count with your broker's and see where every share comes from.",
-      "ACB in USD on the dashboard: at today's exchange rate, and what you actually paid in USD.",
+      "ACB per share in USD at today's exchange rate on the dashboard, to compare with the stock price.",
       "\"What if I sell?\" on the dashboard: estimated gain and tax of a sale, with superficial-loss warnings.",
       "Start from a known ACB when you don't have your older history.",
       "Data health check: missing history, shares with no cost, pending imports and the s.47(3) designation, each with a button to fix it.",
