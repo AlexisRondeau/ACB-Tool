@@ -452,7 +452,7 @@ window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer
   const MONTH = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?";
   const RX = new RegExp([
     "(\\d{4}-\\d{2}-\\d{2}(?:[T ]\\d{2}:\\d{2}(?::\\d{2})?)?)",            // ISO dates and times: keep
-    `(${MONTH} \\d{1,2}(?:, \\d{4})?|\\d{1,2} ${MONTH}(?: \\d{4})?)`,       // Dec 16, 2024 / 16 Dec 2024: keep
+    `(${MONTH} \\d{1,2}(?!\\d)(?:, \\d{4})?|\\b\\d{1,2} ${MONTH}(?: \\d{4})?)`,       // Dec 16, 2024 / 16 Dec 2024: keep
     "((?<![\\d.,$])(?:19|20)\\d{2}(?![\\d.,])(?!\\s*(?:shares?|sh)\\b))",   // years (tax year 2025): keep
     "(s\\.47\\(3\\)|T\\+\\d|\\d{1,2}:\\d{2}|\\b\\d+[- ]days?\\b|\\b\\d+(?:st|nd|rd|th)\\b"
     + "|\\b\\d+ (?:broker rows?|events?|transactions?|imports?|documents?|files?|sales?|grants?|issues?)\\b)", // rules, times, counts: keep
