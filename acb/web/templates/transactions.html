@@ -2,7 +2,7 @@
 {% block content %}
 {% include "_backup_warn.html" %}
 <div class="row"><h1>Transactions</h1><span class="spacer"></span>
-  <button class="primary" onclick="openTxn()">+ Add transaction</button></div>
+  <button class="primary" onclick="openTxn()">{{ icon("plus") }}Add transaction</button></div>
 <p class="sub"><a href="/transactions">← Back to the events view</a> · raw broker rows, one per line. Every change is recorded in the <a href="/history">change log</a> with before/after values and your reason.</p>
 
 <form class="filters" method="get">
@@ -26,7 +26,7 @@
     <td>{{ t.symbol }}</td><td class="n">{{ t.qty|qty if t.qty else "" }}</td><td class="n">{{ t.price|money if t.price else "" }}</td>
     <td class="n">{{ t.fees|money if t.fees else "" }}</td><td class="n">{{ t.amount|money if t.amount else "" }}</td>
     <td>{{ t.currency }}</td><td>{{ t.account }}</td><td style="max-width:340px; font-size:12px">{{ t.note }}</td>
-    <td>{% for d in linked.get(t.source, []) %}<a href="/documents/{{ d.sha256 }}" target="_blank" title="{{ d.name }}">📄</a>{% else %}<span class="muted">—</span>{% endfor %}</td>
+    <td>{% for d in linked.get(t.source, []) %}<a href="/documents/{{ d.sha256 }}" target="_blank" title="{{ d.name }}" class="doc-link">{{ icon("file", 15, d.name) }}</a>{% else %}<span class="muted">—</span>{% endfor %}</td>
     <td><button class="small" onclick="openTxn({{ t.source|tojson|forceescape }})">Edit</button></td></tr>
   {% else %}<tr><td colspan="12" class="muted">No transactions match.</td></tr>{% endfor %}
 </table></div>

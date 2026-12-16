@@ -111,8 +111,10 @@ def main() -> None:
     static = ROOT / "acb" / "web" / "static"
     files = {"acb.zip": pkg, "bridge.js": (ROOT / "web" / "bridge.js").read_bytes(),
              "app.js": (static / "app.js").read_bytes(), "app.css": (static / "app.css").read_bytes()}
+    files.update({f"fonts/{p.name}": p.read_bytes() for p in sorted((static / "fonts").iterdir()) if p.is_file()})
     version = hashlib.sha256(b"".join(files[k] for k in sorted(files)) + json.dumps(wheels).encode()).hexdigest()[:10]
     for name, data in files.items():
+        (OUT / name).parent.mkdir(parents=True, exist_ok=True)
         (OUT / name).write_bytes(data)
     html = (ROOT / "web" / "index.html").read_text().replace("__VERSION__", version)
     html = html.replace("__WHEELS__", json.dumps(wheels))

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_actions.html" import actions %}
+{% from "_ui.html" import status, badge %}
 {% block content %}
 {% if not has_data %}
 <div class="card" style="max-width:820px; margin:24px auto; padding:28px">
@@ -33,45 +34,66 @@
 </div>
 {% else %}
 {% include "_backup_warn.html" %}
-<h1>Dashboard</h1>
-<p class="sub">All non-registered accounts pooled · CAD ·
-  s.47(3) designation <b>{{ "on" if settings.designate_47_3 else "off" }}</b> ·
-  superficial-loss rule <b>{{ "on" if settings.superficial_loss else "off" }}</b> ·
-  FX rate on <b>{{ "settlement" if settings.fx_settlement else "trade" }} date</b>
-  · <a href="/settings">change</a></p>
-
-{% for e in snap.errors %}<div class="check"><span class="pill error">⛔ Error</span><div>{{ e }}</div></div>{% endfor %}
-
-{% if has_data %}{% if health %}
-{% set todo = health|rejectattr("level", "equalto", "info")|list %}
-<div class="card health" style="margin-bottom:12px"><b>Data health check</b>
-  {% if todo %}<span class="pill error">{{ todo|length }} to fix</span>{% else %}<span class="pill ok">✓ nothing to fix</span>{% endif %}
-  {% for h in health %}<div class="check"><span class="pill {{ h.level }}">{{ "⛔ Fix" if h.level == "error" else "💡 Tip" if h.level == "info" else "⚠ Review" }}</span>
-    <div><div class="t">{{ h.title }}</div><div class="d">{{ h.detail }}</div>{{ actions(h.actions) }}</div></div>{% endfor %}
-</div>{% else %}
-<div class="card health ok" style="margin-bottom:12px"><span class="pill ok">✓ Data health check</span>
-  <span class="muted">No missing history, no $0-cost shares, all exchange rates found, no pending imports.</span></div>
-{% endif %}{% endif %}
-
 {% set held = snap.results.items()|selectattr("1.shares")|list + snap.results.items()|rejectattr("1.shares")|selectattr("1.missing_shares")|list %}
 {% set past = snap.results.items()|rejectattr("1.shares")|rejectattr("1.missing_shares")|list %}
+{% set todo = health|rejectattr("level", "equalto", "info")|list %}
+{% set fixes = health|selectattr("level", "equalto", "error")|list %}
+{% set yg = gains|selectattr("year", "equalto", this_year)|first %}
+<div class="page-head">
+  <div><h1>Dashboard</h1>
+    <p class="sub">All non-registered accounts pooled · CAD ·
+      s.47(3) designation <b>{{ "on" if settings.designate_47_3 else "off" }}</b> ·
+      superficial-loss rule <b>{{ "on" if settings.superficial_loss else "off" }}</b> ·
+      FX rate on <b>{{ "settlement" if settings.fx_settlement else "trade" }} date</b>
+      · <a href="/settings">change</a></p></div>
+  <div class="row"><a class="btn" href="/years/{{ this_year }}">Tax year {{ this_year }}</a>
+    <a class="btn primary" href="/import">{{ icon("plus") }}Import files</a></div>
+</div>
+
+<div class="grid g4 kpis">
+  <div class="card tile"><div class="label">Total ACB</div>
+    <div class="value">{{ held|sum(attribute="1.acb")|cad }}</div>
+    <div class="hint">{{ held|length }} securit{{ "y" if held|length == 1 else "ies" }} held</div></div>
+  <div class="card tile"><div class="label">Realized gain · {{ this_year }}</div>
+    {% if yg %}<div class="value {{ 'loss' if yg.gain < 0 else 'gain' if yg.gain > 0 }}">{{ yg.gain|cad(true) }}</div>
+    <div class="hint">{{ yg.sales }} sale{{ "s" if yg.sales != 1 }}{% if yg.denied %} · superficial loss denied{% endif %}</div>
+    {% else %}<div class="value">C$0<span class="cents">.00</span></div><div class="hint">No sales in {{ this_year }} yet</div>{% endif %}</div>
+  <div class="card tile"><div class="label">Estimated tax · {{ this_year }}</div>
+    <div class="value">{{ (yg.est_tax if yg else 0)|cad }}</div>
+    <div class="hint">{{ (settings.inclusion_rate|float * 100)|round|int }}% inclusion at {{ (settings.marginal_rate|float * 100)|round(2) }}%</div></div>
+  <a class="card tile" href="#health" style="color:inherit; text-decoration:none"><div class="label">Data health check</div>
+    <div style="margin:9px 0 4px">{% if fixes %}{{ status("error", fixes|length ~ " to fix") }}{% elif todo %}{{ status("warn", todo|length ~ " to review") }}{% else %}{{ status("ok", "All clear") }}{% endif %}</div>
+    <div class="hint">{% if todo %}Details below{% else %}No missing history, no $0-cost shares, all exchange rates found, no pending imports.{% endif %}</div></a>
+</div>
+
+{% if health %}
+<div class="card health" id="health">
+  <div class="row"><b>Data health check</b><span class="spacer"></span>
+    {% if fixes %}{{ status("error", fixes|length ~ " to fix") }}{% endif %}{% if todo|length > fixes|length %} {{ status("warn", (todo|length - fixes|length) ~ " to review") }}{% endif %}</div>
+  {% for h in health %}<div class="check"><span class="check-icon {{ h.level }}">{{ icon({"error": "error", "info": "tip"}.get(h.level, "alert"), 18) }}</span>
+    <div><div class="t">{{ h.title }}</div><div class="d">{{ h.detail }}</div>{{ actions(h.actions) }}</div></div>{% endfor %}
+</div>
+{% endif %}
+
 {% if held %}
-<h2 style="margin-top:4px">Holdings</h2>
-<div class="tablewrap" id="holdings-table" style="margin-bottom:6px"><table>
-  <tr><th>Security</th><th class="n">Shares</th><th class="n">Total ACB (CAD)</th><th class="n">ACB per share (CAD)</th>
-    <th class="n" title="Your CAD ACB per share at the latest Bank of Canada rate, to compare with the share price in USD">≈ US$ per share</th>
-    <th>Since</th><th></th></tr>
+<div class="section-head"><h2>Holdings</h2>{% set u0 = (usd.values()|list)[0] if usd else {} %}
+  {% if u0.rate %}<span class="muted" style="font-size:13px">US$ column at today's Bank of Canada rate, {{ "%.4f"|format(u0.rate) }}</span>{% endif %}</div>
+<div class="tablewrap" id="holdings-table"><table>
+  <tr><th>Security</th><th class="n">Shares</th><th class="n">Total ACB (CAD)</th><th class="n">ACB / share (CAD)</th>
+    <th class="n" title="Your CAD ACB per share at the latest Bank of Canada rate, to compare with the share price in USD">≈ US$ / share</th>
+    <th>ACB / share over time</th><th></th></tr>
   {% for sym, r in held %}{% set u = usd.get(sym, {}) %}
-  <tr data-tab-row="{{ sym }}"><td><a href="#" data-tab-link="{{ sym }}"><b>{{ sym }}</b></a></td>
-    {% if r.missing_shares %}<td class="n neg" title="In the red: {{ r.missing_shares|qty }} sold share(s) have no recorded purchase, so ACB is understated and gains overstated. See the health check above.">{{ r.net_shares|qty }} ⛔</td>
+  <tr data-tab-row="{{ sym }}"><td><a href="#" data-tab-link="{{ sym }}" class="sym-link">{{ badge(sym, loop.index0) }}<span><b>{{ sym }}</b>
+      <small class="muted">since {{ r.ledger[0].txn.date if r.ledger else "—" }}</small></span></a></td>
+    {% if r.missing_shares %}<td class="n neg" title="In the red: {{ r.missing_shares|qty }} sold share(s) have no recorded purchase, so ACB is understated and gains overstated. See the health check above.">{{ r.net_shares|qty }} {{ icon("error", 14, "missing history") }}</td>
     {% else %}<td class="n">{{ r.shares|qty }}</td>{% endif %}
-    <td class="n">{{ r.acb|money }}</td><td class="n">{{ r.acb_per_share|money }}</td>
-    <td class="n">{% if u.now_ps is not none %}<span title="At {{ "%.4f"|format(u.rate) }} USD/CAD (Bank of Canada)">US${{ u.now_ps|money }}</span>{% else %}—{% endif %}</td>
-    <td>{{ r.ledger[0].txn.date if r.ledger else "—" }}</td>
-    <td style="white-space:nowrap"><a href="/holdings/{{ sym }}">Check against your broker</a> · <a href="/ledger/{{ sym }}">Ledger</a></td></tr>
+    <td class="n"><b>{{ r.acb|money }}</b></td><td class="n">{{ r.acb_per_share|money }}</td>
+    <td class="n muted">{% if u.now_ps is not none %}<span title="At {{ "%.4f"|format(u.rate) }} USD/CAD (Bank of Canada)">US${{ u.now_ps|money }}</span>{% else %}—{% endif %}</td>
+    <td class="spark-cell">{{ sparkline(r.ledger|map(attribute="acb_per_share")|list, label=sym ~ " ACB per share over time") }}</td>
+    <td class="n" style="white-space:nowrap"><a href="/holdings/{{ sym }}">Check vs broker</a> · <a href="/ledger/{{ sym }}">Ledger</a></td></tr>
   {% endfor %}
 </table></div>
-{% for sym, r in held if r.missing_shares %}<div class="check"><span class="pill error">⛔ {{ sym }}</span><div>In the red:
+{% for sym, r in held if r.missing_shares %}<div class="check">{{ status("error", sym) }}<div>In the red:
   {{ r.missing_shares|qty }} sold share(s) have no recorded purchase, so ACB is understated and gains overstated. See the
   health check above.</div></div>{% endfor %}
 {% endif %}
@@ -134,21 +156,23 @@
   <tr><td><b>{{ g.year }}</b></td><td class="n">{{ g.sales }}</td><td class="n">{{ g.proceeds|money }}</td><td class="n">{{ g.acb|money }}</td>
     <td class="n">{{ g.outlays|money }}</td><td class="n">{{ g.denied|money if g.denied else "" }}</td>
     <td class="n {{ 'neg' if g.gain < 0 }}"><b>{{ g.gain|money }}</b></td><td class="n">{{ g.taxable|money }}</td>
-    <td class="n">{{ g.est_tax|money }}</td><td><a href="/years/{{ g.year }}">Details →</a></td></tr>
-  {% else %}<tr><td colspan="10" class="muted">No sales yet.</td></tr>{% endfor %}
+    <td class="n">{{ g.est_tax|money }}</td><td style="white-space:nowrap"><a href="/years/{{ g.year }}">Details →</a></td></tr>
+  {% else %}<tr><td colspan="10"><div class="empty">{{ icon("trend", 28) }}<b>No sales yet</b><span class="muted">Gains appear here once you sell. Planning a sale? Try “What if I sell?” above.</span></div></td></tr>{% endfor %}
 </table></div>
 <p class="muted" style="font-size:12px">Estimated tax = taxable gain × your marginal rate from Settings; a rough guide only.</p>
 
 <h2>Tax years</h2>
 <div class="grid g4">
-{% for y in year_cards %}
-  <a class="card" href="/years/{{ y.year }}" style="color:inherit; text-decoration:none">
-    <div class="row"><b style="font-size:18px">{{ y.year }}</b><span class="spacer"></span>
-      {% if y.level == "error" %}<span class="pill error">⛔ Needs fixing</span>
-      {% elif y.level == "warn" %}<span class="pill warn">⚠ To review</span>
-      {% else %}<span class="pill ok">✓ No issues</span>{% endif %}</div>
-    <div class="muted" style="margin-top:4px">Status: {{ y.status }}</div>
-    {% for i in y.issues[:2] %}<div style="font-size:12px; margin-top:4px">• {{ i.title }}</div>{% endfor %}
+{% for y in year_cards %}{% set g = gains|selectattr("year", "equalto", y.year)|first %}
+  {% set step = YEAR_STATUSES.index(y.status) if y.status in YEAR_STATUSES else 0 %}
+  <a class="card year-card" href="/years/{{ y.year }}" style="color:inherit; text-decoration:none">
+    <div class="row"><b style="font-size:20px">{{ y.year }}</b><span class="spacer"></span>
+      {% if y.level == "error" %}{{ status("error", "Needs fixing") }}
+      {% elif y.level == "warn" %}{{ status("warn", "To review") }}
+      {% else %}{{ status("ok", "No issues") }}{% endif %}</div>
+    <div class="steps" title="{{ y.status }}" aria-label="{{ y.status }}: step {{ [step, 4]|min + 1 }} of 5">{% for i in range(5) %}<span class="{{ 'done' if i <= step and step > 0 else '' }}{{ ' filed' if step >= 4 else '' }}"></span>{% endfor %}</div>
+    <div class="muted" style="font-size:13px">{{ y.status }}{% if g %} · {{ "loss" if g.gain < 0 else "gain" }} C${{ g.gain|abs|money }}{% endif %}</div>
+    {% for i in y.issues[:2] %}<div style="font-size:12px; margin-top:4px; color:var(--text-2)">• {{ i.title }}</div>{% endfor %}
   </a>
 {% endfor %}
 </div>
@@ -158,7 +182,7 @@
   <tr><th>When</th><th>File</th><th>Type</th><th>Status</th><th class="n">Added</th></tr>
   {% for i in imports %}<tr><td>{{ i.created[:16].replace("T", " ") }}</td>
     <td>{% if i.status == "staged" %}<a href="/import/{{ i.id }}">{{ i.filename }}</a>{% else %}<a href="/documents/{{ i.doc }}" target="_blank">{{ i.filename }}</a>{% endif %}</td>
-    <td>{{ i.format }}</td><td>{% if i.status == "staged" %}<span class="pill warn">Waiting for review</span>{% else %}{{ i.status }}{% endif %}</td>
+    <td>{{ i.format }}</td><td>{% if i.status == "staged" %}{{ status("warn", "Waiting for review") }}{% else %}{{ i.status }}{% endif %}</td>
     <td class="n">{{ i.added|length }}</td></tr>
   {% else %}<tr><td colspan="5" class="muted">Nothing imported yet. <a href="/import">Import a file</a>.</td></tr>{% endfor %}
 </table></div>

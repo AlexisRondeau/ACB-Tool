@@ -3,13 +3,13 @@
 <h1>Documents</h1>
 <p class="sub">Every uploaded file, stored unchanged. The SHA-256 fingerprint proves a file wasn't altered after upload.
   Upload more on the <a href="/import">Import</a> page.</p>
-{% if BROWSER %}<div class="card" style="margin-bottom:10px; font-size:13px"><b>🔒 Where are these files?</b>
+{% if BROWSER %}<div class="card" style="margin-bottom:10px; font-size:13px"><b style="display:inline-flex;align-items:center;gap:6px">{{ icon("lock", 15) }}Where are these files?</b>
   Only in this browser, on this device. They are never uploaded to GitHub or anywhere else. When you open one, the
   new tab's address starts with <code>blob:</code> and the site's name (for example <code>github.io</code>, where the app
   is hosted): that's a temporary link to the file in your browser's memory. It works only in this browser and expires
   after a couple of minutes, so it can't be shared. Clearing this site's data deletes the files: keep a
   <a href="/settings">backup</a>.</div>
-{% else %}<p class="muted" style="font-size:13px">🔒 Stored only on this computer, in the app's data folder. Nothing is
+{% else %}<p class="muted" style="font-size:13px">{{ icon("lock", 14) }} Stored only on this computer, in the app's data folder. Nothing is
   uploaded to GitHub or anywhere else.</p>{% endif %}
 <div class="tablewrap"><table>
   <tr><th>File</th><th>Uploaded</th><th class="n">Size</th><th class="n">Linked transactions</th><th>SHA-256</th><th></th></tr>

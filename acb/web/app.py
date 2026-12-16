@@ -21,6 +21,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 
 from .. import journal
 from ..engine import fx_date, link_sell_to_cover
@@ -29,7 +30,7 @@ from ..importers import etrade
 from ..models import Kind, Txn
 from . import events as events_mod
 from .. import version
-from . import export, security, services
+from . import export, icons, security, services
 from .store import IMAGE_EXT, YEAR_STATUSES, Store
 
 HERE = Path(__file__).parent
@@ -37,9 +38,23 @@ KINDS = [k.value for k in Kind]
 
 
 def money(v) -> str:
+    """1,234.50; negatives in brackets, as accountants write them: (1,234.50)."""
     if v is None or v == "":
         return ""
-    return f"{Decimal(str(v)):,.2f}"
+    d = Decimal(str(v))
+    return f"({-d:,.2f})" if d < 0 else f"{d:,.2f}"
+
+
+def cad(v, sign: bool = False) -> Markup:
+    """Headline amount: C$1,234 with the cents in grey; (C$1,234.50) when negative; +C$ with sign=True."""
+    if v is None or v == "":
+        return Markup("—")
+    d = Decimal(str(v)).quantize(Decimal("0.01"))
+    whole, cents = f"{abs(d):,.2f}".rsplit(".", 1)
+    body = f'C${whole}<span class="cents">.{cents}</span>'
+    if d < 0:
+        return Markup(f"({body})")
+    return Markup(("+" if sign and d > 0 else "") + body)
 
 
 def qty(v) -> str:
@@ -61,11 +76,11 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     if not browser:
         app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
-    tpl.env.filters.update(money=money, qty=qty)
+    tpl.env.filters.update(money=money, qty=qty, cad=cad)
     import hashlib
     static_version = hashlib.sha256(b"".join((HERE / "static" / f).read_bytes()
                                              for f in ("app.js", "app.css"))).hexdigest()[:10]
-    tpl.env.globals.update(KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser, STATIC_VERSION=static_version,
+    tpl.env.globals.update(icon=icons.icon, sparkline=icons.sparkline, EVENT_ICONS=icons.EVENT_ICONS, KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser, STATIC_VERSION=static_version,
                            missing_actions=services.missing_actions,
                            APP=version.info(), WHATS_NEW=version.whats_new(),
                            FEEDBACK_URL=version.feedback_url(version.info().get("version", "")))
@@ -93,7 +108,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                     has_data=bool(snap.txns), health=services.health(store, snap),
                     series=script_json(services.series(snap)), year_cards=year_cards,
                     imports=list(reversed(store.imports()))[:8], settings=snap.settings,
-                    usd=services.usd_view(snap, fx))
+                    usd=services.usd_view(snap, fx), this_year=date.today().year, YEAR_STATUSES=YEAR_STATUSES)
 
     @app.get("/transactions", response_class=HTMLResponse)
     def transactions(request: Request, year: int | None = None, symbol: str = "", kind: str = "",

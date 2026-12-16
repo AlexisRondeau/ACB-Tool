@@ -330,7 +330,7 @@ function vmwarePreview() {
   const usd = (v) => "US$" + v.toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   box.textContent = `${cs + ss} VMware shares disposed of for ${usd(proceeds)} (cash ${usd(cash)} + ${avgo.toFixed(3)} Broadcom `
     + `shares × ${usd(fmv)}). Broadcom shares received: ${avgo.toFixed(3)} (${(avgo * 10).toFixed(2)} after the 2024 split), `
-    + `ACB ${usd(avgo * fmv)}.` + (held && Math.abs(held - cs - ss) > 0.001 ? ` ⚠ Your VMware history shows ${held} shares.` : "");
+    + `ACB ${usd(avgo * fmv)}.` + (held && Math.abs(held - cs - ss) > 0.001 ? ` Note: your VMware history shows ${held} shares.` : "");
 }
 async function saveVmware(ev) {
   ev.preventDefault();
@@ -364,7 +364,7 @@ async function runWhatif(ev) {
       ${tile(`Est. tax (${esc(r.inclusion)} taxable × ${esc(r.marginal_rate)})`, r.tax)}
     </div>
     <p class="muted" style="font-size:12px">Tax year ${r.tax_year} (settlement date). A rough estimate: your real rate depends on your other income.</p>
-    ${r.notes.map((n) => `<div class="check"><span class="pill ${n.level}">${{ error: "⛔", warn: "⚠", info: "ℹ" }[n.level]}</span><div>${esc(n.text)}</div></div>`).join("")}`;
+    ${r.notes.map((n) => `<div class="check"><span class="pill ${n.level}">${{ error: "Fix", warn: "Review", info: "Note" }[n.level]}</span><div>${esc(n.text)}</div></div>`).join("")}`;
   out.hidden = false;
 }
 // Dates stored in UTC, shown in the viewer's own time zone.

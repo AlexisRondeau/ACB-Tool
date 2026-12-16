@@ -2,6 +2,15 @@
   {
     "date": "2026-12-16",
     "items": [
+      "Version 2.0 — a new look: a side menu (a compact top bar on phones), summary tiles on the dashboard (total ACB, this year's gain and estimated tax, data health), a small trend line per security, and a progress bar on each tax year.",
+      "Transactions are grouped by month, with an icon per kind of event, quick buttons to show only vests, sales, dividends and more, and a filter bar that stays in view as you scroll.",
+      "Clearer numbers: C$ amounts with the cents in grey, negative amounts in brackets as accountants write them, and figures that line up in columns. Problems are shown once, in one place, with plain icons instead of emoji.",
+      "Your data, calculations and exports are unchanged."
+    ]
+  },
+  {
+    "date": "2026-12-16",
+    "items": [
       "Same-day imports: a transaction dated today (or settling later) gets the latest Bank of Canada rate as an estimate until that day's rate is published (around 4:30 pm Eastern). It's flagged on the dashboard, the tax-year checklist, the ledger and the Excel export, and the real rate replaces it automatically.",
       "Documents page: explains that your files stay in your browser, even though the address of an opened file shows the site's name (github.io)."
     ]

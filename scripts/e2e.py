@@ -92,7 +92,7 @@ def browser_edition(p) -> None:
         watch_errors(pg, errors)
 
         def ready():
-            pg.wait_for_selector("header.topbar, .boot .err", timeout=300_000)
+            pg.wait_for_selector(".sidebar, .boot .err", timeout=300_000)
             err = pg.query_selector(".boot .err")
             if err:
                 raise AssertionError("app failed to start:\n" + err.inner_text())
@@ -107,13 +107,13 @@ def browser_edition(p) -> None:
         pg.wait_for_selector(".demo-banner", timeout=180_000)
         check(pg.is_visible("text=Realized gains by tax year"), "demo portfolio dashboard")
         pg.screenshot(path=str(OUT / "browser-2-demo.png"))
-        pg.click("header >> text=Transactions")
+        pg.click(".sidebar >> text=Transactions")
         pg.wait_for_selector("text=One line per real event")
         check(pg.url.endswith("#/transactions"), "navigation by link")
-        pg.click("header >> text=Documents")
+        pg.click(".sidebar >> text=Documents")
         pg.wait_for_selector("main h1:text-is('Documents')", timeout=30_000)
         check(pg.url.endswith("#/documents"), "Documents menu opens the page (no download)")
-        pg.click("header >> text=Transactions")
+        pg.click(".sidebar >> text=Transactions")
         pg.wait_for_selector("text=One line per real event")
         pg.select_option("form.filters select[name=year]", "2025")
         pg.click("form.filters >> text=Filter")
