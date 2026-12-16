@@ -465,3 +465,13 @@ def test_dashboard_holdings_table_tabs_and_past_holdings(client):
     assert 'data-tab="OLD"' not in html and "Past holdings (1): OLD" in html      # sold out: folded away
     assert html.count('class="tab-panel"') == 2
     assert "OLD" in c.get("/").text.split("Realized gains by tax year")[1]         # its gain still counts
+
+
+def test_vest_summary_colours_tax_and_kept_shares_and_hide_amounts_toggle(client):
+    from acb.web.app import summary_html
+    html = summary_html("230 shares vested at US$320.82 · 122 withheld for tax · 108 kept")
+    assert '<span class="sum-tax">122 withheld for tax</span>' in html and '<span class="sum-kept">108 kept</span>' in html
+    assert 'class="sum-tax">5 sold to cover on Jun 17' in summary_html("10 shares vested · 5 sold to cover on Jun 17 · 5 kept")
+    assert "&lt;b&gt;" in summary_html("<b> kept")             # still escaped
+    c, _ = client
+    assert 'privacy-toggle" aria-pressed="false"' in c.get("/").text

@@ -63,7 +63,7 @@
     <div class="hint">{{ (settings.inclusion_rate|float * 100)|round|int }}% inclusion at {{ (settings.marginal_rate|float * 100)|round(2) }}%</div></div>
   <a class="card tile" href="#health" style="color:inherit; text-decoration:none"><div class="label">Data health check</div>
     <div style="margin:9px 0 4px">{% if fixes %}{{ status("error", fixes|length ~ " to fix") }}{% elif todo %}{{ status("warn", todo|length ~ " to review") }}{% else %}{{ status("ok", "All clear") }}{% endif %}</div>
-    <div class="hint">{% if todo %}Details below{% else %}No missing history, no $0-cost shares, all exchange rates found, no pending imports.{% endif %}</div></a>
+    <div class="hint">{% if todo %}Details below{% else %}No missing history, no <span class="privacy-keep">$0</span>-cost shares, all exchange rates found, no pending imports.{% endif %}</div></a>
 </div>
 
 {% if health %}
