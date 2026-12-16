@@ -133,3 +133,4 @@ label.inline { display: inline-flex; flex-direction: row; gap: 6px; align-items:
 .tab[aria-selected="true"] { background: var(--surface); border-color: var(--border); color: var(--text); }
 #holdings-table tr.selected td { background: var(--info-bg); }
 .past-holdings summary { cursor: pointer; }
+button.link { background: none; border: 0; padding: 0 2px; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; }

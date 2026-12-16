@@ -292,6 +292,11 @@ async function acbRestore(file) {
   if (!r.ok) return toast(j.error || "Restore failed", true);
   toast(`Backup restored: ${j.transactions} transactions`); setTimeout(() => go("/"), 800);
 }
+async function saveDrip(ev) {
+  ev.preventDefault(); const f = ev.target;
+  await api("POST", `/api/drip/${encodeURIComponent(f.symbol.value)}`, { on: f.on.value === "on", from: f.from.value });
+  toast("DRIP setting saved"); reloadPage();
+}
 async function saveLock(ev) {
   ev.preventDefault(); const f = ev.target;
   await api("POST", "/api/locks", { symbol: f.symbol.value, until: f.until.value }); reloadPage();
@@ -436,7 +441,7 @@ document.addEventListener("click", async (ev) => {
   ev.preventDefault();
   if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
   b.disabled = true;
-  try { await api("POST", b.dataset.post, {}); toast("Done"); reloadPage(); } finally { b.disabled = false; }
+  try { await api("POST", b.dataset.post, b.dataset.body ? JSON.parse(b.dataset.body) : {}); toast("Done"); reloadPage(); } finally { b.disabled = false; }
 });
 let resizeTimer;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(initCharts, 200); });
