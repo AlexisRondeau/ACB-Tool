@@ -142,3 +142,5 @@ html.privacy-pending main { visibility: hidden; }
 html.privacy input[inputmode="decimal"], html.privacy input[type="number"], html.privacy textarea { filter: blur(6px); }
 html.privacy input[inputmode="decimal"]:focus, html.privacy input[type="number"]:focus { filter: none; }
 .privacy-toggle[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.privacy-only { display: none; }
+html.privacy .privacy-only { display: block; } html.privacy .ev-detail table { display: none; }
