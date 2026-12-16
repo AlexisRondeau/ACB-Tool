@@ -23,6 +23,35 @@
   <button class="primary">Save settings</button>
 </form>
 
+<h2 id="drip">Dividend reinvestment (DRIP)</h2>
+<p class="sub">For each security, whether your broker reinvests the dividends in more shares, and since when. Record each
+  time you turn it on or off: earlier periods are kept, so past years stay right. This doesn't change any calculation
+  (the reinvestments you import are what count); it lets the app flag a reinvestment that's missing or unexpected, and
+  warn you when a reinvested dividend would make a loss superficial.</p>
+<div class="tablewrap" style="max-width:720px"><table>
+  <tr><th>Security</th><th>Today</th><th>Changes</th></tr>
+  {% for r in drip_rows %}<tr><td><b>{{ r.symbol }}</b></td>
+    <td>{% if r.now is none %}<span class="muted">Not set</span>{% elif r.now %}<span class="pill ok">On</span>{% else %}<span class="pill">Off</span>{% endif %}</td>
+    <td>{% for c in r.changes %}<div>{{ "On" if c.on else "Off" }} from {{ c.from }}
+        <button type="button" class="link" title="Remove this change" aria-label="Remove {{ 'on' if c.on else 'off' }} from {{ c.from }}"
+          data-post="/api/drip/{{ r.symbol }}/replace" data-body="{{ {'changes': r.changes|rejectattr('from', 'equalto', c.from)|list}|tojson|forceescape }}"
+          data-confirm="Remove “{{ 'On' if c.on else 'Off' }} from {{ c.from }}” for {{ r.symbol }}?">remove</button></div>{% endfor %}
+      {% if r.history %}<div class="muted" style="font-size:12px; margin-top:4px">Your imported history shows:
+        {% for c in r.history %}{{ "on" if c.on else "off" }} from {{ c.from }}{{ ", " if not loop.last }}{% endfor %}
+        <button type="button" class="link" data-post="/api/drip/{{ r.symbol }}/replace" data-body="{{ {'changes': r.history}|tojson|forceescape }}"
+          {% if r.changes %}data-confirm="Replace the {{ r.symbol }} DRIP changes above with what your history shows?"{% endif %}>Use this</button></div>{% endif %}
+    </td></tr>
+  {% else %}<tr><td colspan="3" class="muted">No dividends yet. Add a security below if you've set up DRIP for it.</td></tr>{% endfor %}
+</table></div>
+<form class="row" onsubmit="saveDrip(event)" style="margin-top:8px; max-width:720px">
+  <select name="symbol" required aria-label="Security">{% for sym in drip_symbols %}<option>{{ sym }}</option>{% endfor %}</select>
+  <select name="on" aria-label="DRIP on or off"><option value="off">DRIP turned off</option><option value="on">DRIP turned on</option></select>
+  <label class="row" style="gap:6px">from <input name="from" type="date" value="{{ today }}" required></label>
+  <button>Record change</button></form>
+<p class="muted" style="font-size:12px; max-width:720px">Example: reinvested since 2021, stopped on June 10, 2024, restarted on
+  March 1, 2026: record “on from 2021-…”, “off from 2024-06-10” and “on from 2026-03-01”. Dividends paid in cash while
+  it's off are income only; reinvested ones also buy shares that add to your ACB.</p>
+
 <h2 id="backup">Backup</h2>
 <div class="card" style="max-width:720px">
   <p style="margin-top:0">One file with everything: transactions, documents, change log, settings.
