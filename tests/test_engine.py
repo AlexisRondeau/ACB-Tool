@@ -225,3 +225,12 @@ def test_snapshot_flags_provisional_transactions(tmp_path):
     # settlement-date rate: Monday's trade settles Tuesday, not published yet
     got = services.provisional_rates([t_old], fx, settlement=True)
     assert [(t.source, d) for t, d in got] == [("b", date(2026, 12, 15))]
+
+
+def test_transfers_and_splits_never_need_a_rate(tmp_path):
+    # Schwab deposits vested shares into the brokerage account a day later: no money moves, nothing to flag
+    from acb.web import services
+    fx = _boc(tmp_path, {"2026-12-15": "1.37"})
+    dep = Txn(date(2026, 12, 16), Kind.TRANSFER, "ACMX", qty=D(5), currency="USD", source="t")
+    spl = Txn(date(2026, 12, 16), Kind.SPLIT, "ACMX", qty=D(10), currency="USD", source="s")
+    assert services.provisional_rates([dep, spl], fx, settlement=False) == []
