@@ -243,3 +243,5 @@ html.privacy input[inputmode="decimal"]:focus, html.privacy input[type="number"]
 .side-nav .privacy-toggle:hover { background: var(--bg); color: var(--text); }
 .side-nav .privacy-toggle[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn); }
 @media (max-width: 860px) { .side-nav .privacy-toggle { padding: 8px; width: auto; } }
+.privacy-only { display: none; }
+html.privacy .privacy-only { display: block; } html.privacy .ev-detail table { display: none; }
