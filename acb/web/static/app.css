@@ -229,3 +229,4 @@ table.events td { vertical-align: middle; }
 .doc-link { display: inline-flex; padding: 4px; border-radius: 6px; color: var(--text-2); } .doc-link:hover { background: var(--bg); color: var(--accent); }
 .month-row:hover th { background: var(--bg); }
 @media (max-width: 860px) { .filterbar { position: static; } }
+button.link { background: none; border: 0; padding: 0 2px; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; }

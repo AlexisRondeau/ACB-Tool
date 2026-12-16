@@ -16,6 +16,8 @@
       {% elif a.action.startswith("import") %}<div>{{ a.filename }}{% if a.added is defined %} · {{ a.added|length }} added{% endif %}{% if a.proposed is defined %} · {{ a.proposed }} proposed{% endif %}</div>
       {% elif a.changed %}{% for k, v in a.changed.items() %}<div><b>{{ k }}</b>: {{ v[0] }} → {{ v[1] }}</div>{% endfor %}
       {% elif a.action == "year.update" %}<div>{{ a.year }}: {{ a.after.status }}{% if a.after.notes %} · {{ a.after.notes }}{% endif %}</div>
+      {% elif a.action == "drip.update" %}<div>{{ a.symbol }} DRIP: {% for c in a.before %}{{ "On" if c.on else "Off" }} from {{ c.from }}{{ " · " if not loop.last }}{% else %}not set{% endfor %}
+        → {% for c in a.after %}{{ "On" if c.on else "Off" }} from {{ c.from }}{{ " · " if not loop.last }}{% else %}not set{% endfor %}</div>
       {% elif a.action == "export" %}<div>{{ a.year }} · {{ a.format }}</div>
       {% else %}<div class="muted">{{ a|tojson }}</div>{% endif %}
     </td></tr>
