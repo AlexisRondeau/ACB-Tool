@@ -52,7 +52,8 @@
     <td class="n">{% set ds = {} %}{% for t in e.children %}{% for h, d in evdocs.get(t.source, {}).items() %}{% set _ = ds.update({h: d}) %}{% endfor %}{% endfor %}
       {% for h, d in ds.items() %}<a href="/documents/{{ h }}" target="_blank" title="{{ d.name }}" onclick="event.stopPropagation()" class="doc-link">{{ icon("file", 15, d.name) }}</a>{% else %}<span class="muted">—</span>{% endfor %}</td>
   </tr>
-  <tr hidden><td></td><td colspan="6" style="background:var(--bg)">
+  <tr hidden class="ev-detail"><td></td><td colspan="6" style="background:var(--bg)">
+    <div class="privacy-only muted">Broker rows are hidden while amounts are hidden.</div>
     <table style="font-size:12px">
       <tr><th>Date</th><th>Row</th><th>Account</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Fees</th><th class="n">Amount</th><th>Note</th><th></th></tr>
       {% for t in e.children %}<tr><td>{{ t.date }}</td><td>{{ t.kind.value }}</td><td>{{ t.account }}</td>
