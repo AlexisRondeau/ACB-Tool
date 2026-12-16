@@ -189,3 +189,39 @@ def test_schwab_withholding_reported_as_sale_at_fmv_is_not_a_missing_sale():
     assert fallbacks == [sold]                           # only the real sale that's missing is reported
     assert withheld.qty == 40 and "withheld for tax at FMV" in withheld.note
     assert sold.qty == 45
+
+
+def _boc(tmp_path, series):
+    from acb.fx import BankOfCanadaFx
+    fx = BankOfCanadaFx(tmp_path / "fx.json", offline=True)
+    fx._cache = {"USD": {k: str(v) for k, v in series.items()}}
+    return fx
+
+
+def test_fx_not_yet_published_is_provisional(tmp_path):
+    # Published through Mon Dec 14; a trade on Tue Dec 15 (rate due ~16:30 ET) uses Monday's rate as an estimate
+    fx = _boc(tmp_path, {"2026-12-11": "1.36", "2026-12-14": "1.37"})
+    assert fx.rate("USD", date(2026, 12, 15)) == D("1.37")
+    assert fx.is_provisional("USD", date(2026, 12, 15))
+    assert fx.is_provisional("USD", date(2026, 12, 16))      # future settlement date
+    assert not fx.is_provisional("USD", date(2026, 12, 14))
+    assert not fx.is_provisional("CAD", date(2026, 12, 15))
+
+
+def test_fx_weekend_followed_by_published_day_is_final(tmp_path):
+    fx = _boc(tmp_path, {"2026-12-11": "1.36", "2026-12-14": "1.37"})
+    assert fx.rate("USD", date(2026, 12, 12)) == D("1.36")   # Saturday -> Friday's rate, as CRA accepts
+    assert not fx.is_provisional("USD", date(2026, 12, 12))
+
+
+def test_snapshot_flags_provisional_transactions(tmp_path):
+    from acb.web import services
+    fx = _boc(tmp_path, {"2026-12-14": "1.37"})
+    t_new = Txn(date(2026, 12, 15), Kind.BUY, "ACMX", qty=D(1), price=D(10), currency="USD", source="a")
+    t_old = Txn(date(2026, 12, 14), Kind.BUY, "ACMX", qty=D(1), price=D(10), currency="USD", source="b")
+    t_fixed = Txn(date(2026, 12, 15), Kind.BUY, "ACMX", qty=D(1), price=D(10), currency="USD", fx=D("1.4"), source="c")
+    got = services.provisional_rates([t_new, t_old, t_fixed], fx, settlement=False)
+    assert [t.source for t, _ in got] == ["a"]
+    # settlement-date rate: Monday's trade settles Tuesday, not published yet
+    got = services.provisional_rates([t_old], fx, settlement=True)
+    assert [(t.source, d) for t, d in got] == [("b", date(2026, 12, 15))]
