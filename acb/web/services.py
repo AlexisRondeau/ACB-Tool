@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
 
+from .. import drip as drip_plan
 from ..engine import Options, SecurityResult, compute, fx_date, link_sell_to_cover
 from ..fx import BankOfCanadaFx, FxError
 from ..importers import splits
@@ -258,6 +259,29 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
                 "statement covering the merger, or record it on the VMware merger page.",
                 [{"label": "Record the merger", "href": "/vmware", "primary": True},
                  {"label": "Import files", "href": "/import"}])
+    plans = store.drip()
+    for sym, changes in sorted(plans.items()):
+        found = drip_plan.mismatches(snap.txns, sym, changes, date.today())
+        miss, extra = found["missing"], found["unexpected"]
+        if miss:
+            days = ", ".join(str(t.date) for t in miss[:5]) + (f" and {len(miss) - 5} more" if len(miss) > 5 else "")
+            add("warn", f"{sym}: {len(miss)} dividend(s) paid while DRIP was on, but not reinvested",
+                f"{days}. Your DRIP setting says these should have bought shares, but no reinvestment was imported, "
+                "so your share count and ACB may be too low. Import the statement that shows the reinvestment, or, "
+                f"if you had turned DRIP off by then, record that.",
+                [{"label": "Import files", "href": "/import"},
+                 {"label": f"DRIP was off from {miss[0].date}", "post": f"/api/drip/{sym}",
+                  "body": {"on": False, "from": miss[0].date.isoformat()}, "primary": True},
+                 {"label": "DRIP settings", "href": "/settings#drip"}])
+        if extra:
+            days = ", ".join(str(t.date) for t in extra[:5]) + (f" and {len(extra) - 5} more" if len(extra) > 5 else "")
+            add("warn", f"{sym}: {len(extra)} reinvested dividend(s) while DRIP was off",
+                f"{days}. Your DRIP setting says it was off, but your broker reinvested these dividends. If you "
+                "turned DRIP back on, record the date: the reinvestments are already counted either way.",
+                [{"label": f"DRIP was on from {extra[0].date}", "post": f"/api/drip/{sym}",
+                  "body": {"on": True, "from": extra[0].date.isoformat()}, "primary": True},
+                 {"label": "View them", "href": f"/transactions?view=rows&symbol={sym}&kind=DRIP"},
+                 {"label": "DRIP settings", "href": "/settings#drip"}])
     if snap.designation_effect:
         lines = "; ".join(f"{e['year']}: C${e['now']:,.0f} now, C${e['designated']:,.0f} with it"
                           for e in snap.designation_effect)
@@ -319,6 +343,16 @@ def checklist(store: Store, snap: Snapshot, year: int) -> list[dict]:
     if denied:
         add("info", f"{len(denied)} superficial loss(es) denied this year",
             f"Total {sum((d.denied_loss for _, d in denied), ZERO):,.2f} CAD added to the ACB of the shares kept.")
+    for sym, changes in sorted(store.drip().items()):
+        found = drip_plan.mismatches(snap.txns, sym, changes, date.today())
+        miss = [t for t in found["missing"] if t.date.year == year]
+        extra = [t for t in found["unexpected"] if t.date.year == year]
+        if miss:
+            add("warn", f"{sym}: {len(miss)} dividend(s) paid while DRIP was on, but not reinvested",
+                "Import the statement showing the reinvestment, or record when DRIP was turned off.", "/settings#drip")
+        if extra:
+            add("warn", f"{sym}: {len(extra)} reinvested dividend(s) while DRIP was off",
+                "Record when DRIP was turned back on.", "/settings#drip")
     linked = {src for doc in store.documents().values() for src in doc["links"]}
     year_txns = [t for t in snap.txns if t.date.year == year and t.kind not in (Kind.TRANSFER,)]
     undocumented = [t for t in year_txns if t.source not in linked]
@@ -410,6 +444,10 @@ def whatif(store: Store, fx, symbol: str, qty: Decimal, price: Decimal, currency
         elif nxt:
             notes.append(("info", f"Next vest/ESPP {'expected around' if not next_acq else 'on'} {nxt}: more than "
                                   "30 days away, so it doesn't affect this loss."))
+        if drip_plan.state_on(store.drip().get(symbol, []), today):
+            notes.append(("warn", f"DRIP is on for {symbol}: a dividend reinvested in the 30 days after this sale buys "
+                                  "shares and denies part of the loss (in proportion to the shares bought). To avoid "
+                                  "it, turn DRIP off at your broker before selling and record it in Settings."))
     else:
         notes.append(("info", "A gain isn't affected by the superficial-loss rule."))
     return {"symbol": symbol, "held": f"{held.normalize():f}", "proceeds": f"{d.proceeds:,.2f}",

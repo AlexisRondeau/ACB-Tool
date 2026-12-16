@@ -12,7 +12,8 @@
     "date": "2026-12-16",
     "items": [
       "Same-day imports: a transaction dated today (or settling later) gets the latest Bank of Canada rate as an estimate until that day's rate is published (around 4:30 pm Eastern). It's flagged on the dashboard, the tax-year checklist, the ledger and the Excel export, and the real rate replaces it automatically.",
-      "Documents page: explains that your files stay in your browser, even though the address of an opened file shows the site's name (github.io)."
+      "Documents page: explains that your files stay in your browser, even though the address of an opened file shows the site's name (github.io).",
+      "DRIP per security (Settings > Dividend reinvestment): record when you turned dividend reinvestment on or off, as many times as needed. The app suggests the dates from your imported history, flags a dividend that should have been reinvested but wasn't (or the reverse), and the what-if sale warns when DRIP is on and a reinvested dividend would make a loss superficial."
     ]
   },
   {

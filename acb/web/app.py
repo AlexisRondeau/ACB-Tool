@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
+from .. import drip as drip_plan
 from .. import journal
 from ..engine import fx_date, link_sell_to_cover
 from ..fx import BankOfCanadaFx, FxError
@@ -259,7 +260,20 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request):
-        return page(request, "settings.html", s=store.settings(), locks=store.locks())
+        txns = store.txns()
+        plans = store.drip()
+        payers = sorted({t.symbol for t in txns if t.kind in (Kind.DIVIDEND, Kind.DRIP)} | set(plans))
+        drip_rows = []
+        for sym in payers:
+            changes = plans.get(sym, [])
+            shown = drip_plan.infer(txns, sym)
+            found = drip_plan.mismatches(txns, sym, changes, date.today())
+            differs = not changes or found["missing"] or found["unexpected"]
+            drip_rows.append({"symbol": sym, "changes": changes, "now": drip_plan.state_on(changes, date.today()),
+                              "history": shown if differs and shown != changes else []})
+        symbols = sorted({t.symbol for t in txns})
+        return page(request, "settings.html", s=store.settings(), locks=store.locks(), drip_rows=drip_rows,
+                    drip_symbols=symbols, today=date.today().isoformat())
 
     # ---------------- files ----------------
     @app.get("/documents/{doc_hash}")
@@ -540,6 +554,23 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/settings/hide-47-3-hint")
     async def hide_47_3_hint():
         store.save_settings({"hide_47_3_hint": True})
+        return {"ok": True}
+
+    @app.post("/api/drip/{symbol}")
+    async def set_drip(symbol: str, request: Request):
+        b = await body(request)
+        start = str(b.get("from") or "")
+        guard(date.fromisoformat, start)
+        store.set_drip(symbol.upper(), bool(b.get("on")), start)
+        return {"ok": True}
+
+    @app.post("/api/drip/{symbol}/replace")
+    async def replace_drip(symbol: str, request: Request):
+        b = await body(request)
+        changes = b.get("changes") or []
+        for c in changes:
+            guard(date.fromisoformat, str(c.get("from", "")))
+        store.replace_drip(symbol.upper(), [{"from": c["from"], "on": bool(c.get("on"))} for c in changes])
         return {"ok": True}
 
     @app.post("/api/locks")

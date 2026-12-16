@@ -9,6 +9,7 @@ data/
   audit.jsonl          append-only log of every change (who/when/before/after)
   settings.toml        personal defaults
   years.json           per-tax-year status and notes
+  drip.json            per security: dates dividend reinvestment (DRIP) was turned on or off
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+from .. import drip as drip_plan
 from .. import journal
 from ..importers import PARSERS, acbca, schwab
 from ..importers import etrade, fidelity, pdf_text, td
@@ -493,6 +495,31 @@ class Store:
             locks.pop(symbol, None)
         self._write_json("locks.json", locks)
         self.log("lock.update", symbol=symbol, before=before, after=until)
+
+    # ---------- dividend reinvestment (DRIP) plans ----------
+    def drip(self) -> dict[str, list[dict]]:
+        return self._read_json("drip.json", {})
+
+    def set_drip(self, symbol: str, on: bool, start: str) -> None:
+        """Record that DRIP was turned on (or off) for SYMBOL from START. Earlier changes are kept."""
+        plans = self.drip()
+        before = plans.get(symbol, [])
+        after = drip_plan.normalize([c for c in before if c["from"] != start] + [{"from": start, "on": on}])
+        plans[symbol] = after
+        self._write_json("drip.json", plans)
+        self.log("drip.update", symbol=symbol, before=before, after=after)
+
+    def replace_drip(self, symbol: str, changes: list[dict]) -> None:
+        """Replace SYMBOL's whole plan (e.g. with what the history shows, or to remove one change)."""
+        plans = self.drip()
+        before = plans.get(symbol, [])
+        after = drip_plan.normalize(changes)
+        if after:
+            plans[symbol] = after
+        else:
+            plans.pop(symbol, None)
+        self._write_json("drip.json", plans)
+        self.log("drip.update", symbol=symbol, before=before, after=after)
 
     # ---------- backup / restore (whole data folder as one zip) ----------
     def backup_zip(self) -> bytes:
