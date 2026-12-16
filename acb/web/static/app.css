@@ -134,3 +134,11 @@ label.inline { display: inline-flex; flex-direction: row; gap: 6px; align-items:
 #holdings-table tr.selected td { background: var(--info-bg); }
 .past-holdings summary { cursor: pointer; }
 button.link { background: none; border: 0; padding: 0 2px; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; }
+/* vest summary: shares that went to tax (yellow) vs shares kept (green) */
+.sum-tax, .sum-kept { border-radius: 4px; padding: 0 5px; font-weight: 600; white-space: nowrap; }
+.sum-tax { background: var(--warn-bg); color: var(--warn); } .sum-kept { background: var(--ok-bg); color: var(--ok); }
+/* "Hide amounts" (privacy mode, for helping someone over your shoulder or on a call) */
+html.privacy-pending main { visibility: hidden; }
+html.privacy input[inputmode="decimal"], html.privacy input[type="number"], html.privacy textarea { filter: blur(6px); }
+html.privacy input[inputmode="decimal"]:focus, html.privacy input[type="number"]:focus { filter: none; }
+.privacy-toggle[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
