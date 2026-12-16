@@ -230,3 +230,16 @@ table.events td { vertical-align: middle; }
 .month-row:hover th { background: var(--bg); }
 @media (max-width: 860px) { .filterbar { position: static; } }
 button.link { background: none; border: 0; padding: 0 2px; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; }
+/* vest summary: shares that went to tax (yellow) vs shares kept (green) */
+.sum-tax, .sum-kept { border-radius: 4px; padding: 0 5px; font-weight: 600; white-space: nowrap; }
+.sum-tax { background: var(--warn-bg); color: var(--warn); } .sum-kept { background: var(--ok-bg); color: var(--ok); }
+/* "Hide amounts" (privacy mode, for helping someone over your shoulder or on a call) */
+html.privacy-pending main { visibility: hidden; }
+html.privacy input[inputmode="decimal"], html.privacy input[type="number"], html.privacy textarea { filter: blur(6px); }
+html.privacy input[inputmode="decimal"]:focus, html.privacy input[type="number"]:focus { filter: none; }
+.privacy-toggle[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.side-nav .privacy-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border: 0; border-radius: 8px;
+  background: none; color: var(--text-2); font: inherit; font-weight: 500; text-align: left; cursor: pointer; box-shadow: none; }
+.side-nav .privacy-toggle:hover { background: var(--bg); color: var(--text); }
+.side-nav .privacy-toggle[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn); }
+@media (max-width: 860px) { .side-nav .privacy-toggle { padding: 8px; width: auto; } }

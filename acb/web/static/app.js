@@ -445,3 +445,68 @@ document.addEventListener("click", async (ev) => {
 });
 let resizeTimer;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(initCharts, 200); });
+
+/* ---------------- "Hide amounts": masks numbers on screen (not dates), e.g. while helping a colleague ----------------
+   Only what's displayed changes; nothing is saved differently. Remembered in this browser until turned off. */
+(() => {
+  const MONTH = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?";
+  const RX = new RegExp([
+    "(\\d{4}-\\d{2}-\\d{2}(?:[T ]\\d{2}:\\d{2}(?::\\d{2})?)?)",            // ISO dates and times: keep
+    `(${MONTH} \\d{1,2}(?!\\d)(?:, \\d{4})?|\\b\\d{1,2} ${MONTH}(?: \\d{4})?)`,       // Dec 16, 2024 / 16 Dec 2024: keep
+    "((?<![\\d.,$])(?:19|20)\\d{2}(?![\\d.,])(?!\\s*(?:shares?|sh)\\b))",   // years (tax year 2025): keep
+    "(s\\.47\\(3\\)|T\\+\\d|\\d{1,2}:\\d{2}|\\b\\d+[- ]days?\\b|\\b\\d+(?:st|nd|rd|th)\\b"
+    + "|\\b\\d+ (?:broker rows?|events?|transactions?|imports?|documents?|files?|sales?|grants?|issues?)\\b)", // rules, times, counts: keep
+    "(\\d[\\d,]*(?:\\.\\d+)?)",                                              // everything else: amounts, shares, accounts
+  ].join("|"), "g");
+  const mask = (s) => s.replace(RX, (m, ...g) => (g[4] !== undefined ? "•••" : m));
+  const SKIP = "script, style, header, footer, nav, .sidebar, .demo-banner, .privacy-keep, input, textarea, select, option";
+  const originals = new Map();   // text node -> its real text
+  let on = false, observer = null;
+
+  function maskNode(n) {
+    if (n.nodeType !== 3 || !/\d/.test(n.data) || n.parentElement?.closest(SKIP)) return;
+    if (originals.has(n) && n.data === mask(originals.get(n))) return;   // already masked by us
+    const real = n.data, hidden = mask(real);
+    if (hidden !== real) { originals.set(n, real); n.data = hidden; }
+  }
+  function maskTree(root) {
+    if (root.nodeType === 3) return maskNode(root);
+    if (root.nodeType !== 1 || root.closest?.(SKIP)) return;
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) maskNode(n);
+  }
+  function apply() {
+    document.documentElement.classList.toggle("privacy", on);
+    for (const b of document.querySelectorAll(".privacy-toggle")) {
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.lastChild.textContent = on ? " Show amounts" : " Hide amounts";
+    }
+    if (on) {
+      maskTree(document.body);
+      if (!observer) {
+        observer = new MutationObserver((recs) => { for (const r of recs) r.type === "characterData" ? maskNode(r.target) : r.addedNodes.forEach(maskTree); });
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      }
+    } else {
+      observer?.disconnect(); observer = null;
+      for (const [n, real] of originals) if (n.isConnected) n.data = real;
+      originals.clear();
+    }
+    document.documentElement.classList.remove("privacy-pending");
+  }
+  window.acbPrivacy = (value) => {
+    on = value;
+    try { value ? localStorage.setItem("acb-privacy", "1") : localStorage.removeItem("acb-privacy"); } catch (e) {}
+    apply();
+  };
+  document.addEventListener("click", (ev) => {
+    if (ev.target.closest?.(".privacy-toggle")) window.acbPrivacy(!on);
+  });
+  const init = window.acbInit;
+  window.acbInit = () => {
+    init();
+    try { on = localStorage.getItem("acb-privacy") === "1"; } catch (e) { on = false; }
+    originals.clear();
+    apply();
+  };
+})();

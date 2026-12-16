@@ -6,6 +6,7 @@ public exchange rates. Uploads are sent as raw bytes (no multipart dependency ne
 from __future__ import annotations
 
 import json
+import re
 import mimetypes
 
 
@@ -21,7 +22,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from markupsafe import Markup
+from markupsafe import Markup, escape
 
 from .. import drip as drip_plan
 from .. import journal
@@ -65,6 +66,19 @@ def qty(v) -> str:
     return format(d.normalize(), "f") if d else "0"
 
 
+_TAX_PART = re.compile(r"withheld for tax$|sold to cover\b")
+_KEPT_PART = re.compile(r"\bkept$")
+
+
+def summary_html(text: str) -> Markup:
+    """An event summary with the vest parts coloured: shares that went to tax in yellow, shares kept in green."""
+    out = []
+    for part in str(text).split(" · "):
+        cls = "tax" if _TAX_PART.search(part) else "kept" if _KEPT_PART.search(part) else ""
+        out.append(f'<span class="sum-{cls}">{escape(part)}</span>' if cls else str(escape(part)))
+    return Markup(" · ".join(out))
+
+
 def create_app(data_dir: str | Path = "data", fx=None, password: str | None = None, browser: bool = False,
                allowed_hosts: set[str] | None = None) -> FastAPI:
     """browser=True: the browser-only edition (pages rendered by Pyodide, no server, no PDF engine)."""
@@ -77,7 +91,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     if not browser:
         app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
-    tpl.env.filters.update(money=money, qty=qty, cad=cad)
+    tpl.env.filters.update(money=money, qty=qty, cad=cad, summary=summary_html)
     import hashlib
     static_version = hashlib.sha256(b"".join((HERE / "static" / f).read_bytes()
                                              for f in ("app.js", "app.css"))).hexdigest()[:10]
