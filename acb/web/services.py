@@ -67,6 +67,9 @@ def snapshot(store: Store, fx: BankOfCanadaFx) -> Snapshot:
     return Snapshot(txns, results, fallbacks, s, errors, effect, provisional_rates(txns, fx, opt.fx_settlement))
 
 
+NO_MONEY = (Kind.TRANSFER, Kind.SPLIT)   # share movements only: no amount to convert, so no rate needed
+
+
 def provisional_rates(txns: list[Txn], fx, settlement: bool) -> list[tuple[Txn, date]]:
     """Transactions whose Bank of Canada rate isn't published yet (dated today, or settling later): they use the
     latest published rate until the real one comes out, then update by themselves."""
@@ -75,7 +78,7 @@ def provisional_rates(txns: list[Txn], fx, settlement: bool) -> list[tuple[Txn, 
         return []
     out = []
     for t in txns:
-        if t.currency != "CAD" and t.fx is None:
+        if t.currency != "CAD" and t.fx is None and t.kind not in NO_MONEY:
             d = fx_date(t, settlement)
             if check(t.currency, d):
                 out.append((t, d))
