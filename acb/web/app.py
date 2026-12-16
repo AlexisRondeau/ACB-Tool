@@ -227,9 +227,11 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         for d in store.documents().values():
             for s in d["links"]:
                 docs.setdefault(s, []).append(d)
-        rows = [(x, fx.rate_date(x.txn.currency, fx_date(x.txn, bool(store.settings()["fx_settlement"]))) if x.txn.currency != "CAD" and x.txn.fx is None else None)
+        settle = bool(store.settings()["fx_settlement"])
+        rows = [(x, fx.rate_date(x.txn.currency, fx_date(x.txn, settle)) if x.txn.currency != "CAD" and x.txn.fx is None else None)
                 for x in reversed(r.ledger)]
-        return page(request, "ledger.html", sym=symbol.upper(), r=r, rows=rows, docs=docs)
+        estimated = {t.source for t, _ in services.provisional_rates([x.txn for x in r.ledger], fx, settle)}
+        return page(request, "ledger.html", sym=symbol.upper(), r=r, rows=rows, docs=docs, estimated=estimated)
 
     @app.get("/documents", response_class=HTMLResponse)
     def documents_page(request: Request):

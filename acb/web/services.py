@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
 
-from ..engine import Options, SecurityResult, compute, link_sell_to_cover
+from ..engine import Options, SecurityResult, compute, fx_date, link_sell_to_cover
 from ..fx import BankOfCanadaFx, FxError
 from ..importers import splits
 from ..income import summarize as income_summary
@@ -25,6 +25,7 @@ class Snapshot:
     settings: dict
     errors: list[str] = field(default_factory=list)
     designation_effect: list[dict] = field(default_factory=list)   # per tax year, gains without vs with s.47(3)
+    provisional: list[tuple[Txn, date]] = field(default_factory=list)  # converted at an estimated rate (not published yet)
 
 
 def snapshot(store: Store, fx: BankOfCanadaFx) -> Snapshot:
@@ -63,7 +64,31 @@ def snapshot(store: Store, fx: BankOfCanadaFx) -> Snapshot:
             now, then = by_year(results), by_year(alt)
             effect = [{"year": y, "now": now[y], "designated": then[y]}
                       for y in sorted(set(now) | set(then), reverse=True) if alt and abs(now[y] - then[y]) >= 1]
-    return Snapshot(txns, results, fallbacks, s, errors, effect)
+    return Snapshot(txns, results, fallbacks, s, errors, effect, provisional_rates(txns, fx, opt.fx_settlement))
+
+
+def provisional_rates(txns: list[Txn], fx, settlement: bool) -> list[tuple[Txn, date]]:
+    """Transactions whose Bank of Canada rate isn't published yet (dated today, or settling later): they use the
+    latest published rate until the real one comes out, then update by themselves."""
+    check = getattr(fx, "is_provisional", None)
+    if check is None:
+        return []
+    out = []
+    for t in txns:
+        if t.currency != "CAD" and t.fx is None:
+            d = fx_date(t, settlement)
+            if check(t.currency, d):
+                out.append((t, d))
+    return out
+
+
+def provisional_detail(items: list[tuple[Txn, date]]) -> str:
+    shown = ", ".join(f"{t.date} {t.kind.value} {t.symbol}" + (f" (settles {d})" if d != t.date else "")
+                      for t, d in items[:5]) + (f" and {len(items) - 5} more" if len(items) > 5 else "")
+    return (f"{shown}. The Bank of Canada publishes each business day's rate around 4:30 pm Eastern, so these use "
+            "the latest published rate as an estimate for now. Nothing to do: the real rate replaces it automatically "
+            "the next time the app opens after it's published. Wait for it before sending the year to your "
+            "accountant, or enter the exact rate in the transaction's FX field if you have it.")
 
 
 def years_in(snap: Snapshot) -> list[int]:
@@ -240,6 +265,9 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
             [{"label": "Turn it on", "post": "/api/settings/designate-47-3", "primary": True},
              {"label": "Keep it off", "post": "/api/settings/hide-47-3-hint"},
              {"label": "Settings", "href": "/settings"}])
+    if snap.provisional:
+        add("warn", f"{len(snap.provisional)} transaction(s) use an estimated exchange rate",
+            provisional_detail(snap.provisional), [{"label": "View transactions", "href": "/transactions?view=rows"}])
     pend = store.pending_imports()
     if pend:
         add("warn", f"{len(pend)} import(s) waiting for review", ", ".join(p["filename"] for p in pend),
@@ -256,6 +284,10 @@ def checklist(store: Store, snap: Snapshot, year: int) -> list[dict]:
 
     for e in snap.errors:
         add("error", "Exchange rates unavailable", e)
+    prov = [(t, d) for t, d in snap.provisional if t.date.year == year]
+    if prov:
+        add("warn", f"{len(prov)} transaction(s) use an estimated exchange rate", provisional_detail(prov),
+            "/transactions?year=%d&view=rows" % year)
     pend = store.pending_imports()
     if pend:
         add("warn", f"{len(pend)} import(s) waiting for review", ", ".join(p["filename"] for p in pend), "/import")

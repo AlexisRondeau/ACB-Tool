@@ -2,11 +2,16 @@
 
 CRA accepts the Bank of Canada rate for the transaction day. On weekends/holidays
 (no published rate) we use the most recent prior business day's rate.
+
+The Bank publishes each business day's rate around 16:30 Eastern. A transaction dated today (or a settlement
+date still in the future) has no rate yet: it gets the latest published rate as a *provisional* estimate,
+flagged by `is_provisional`, and the real rate replaces it automatically once published.
 """
 from __future__ import annotations
 
 import json
 import sys
+import time
 import urllib.request
 from datetime import date, timedelta
 from decimal import Decimal
@@ -15,6 +20,7 @@ from pathlib import Path
 VALET_URL = "https://www.bankofcanada.ca/valet/observations/FX{cur}CAD/json?start_date={start}&end_date={end}"
 FIRST_DAILY_SERIES_DATE = date(2017, 1, 3)  # earlier years need the legacy noon-rate series
 LOOKBACK_DAYS = 10
+RECHECK_SECONDS = 15 * 60  # how often to look again for a rate that isn't published yet
 
 
 class FxError(RuntimeError):
@@ -46,13 +52,16 @@ class FixedFx(FxProvider):
     def rate_date(self, currency: str, d: date) -> date | None:
         return None if currency == "CAD" else d
 
+    def is_provisional(self, currency: str, d: date) -> bool:
+        return False
+
 
 class BankOfCanadaFx(FxProvider):
     def __init__(self, cache_path: Path | str, offline: bool = False):
         self.cache_path = Path(cache_path)
         self.offline = offline
         self._cache: dict[str, dict[str, str]] = {}
-        self._checked: set[tuple[str, date]] = set()  # dates confirmed to have no rate (weekends/holidays)
+        self._checked: dict[tuple[str, date], float] = {}  # dates looked up with no rate found -> when
         if self.cache_path.exists():
             self._cache = json.loads(self.cache_path.read_text())
 
@@ -67,10 +76,12 @@ class BankOfCanadaFx(FxProvider):
         if d < FIRST_DAILY_SERIES_DATE:
             raise FxError(f"No Bank of Canada daily rate before 2017 ({d}); enter the rate manually in the fx column.")
         # Only fall back to a prior business day once we know the exact date has no published rate.
-        if d.isoformat() not in self._cache.get(currency, {}) and not self.offline \
-                and (currency, d) not in self._checked:
-            self._fetch(currency, d - timedelta(days=LOOKBACK_DAYS), d)
-            self._checked.add((currency, d))
+        # A past weekend/holiday is checked once; a date not yet published is checked again every few minutes.
+        if d.isoformat() not in self._cache.get(currency, {}) and not self.offline:
+            last = self._checked.get((currency, d))
+            if last is None or (self.is_provisional(currency, d) and time.monotonic() - last > RECHECK_SECONDS):
+                self._fetch(currency, d - timedelta(days=LOOKBACK_DAYS), d)
+                self._checked[(currency, d)] = time.monotonic()
         found = self._lookup(currency, d)
         if found is None:
             raise FxError(f"No {currency}/CAD rate available on or before {d}.")
@@ -95,6 +106,15 @@ class BankOfCanadaFx(FxProvider):
         self.rate(currency, d)
         found = self._lookup_dated(currency, d)
         return found[0] if found else None
+
+    def is_provisional(self, currency: str, d: date) -> bool:
+        """True when the Bank of Canada has published no rate for `d` or any later day yet (today before ~16:30
+        Eastern, or a future settlement date): the rate used is an estimate that will change. A weekend or
+        holiday followed by a published business day is final (prior-day rate, as CRA accepts)."""
+        if currency == "CAD":
+            return False
+        series = self._cache.get(currency, {})
+        return not any(k >= d.isoformat() for k in series)
 
     def _fetch(self, currency: str, start: date, end: date) -> None:
         url = VALET_URL.format(cur=currency, start=start.isoformat(), end=end.isoformat())

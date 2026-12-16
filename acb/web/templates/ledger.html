@@ -19,7 +19,7 @@
     <td class="n">{{ x.shares_change|qty }}</td>
     <td class="n">{{ (t.price if t.price else t.amount)|money }} {{ t.currency }}</td>
     <td class="n">{{ "%.4f"|format(x.fx) }}</td>
-    <td style="font-size:12px">{% if t.currency == "CAD" %}—{% elif t.fx is not none %}override{% else %}{{ fxd or "" }}{% if fxd and fxd != t.date %} <span class="pill gray" title="No rate published on {{ t.date }} (weekend/holiday)">prior day</span>{% endif %}{% endif %}</td>
+    <td style="font-size:12px">{% if t.currency == "CAD" %}—{% elif t.fx is not none %}override{% else %}{{ fxd or "" }}{% if t.source in estimated %} <span class="pill warn" title="The Bank of Canada hasn't published this day's rate yet (it does around 4:30 pm Eastern). The latest published rate is used as an estimate until then, and updates by itself.">estimate</span>{% elif fxd and fxd != t.date %} <span class="pill gray" title="No rate published on {{ t.date }} (weekend/holiday)">prior day</span>{% endif %}{% endif %}</td>
     <td class="n">{{ x.acb_change|money }}</td><td class="n">{{ x.shares_after|qty }}</td><td class="n">{{ x.acb_after|money }}</td>
     <td class="n">{{ x.acb_per_share|money }}</td><td class="n {{ 'neg' if x.gain is not none and x.gain < 0 }}">{{ x.gain|money if x.gain is not none else "" }}</td>
     <td style="font-size:12px; max-width:320px">{{ x.note }}{% if x.note and t.note %} · {% endif %}<span class="muted">{{ t.note }}</span></td>

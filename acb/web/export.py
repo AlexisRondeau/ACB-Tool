@@ -137,6 +137,7 @@ def excel(store: Store, fx, year: int) -> bytes:
            money_cols=(5, 6, 7, 8, 9, 10), widths={13: 60})
 
     led = []
+    estimated = {t.source for t, _ in snap.provisional}
     for sym, r in snap.results.items():
         for x in r.ledger:
             if x.txn.date.year > year:
@@ -144,7 +145,7 @@ def excel(store: Store, fx, year: int) -> bytes:
             t = x.txn
             fxd = fx.rate_date(t.currency, fx_date(t, bool(snap.settings["fx_settlement"]))) if t.currency != "CAD" and t.fx is None else None
             led.append([sym, t.date, t.kind.value, t.account, x.shares_change, t.price or t.amount or None, t.currency,
-                        x.fx, fxd or ("override" if t.fx is not None and t.currency != "CAD" else ""), x.acb_change,
+                        x.fx, f"{fxd} (estimate: rate not published yet)" if t.source in estimated else fxd or ("override" if t.fx is not None and t.currency != "CAD" else ""), x.acb_change,
                         x.shares_after, x.acb_after, x.acb_per_share, x.gain, x.note, t.note, t.source,
                         "; ".join(docs.get(t.source, []))])
     _sheet(wb, "ACB ledger (all years)",
