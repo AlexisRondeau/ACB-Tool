@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_ui.html" import status %}
 {% block content %}
 <h1>VMware → Broadcom merger (Nov 22, 2023)</h1>
 <p class="sub">If you held VMware shares when Broadcom bought VMware, part of them were paid in cash (US${{ cash_ps }} a share)
@@ -9,7 +10,7 @@
 {% if done %}<div class="hint-box backup-warn">The merger is already recorded (VMware sale on {{ close }}). To change it,
   edit its rows on the <a href="/transactions?view=rows&symbol=VMW">Transactions page</a>.</div>{% endif %}
 
-{% set ok = '<span class="pill ok">✓</span>' %}{% set todo = '<span class="pill gray">to do</span>' %}
+{% set ok = '<span class="pill ok">' ~ icon("check") ~ 'Done</span>' %}{% set todo = '<span class="pill gray">to do</span>' %}
 <div class="card vm-steps" id="vmware-steps" style="max-width:820px; margin-bottom:12px">
   <b style="font-size:16px">Starting from scratch: 6 steps</b>
   <p class="muted" style="margin:4px 0 8px">No ledger needed: everything comes from files you can download from E*TRADE,
@@ -46,14 +47,14 @@
     <li><b>Check and save</b>: on the <a href="/">dashboard</a>, the <b>Holdings check</b> should match the shares your
       brokers show today. Then download a backup (Settings).</li>
   </ol>
-  <div class="hint-box" style="margin:8px 0 0">💡 <b>VMware special dividends</b> (not in the E*TRADE files, and they don't
+  <div class="hint-box" style="margin:8px 0 0">{{ icon("tip") }} <b>VMware special dividends</b> (not in the E*TRADE files, and they don't
     change your ACB):
     <ul style="margin:4px 0 0; padding-left:18px">{% for d in dividends %}
       <li>{{ d.paid.strftime("%b %-d, %Y") }}: US${{ d.per_share }} a share{% if has_history %}: you held
         <b>{{ d.held|qty }}</b> share{{ "s" if d.held != 1 }} on the record date ({{ d.record }}){% if d.held %}, about
         <b>US${{ "{:,.2f}".format(d.held * d.per_share) }}</b>{% endif %}{% endif %}. The US called {{ d.us_roc }} of it a
         “return of capital”; in Canada the whole amount is normally foreign dividend income, reported in that year.
-        {% if d.added %}<span class="pill ok">✓ in your records</span>{% endif %}</li>{% endfor %}
+        {% if d.added %}{{ status("ok", "in your records") }}{% endif %}</li>{% endfor %}
     </ul>
     It's income, not a sale. Confirm the treatment with your accountant.
     {% set to_add = dividends|selectattr("held")|rejectattr("added")|list %}

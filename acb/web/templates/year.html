@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_actions.html" import actions %}
+{% from "_ui.html" import status %}
 {% block content %}
 <div class="row"><h1>Tax year {{ year }}</h1><span class="spacer"></span>
   <a class="btn" href="/export/{{ year }}.pdf">PDF summary</a>
@@ -18,7 +19,7 @@
 <div class="grid g2" style="margin-top:12px">
   <div class="card"><b>Checklist before sending to your accountant</b>
     {% for i in items %}<div class="check">
-      <span class="pill {{ i.level }}">{{ {"error": "⛔ Fix", "warn": "⚠ Review", "info": "ℹ Note", "ok": "✓ OK"}[i.level] }}</span>
+      {{ status(i.level, {"error": "Fix", "warn": "Review", "info": "Note", "ok": "OK"}[i.level]) }}
       <div><div class="t">{% if i.link %}<a href="{{ i.link }}">{{ i.title }}</a>{% else %}{{ i.title }}{% endif %}</div>
         {% if i.detail %}<div class="d">{{ i.detail }}</div>{% endif %}{{ actions(i.actions) }}</div></div>{% endfor %}
   </div>
@@ -41,7 +42,7 @@
     <td class="n {{ 'neg' if d.gain < 0 }}"><b>{{ d.gain|money }}</b></td>
     <td>{% if d.designated_47_3 %}<span class="pill info" title="Sell-to-cover shares, designated under s.47(3)">Sell-to-cover · s.47(3)</span>{% elif d.eligible_47_3 %}<span class="pill gray" title="Within 30 days of a vest/ESPP">≤30d of vest</span>{% endif %}
       {% if d.kind == "ROC_EXCESS" %}<span class="pill warn">ROC excess</span>{% endif %}
-      {% for w in d.warnings %}<span class="pill warn" title="{{ w }}">⚠</span>{% endfor %}</td></tr>
+      {% for w in d.warnings %}<span class="pill warn" title="{{ w }}">{{ icon("alert", 13, w) }}</span>{% endfor %}</td></tr>
   {% else %}<tr><td colspan="11" class="muted">No sales settled in {{ year }}.</td></tr>{% endfor %}
   {% if g %}<tr class="total"><td colspan="3">Total</td><td class="n">{{ g.shares|qty }}{% if g.shares_by|length > 1 %}{% for sym, n in g.shares_by|dictsort %}<div class="muted" style="font-weight:400; font-size:12px">{{ sym }} {{ n|qty }}</div>{% endfor %}{% endif %}</td><td class="n">{{ g.proceeds|money }}</td><td class="n">{{ g.acb|money }}</td>
     <td class="n">{{ g.outlays|money }}</td><td></td><td class="n">{{ g.denied|money }}</td><td class="n">{{ g.gain|money }}</td><td></td></tr>{% endif %}

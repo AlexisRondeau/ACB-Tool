@@ -187,7 +187,7 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
     def add(level, title, detail, actions=()):
         out.append({"level": level, "title": title, "detail": detail, "actions": list(actions)})
 
-    for e in snap.errors:
+    for e in dict.fromkeys(snap.errors):     # the same download error can be reported twice
         add("error", "Exchange rates unavailable", e + " Check your internet connection, or enter the rate in the "
             "transaction's FX field.", [{"label": "View transactions", "href": "/transactions?view=rows"}])
     for sym, r in snap.results.items():
@@ -285,7 +285,7 @@ def checklist(store: Store, snap: Snapshot, year: int) -> list[dict]:
     def add(level, title, detail="", link="", actions=()):
         items.append({"level": level, "title": title, "detail": detail, "link": link, "actions": list(actions)})
 
-    for e in snap.errors:
+    for e in dict.fromkeys(snap.errors):     # the same download error can be reported twice
         add("error", "Exchange rates unavailable", e)
     prov = [(t, d) for t, d in snap.provisional if t.date.year == year]
     if prov:

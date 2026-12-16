@@ -5,36 +5,44 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% if demo %}[DEMO] {% endif %}{% block title %}ACB Tracker{% endblock %}</title>
   <link rel="stylesheet" href="/static/app.css?v={{ STATIC_VERSION }}">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232a78d6'/%3E%3Cpath d='M7 23l6-7 4 4 8-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2313233a'/%3E%3Cpath d='M7 23l6-7 4 4 8-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 </head>
 <body>
 {% if demo %}<div class="demo-banner">DEMO MODE · fictional companies and numbers, safe to present · your real data is not loaded
   {% if BROWSER %}<button class="small" onclick="acbSetMode('mine')" style="margin-left:10px">Leave demo</button>{% endif %}</div>{% endif %}
-<header class="topbar">
-  <a class="brand" href="/">ACB Tracker</a>
-  <a class="vtag" href="/settings#about" title="Version {{ APP.version }}{% if APP.updated %} · updated {{ APP.updated }}{% endif %} · see what's new"{% if APP.updated %} data-updated="{{ APP.updated }}"{% endif %}>v{{ APP.version.split("-")[0] }}</a>
-  <nav>
-    <a href="/">Dashboard</a>
-    <a href="/transactions">Transactions</a>
-    <a href="/import">Import{% if pending %} <span class="badge">{{ pending }}</span>{% endif %}</a>
-    <a href="/documents">Documents</a>
+{% set here = request.url.path %}
+{% macro nav(href, label, ic, match=None) %}<a href="{{ href }}"{% if (match or href) == here or (href != "/" and here.startswith(match or href)) %} aria-current="page"{% endif %}>{{ icon(ic, 18) }}<span class="lbl">{{ label }}</span>{{ caller() if caller }}</a>{% endmacro %}
+<div class="shell">
+<aside class="sidebar" aria-label="Main menu">
+  <a class="brand" href="/"><span class="logo">{{ icon("trend", 18) }}</span>
+    <span>ACB Tracker<small><span class="vtag" title="Version {{ APP.version }}{% if APP.updated %} · updated {{ APP.updated }}{% endif %} · see what's new"{% if APP.updated %} data-updated="{{ APP.updated }}"{% endif %}>v{{ APP.version.split("-")[0] }}</span></small></span></a>
+  <nav class="side-nav">
+    {{ nav("/", "Dashboard", "dashboard") }}
+    {{ nav("/transactions", "Transactions", "list") }}
+    {% call nav("/import", "Import", "import") %}{% if pending %} <span class="badge">{{ pending }}</span>{% endif %}{% endcall %}
+    {{ nav("/documents", "Documents", "file") }}
   </nav>
-  <nav class="nav-right">
-    <a href="/history">Change log</a>
-    <a href="/settings">Settings</a>
-    {% if FEEDBACK_URL %}<a class="btn small" href="{{ FEEDBACK_URL }}" target="_blank" rel="noopener noreferrer"
-       title="Ideas, problems, questions: opens a short form (please don't include amounts or personal details)">💬 Feedback</a>{% endif %}
+  <nav class="side-nav side-bottom">
+    {{ nav("/history", "Change log", "history") }}
+    {{ nav("/settings", "Settings", "settings") }}
+    {% if FEEDBACK_URL %}<a href="{{ FEEDBACK_URL }}" target="_blank" rel="noopener noreferrer"
+       title="Ideas, problems, questions: opens a short form (please don't include amounts or personal details)">{{ icon("chat", 18) }}<span class="lbl">Feedback</span></a>{% endif %}
+    <div class="privacy-note"><b>{{ icon("lock", 14) }}{% if BROWSER %}Stored in this browser{% else %}Stored on this computer{% endif %}</b>
+      {% if BROWSER %}Never uploaded. Keep a backup.{% else %}In your data folder, never uploaded.{% endif %}</div>
   </nav>
-</header>
+</aside>
+<div class="content">
 {% set wn = WHATS_NEW[0] if WHATS_NEW else None %}
 <main>
 {% if wn %}<div id="whatsnew" class="whatsnew" hidden data-notes="{{ wn.date }}-{{ wn['items']|length }}">
-  <div class="row"><b>✨ Updated: what's new ({{ wn.date }})</b><span class="spacer"></span>
+  <div class="row"><b style="display:flex;align-items:center;gap:6px">{{ icon("sparkle") }}Updated: what's new ({{ wn.date }})</b><span class="spacer"></span>
     <a href="/settings#about">All changes</a><button class="small" id="whatsnew-close">Got it</button></div>
   <ul>{% for i in wn["items"] %}<li>{{ i }}</li>{% endfor %}</ul></div>{% endif %}
 {% block content %}{% endblock %}
 </main>
-<footer class="muted">{% if BROWSER %}Runs in your browser · your data never leaves this device · keep a backup (Settings){% else %}Runs locally · data stays in your <code>data/</code> folder{% endif %} · not tax advice: review with your accountant<br><span class="version">Version {{ APP.version }}{% if APP.updated %} · updated <time class="local-time" datetime="{{ APP.updated }}">{{ APP.updated[:16].replace("T", " ") }} UTC</time>{% endif %} · <a href="/settings#about">What's new</a></span><br><a class="support" href="https://buymeacoffee.com/alexisrondeau" target="_blank" rel="noopener noreferrer">☕ Find this useful? Buy me a coffee</a></footer>
+<footer class="muted">{% if BROWSER %}Runs in your browser · your data never leaves this device · keep a backup (Settings){% else %}Runs locally · data stays in your <code>data/</code> folder{% endif %} · not tax advice: review with your accountant<br><span class="version">Version {{ APP.version }}{% if APP.updated %} · updated <time class="local-time" datetime="{{ APP.updated }}">{{ APP.updated[:16].replace("T", " ") }} UTC</time>{% endif %} · <a href="/settings#about">What's new</a></span><br><a class="support" href="https://buymeacoffee.com/alexisrondeau" target="_blank" rel="noopener noreferrer">{{ icon("coffee", 14) }} Find this useful? Buy me a coffee</a></footer>
+</div>
+</div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/static/app.js?v={{ STATIC_VERSION }}"></script>
 {% block scripts %}{% endblock %}

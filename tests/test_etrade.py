@@ -199,6 +199,6 @@ def test_vmware_dividend_button_adds_income_once_without_changing_acb(tmp_path):
     assert c.post("/api/vmware-dividends").json()["added"] == 1          # 2021 only: no shares in 2018
     assert c.post("/api/vmware-dividends").json()["added"] == 0          # never twice
     html = c.get("/vmware").text
-    assert "✓ in your records" in html and "to my records" not in html
+    assert "</svg>in your records" in html and "to my records" not in html
     rows = c.get("/transactions?view=rows&symbol=VMW").text
     assert "2,740.00" in rows or "2740.00" in rows

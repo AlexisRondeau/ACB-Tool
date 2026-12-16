@@ -1,0 +1,3 @@
+{# Shared bits of the 2.0 look. #}
+{% macro status(level, text) %}<span class="pill {{ level }}">{{ icon({"error": "error", "warn": "alert", "info": "tip", "ok": "check"}.get(level, "alert")) }}{{ text }}</span>{% endmacro %}
+{% macro badge(sym, i=0) %}<span class="sym-badge c{{ i % 4 }}">{{ sym[:4] }}</span>{% endmacro %}

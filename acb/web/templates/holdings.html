@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_ui.html" import status %}
 {% block content %}
 <h1>{{ rec.symbol }}: check your share count</h1>
 <p class="sub">Compare the app's total with what your broker shows today. If they differ, a file or transaction is
@@ -12,8 +13,8 @@
 
 {% if rec.diff is not none %}
 <div class="card" style="margin-bottom:12px; border-color:{{ 'var(--ok)' if rec.diff == 0 else 'var(--warn)' }}">
-  {% if rec.diff == 0 %}<span class="pill ok">✓ Match</span> The app and your broker agree: {{ rec.total|qty }} shares.
-  {% else %}<span class="pill warn">⚠ Difference: {{ rec.diff|qty }}</span>
+  {% if rec.diff == 0 %}{{ status("ok", "Match") }} The app and your broker agree: {{ rec.total|qty }} shares.
+  {% else %}{{ status("warn", "Difference: " ~ rec.diff|qty) }}
     Broker {{ rec.broker|qty }} − app {{ rec.total|qty }}.
     {% for h in rec.hints %}<p style="margin:6px 0 0">{{ h }}</p>{% endfor %}{% endif %}
 </div>{% endif %}

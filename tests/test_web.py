@@ -329,7 +329,7 @@ def test_holdings_check_explains_the_share_count(client):
     assert "RSU vests" in html and "Sold to cover tax at vest" in html and "ESPP purchases" in html
     assert "Moves between your accounts" in html and "Not counted" in html
     # fixture: vests 10 + 4 (6 withheld), 6 sold to cover, ESPP 5, one own sale of 6 = 9 shares
-    assert "✓ Match" in c.get("/holdings/ACME?broker=9").text
+    assert "</svg>Match" in c.get("/holdings/ACME?broker=9").text
     assert "Difference: -2" in c.get("/holdings/ACME?broker=7").text
     assert c.get("/holdings/NOPE").status_code == 404
     imp = c.get("/import").text
@@ -379,7 +379,7 @@ def test_documents_page_is_a_page_and_feedback_button_needs_a_form_link(client, 
     bridge = (Path(__file__).parents[1] / "web" / "bridge.js").read_text()
     assert r"/^\/(export|documents\/|backup)/" in bridge          # /documents itself isn't a download
     home = c.get("/").text
-    assert "💬 Feedback" in home and 'href="https://forms.gle/' in home and 'target="_blank"' in home
+    assert ">Feedback</span></a>" in home and 'href="https://forms.gle/' in home and 'target="_blank"' in home
     from acb import version
     monkeypatch.setattr(version, "HERE", data.parent)
     (data.parent / "web").mkdir(exist_ok=True)

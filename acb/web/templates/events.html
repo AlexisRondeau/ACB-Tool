@@ -1,41 +1,56 @@
 {% extends "base.html" %}
 {% block content %}
 {% include "_backup_warn.html" %}
-<div class="row"><h1>Transactions</h1><span class="spacer"></span>
-  <a class="btn" href="/compare">Compare with AdjustedCostBase.ca</a>
-  <button class="primary" onclick="openTxn()">+ Add transaction</button></div>
-<p class="sub">One line per real event. Click a line to see the broker rows behind it.
-  <a href="/transactions?view=rows">Show all raw broker rows instead</a></p>
+{% from "_ui.html" import status %}
+{% set COMMON = [("vest", "RSU vests"), ("espp", "ESPP"), ("sale", "Sales"), ("buy", "Purchases"), ("dividend", "Dividends"), ("drip", "DRIP")] %}
+{% set RARE = [("transfer","Transfers"),("opening","Opening balances"),("split","Splits"),("roc","Return of capital"),("rcgd","Reinvested distributions")] %}
+{% set TONE = {"vest": "info", "espp": "ok", "buy": "ok", "drip": "ok", "sale": "error", "dividend": "violet"} %}
+{% macro chip(k, label) %}{% set qs = {"year": f.year or "", "symbol": f.symbol, "q": f.q, "stc": f.stc or "", "transfers": f.transfers or "", "ev": k} %}<a class="chip{{ ' on' if (f.ev or '') == k }}" href="/transactions?{{ qs|urlencode }}"{% if (f.ev or '') == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endmacro %}
+<div class="page-head">
+  <div><h1>Transactions</h1>
+    <p class="sub">{{ evs|length }} event{{ "s" if evs|length != 1 }} · one line per real event, click a line to see the broker rows behind it ·
+      <a href="/transactions?view=rows">show raw broker rows</a></p></div>
+  <div class="row"><a class="btn" href="/compare">Compare with AdjustedCostBase.ca</a>
+    <button class="primary" onclick="openTxn()">{{ icon("plus") }}Add transaction</button></div>
+</div>
 
-<form class="filters" method="get">
-  <select name="year"><option value="">All years</option>{% for y in years %}<option {{ "selected" if f.year == y }}>{{ y }}</option>{% endfor %}</select>
-  <select name="symbol"><option value="">All securities</option>{% for s in symbols %}<option {{ "selected" if f.symbol == s }}>{{ s }}</option>{% endfor %}</select>
-  <select name="ev"><option value="">All events</option>
-    {% for k, label in [("vest","RSU vests"),("espp","ESPP purchases"),("sale","Sales"),("buy","Purchases"),("dividend","Dividends"),("drip","DRIP"),("transfer","Transfers"),("opening","Opening balances"),("split","Splits"),("roc","Return of capital"),("rcgd","Reinvested distributions")] %}
-    <option value="{{ k }}" {{ "selected" if f.ev == k }}>{{ label }}</option>{% endfor %}</select>
-  <label><input type="checkbox" name="stc" value="1" {{ "checked" if f.stc }}> Sell-to-cover vests only</label>
-  <label title="Moves between your own accounts don't change your ACB"><input type="checkbox" name="transfers" value="1" {{ "checked" if f.transfers }}> Show transfers between my accounts</label>
-  <input name="q" value="{{ f.q }}" placeholder="Search">
-  <button>Filter</button> <a href="/transactions">Reset</a>
-  <span class="spacer"></span><span class="muted">{{ evs|length }} events</span>
+<form class="filterbar" method="get">
+  <label class="search">{{ icon("search", 16) }}<input name="q" value="{{ f.q }}" placeholder="Search symbol, note, amount…" aria-label="Search transactions"></label>
+  <div class="chips" role="group" aria-label="Event type">{{ chip("", "All") }}{% for k, label in COMMON %}{{ chip(k, label) }}{% endfor %}</div>
+  <div class="row">
+    <select name="ev" onchange="this.form.requestSubmit()" aria-label="Other event types"><option value="">More types…</option>
+      {% for k, label in COMMON if f.ev == k %}<option value="{{ k }}" selected hidden>{{ label }}</option>{% endfor %}
+      {% for k, label in RARE %}<option value="{{ k }}" {{ "selected" if f.ev == k }}>{{ label }}</option>{% endfor %}</select>
+    <select name="year" onchange="this.form.requestSubmit()" aria-label="Year"><option value="">All years</option>{% for y in years %}<option {{ "selected" if f.year == y }}>{{ y }}</option>{% endfor %}</select>
+    <select name="symbol" onchange="this.form.requestSubmit()" aria-label="Security"><option value="">All securities</option>{% for s in symbols %}<option {{ "selected" if f.symbol == s }}>{{ s }}</option>{% endfor %}</select>
+  </div>
+  <div class="row filter-opts">
+    <label class="inline"><input type="checkbox" name="stc" value="1" {{ "checked" if f.stc }} onchange="this.form.requestSubmit()"> Sell-to-cover vests only</label>
+    <label class="inline" title="Moves between your own accounts don't change your ACB"><input type="checkbox" name="transfers" value="1" {{ "checked" if f.transfers }} onchange="this.form.requestSubmit()"> Show transfers between my accounts</label>
+    <button class="small">Filter</button> <a href="/transactions" style="font-size:13px">Reset</a>
+  </div>
 </form>
 
 <div class="tablewrap"><table class="events">
-  <tr><th>Date</th><th>Event</th><th>What happened</th><th class="n">Shares Δ</th><th class="n">ACB Δ (CAD)</th>
-    <th class="n">Gain/(loss) CAD</th><th>Docs</th></tr>
+  <tr><th style="width:9%">Date</th><th style="width:19%">Event</th><th>What happened</th><th class="n">Shares</th><th class="n">ACB Δ (CAD)</th>
+    <th class="n">Gain (CAD)</th><th class="n">Proof</th></tr>
+  {% set ns = namespace(month="") %}
   {% for e in evs %}
+  {% set m = e.date.strftime("%B %Y") %}{% if m != ns.month %}{% set ns.month = m %}
+  <tr class="month-row"><th colspan="7" scope="colgroup">{{ m }}</th></tr>{% endif %}
   <tr class="ev-row" onclick="this.nextElementSibling.hidden = !this.nextElementSibling.hidden" style="cursor:pointer">
-    <td style="white-space:nowrap">{{ e.date }}</td>
-    <td><b>{{ e.title }}</b>{% if e.symbol %} <span class="muted">{{ e.symbol }}</span>{% endif %}
-      {% if e.stc %}<div><span class="pill info">Sell-to-cover</span></div>{% endif %}</td>
+    <td style="white-space:nowrap" class="muted" title="{{ e.date }}">{{ e.date.strftime("%b %d") }}</td>
+    <td><div class="ev-type"><span class="ev-icon {{ TONE.get(e.kind, 'gray') }}">{{ icon(EVENT_ICONS.get(e.kind, "list"), 15) }}</span>
+      <div><b>{{ e.title }}</b>{% if e.symbol %}<div class="muted" style="font-size:12px">{{ e.symbol }}</div>{% endif %}</div></div>
+      {% if e.stc %}<div style="margin-top:6px"><span class="pill info">Sell-to-cover</span></div>{% endif %}</td>
     <td>{{ e.summary }}
       <div class="muted" style="font-size:12px">{{ e.accounts|join(" · ") }} · {{ e.children|length }} broker row{{ "s" if e.children|length != 1 }} ▸</div>
       {% for n in e.notes %}<div><span class="pill warn" title="{{ n }}">Denied loss → added to ACB</span> <span class="muted" style="font-size:12px">{{ n }}</span></div>{% endfor %}</td>
-    <td class="n">{{ e.shares_delta|qty if e.shares_delta else "" }}</td>
-    <td class="n">{{ e.acb_delta|money if e.acb_delta else "" }}</td>
-    <td class="n {{ 'neg' if e.gain is not none and e.gain < 0 }}">{{ e.gain|money if e.gain is not none else "" }}</td>
-    <td>{% set ds = {} %}{% for t in e.children %}{% for h, d in evdocs.get(t.source, {}).items() %}{% set _ = ds.update({h: d}) %}{% endfor %}{% endfor %}
-      {% for h, d in ds.items() %}<a href="/documents/{{ h }}" target="_blank" title="{{ d.name }}" onclick="event.stopPropagation()">📄</a>{% else %}<span class="muted">—</span>{% endfor %}</td>
+    <td class="n {{ 'pos' if e.shares_delta > 0 else 'neg' if e.shares_delta < 0 }}">{{ ("+" if e.shares_delta > 0 else "") ~ e.shares_delta|qty if e.shares_delta else "—" }}</td>
+    <td class="n">{{ e.acb_delta|money if e.acb_delta else "—" }}</td>
+    <td class="n {{ 'neg' if e.gain is not none and e.gain < 0 else 'pos' if e.gain }}"><b>{{ (("+" if e.gain > 0 else "") ~ e.gain|money) if e.gain is not none else "—" }}</b></td>
+    <td class="n">{% set ds = {} %}{% for t in e.children %}{% for h, d in evdocs.get(t.source, {}).items() %}{% set _ = ds.update({h: d}) %}{% endfor %}{% endfor %}
+      {% for h, d in ds.items() %}<a href="/documents/{{ h }}" target="_blank" title="{{ d.name }}" onclick="event.stopPropagation()" class="doc-link">{{ icon("file", 15, d.name) }}</a>{% else %}<span class="muted">—</span>{% endfor %}</td>
   </tr>
   <tr hidden><td></td><td colspan="6" style="background:var(--bg)">
     <table style="font-size:12px">
@@ -46,7 +61,7 @@
         <td>{{ t.note }}</td>
         <td><button class="small" onclick="openTxn({{ t.source|tojson|forceescape }})">Edit</button></td></tr>{% endfor %}
     </table></td></tr>
-  {% else %}<tr><td colspan="7" class="muted">No events match.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="7"><div class="empty">{{ icon("list", 28) }}<b>No events match</b><span class="muted">Try another event type or year, or <a href="/transactions">reset the filters</a>.</span></div></td></tr>{% endfor %}
 </table></div>
 <p class="muted" style="font-size:12px">Shares Δ and ACB Δ are the effect on your pooled position (all non-registered accounts).
   A vest's ACB Δ already includes its sell-to-cover sale. Transfers between your own accounts are hidden by default because they don't change your ACB.</p>
