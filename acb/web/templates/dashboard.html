@@ -50,7 +50,7 @@
     <div><div class="t">{{ h.title }}</div><div class="d">{{ h.detail }}</div>{{ actions(h.actions) }}</div></div>{% endfor %}
 </div>{% else %}
 <div class="card health ok" style="margin-bottom:12px"><span class="pill ok">✓ Data health check</span>
-  <span class="muted">No missing history, no $0-cost shares, all exchange rates found, no pending imports.</span></div>
+  <span class="muted">No missing history, no <span class="privacy-keep">$0</span>-cost shares, all exchange rates found, no pending imports.</span></div>
 {% endif %}{% endif %}
 
 {% set held = snap.results.items()|selectattr("1.shares")|list + snap.results.items()|rejectattr("1.shares")|selectattr("1.missing_shares")|list %}

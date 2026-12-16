@@ -28,7 +28,7 @@
     <td style="white-space:nowrap">{{ e.date }}</td>
     <td><b>{{ e.title }}</b>{% if e.symbol %} <span class="muted">{{ e.symbol }}</span>{% endif %}
       {% if e.stc %}<div><span class="pill info">Sell-to-cover</span></div>{% endif %}</td>
-    <td>{{ e.summary }}
+    <td>{{ e.summary|summary }}
       <div class="muted" style="font-size:12px">{{ e.accounts|join(" · ") }} · {{ e.children|length }} broker row{{ "s" if e.children|length != 1 }} ▸</div>
       {% for n in e.notes %}<div><span class="pill warn" title="{{ n }}">Denied loss → added to ACB</span> <span class="muted" style="font-size:12px">{{ n }}</span></div>{% endfor %}</td>
     <td class="n">{{ e.shares_delta|qty if e.shares_delta else "" }}</td>
