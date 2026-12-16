@@ -228,3 +228,4 @@ table.events td { vertical-align: middle; }
 .ev-icon.error { background: var(--error-bg); color: var(--error); } .ev-icon.violet { background: var(--violet-bg); color: var(--violet); }
 .doc-link { display: inline-flex; padding: 4px; border-radius: 6px; color: var(--text-2); } .doc-link:hover { background: var(--bg); color: var(--accent); }
 .month-row:hover th { background: var(--bg); }
+@media (max-width: 860px) { .filterbar { position: static; } }
