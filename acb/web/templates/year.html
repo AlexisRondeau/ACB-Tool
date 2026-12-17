@@ -40,7 +40,7 @@
     <td class="n">{{ d.proceeds|money }}</td><td class="n">{{ d.acb|money }}</td><td class="n">{{ d.outlays|money }}</td>
     <td class="n {{ 'neg' if d.raw_gain < 0 }}">{{ d.raw_gain|money }}</td><td class="n" {% if d.denied_loss %}title="Added to the ACB of the shares you kept"{% endif %}>{{ d.denied_loss|money if d.denied_loss else "" }}</td>
     <td class="n {{ 'neg' if d.gain < 0 }}"><b>{{ d.gain|money }}</b></td>
-    <td>{% if d.designated_47_3 %}<span class="pill info" title="Sell-to-cover shares, designated under s.47(3)">Sell-to-cover · s.47(3)</span>{% elif d.eligible_47_3 %}<span class="pill gray" title="Within 30 days of a vest/ESPP">≤30d of vest</span>{% endif %}
+    <td>{% if d.designated_47_3 %}<span class="pill info" title="Sell-to-cover shares vested {{ d.vest_date }}, designated under s.47(3) and s.7(1.31)">Sell-to-cover · s.47(3)</span>{% elif d.blocked_47_3 %}<span class="pill warn" title="{{ d.blocked_47_3 }}">s.47(3) not possible</span>{% elif d.eligible_47_3 %}<span class="pill gray" title="Within 30 days of a vest/ESPP">≤30d of vest</span>{% endif %}
       {% if d.kind == "ROC_EXCESS" %}<span class="pill warn">ROC excess</span>{% endif %}
       {% for w in d.warnings %}<span class="pill warn" title="{{ w }}">{{ icon("alert", 13, w) }}</span>{% endfor %}</td></tr>
   {% else %}<tr><td colspan="11" class="muted">No sales settled in {{ year }}.</td></tr>{% endfor %}

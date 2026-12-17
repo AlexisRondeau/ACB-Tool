@@ -144,7 +144,7 @@ def test_health_check_shows_s47_3_effect_and_can_turn_it_on_or_hide_it(client):
     # an older purchase at a different price makes the average cost differ from the vest-date value
     c.post("/api/txns", json={"row": {"date": "2025-01-10", "kind": "BUY", "symbol": "ACME", "qty": "10",
                                       "price": "50", "currency": "USD"}})
-    tip = "Sell-to-cover sales: the s.47(3) designation would change"
+    tip = "Sell-to-cover sales: the s.47(3) / s.7(1.31) designation would change"
     assert tip in c.get("/").text
     assert c.post("/api/settings/hide-47-3-hint").status_code == 200
     assert tip not in c.get("/").text
@@ -503,3 +503,26 @@ def test_holdings_over_time_table_has_one_row_per_day(client):
     assert table.count("<tr>") == 3                                   # header + 2 days, not 4 events
     assert "purchase +2 · RSU vest +20 · sold to cover −8" in table
     assert ">+14<" in table and ">24<" in table                       # net change and shares at day end
+
+
+def test_47_3_note_cites_both_sections_and_checklist_flags_blocked_sales(client):
+    from acb.web.export import method_notes
+    from acb.web import services
+    from acb.web.store import Store
+    from acb.fx import FixedFx
+    c, data = client
+    add = lambda **r: c.post("/api/txns", json={"row": {"currency": "CAD", "symbol": "AVGO", **r}})
+    add(date="2026-03-16", kind="VEST", qty="20", price="300", lot="G1")
+    add(date="2026-03-18", kind="SELL", qty="9", price="301", lot="G1")          # clean: designated
+    add(date="2026-06-15", kind="VEST", qty="20", price="320", lot="G2")
+    add(date="2026-06-16", kind="SELL", qty="2", price="321")                   # personal sale in between
+    add(date="2026-06-17", kind="SELL", qty="9", price="322", lot="G2")         # so this one can't be designated
+    assert c.post("/api/settings/designate-47-3").status_code == 200
+    snap = services.snapshot(Store(data), FixedFx("1.35"))
+    notes = " ".join(method_notes(snap, 2026))
+    assert "s.47(3) and s.7(1.31)" in notes and "AVGO: 9 sh vested 2026-03-16, sold 2026-03-18" in notes
+    assert "NOT designated" in notes and "AVGO 9 sh sold 2026-06-17" in notes
+    year = " ".join(c.get("/years/2026").text.split())
+    assert "1 sell-to-cover sale(s) can&#39;t use the s.47(3) designation" in year or \
+           "1 sell-to-cover sale(s) can't use the s.47(3) designation" in year
+    assert "s.47(3) not possible" in year and "1 sale(s) use the s.47(3) / s.7(1.31) designation" in year

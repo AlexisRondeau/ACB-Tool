@@ -163,14 +163,38 @@ def _compute_symbol(symbol: str, txns: list[Txn], fx: FxProvider, opt: Options) 
     def acquired_between(start: date, end: date) -> Decimal:
         return sum((t.qty for t in txns if t.acquires_shares and start <= t.date <= end), ZERO)
 
-    # s.47(3): which vest lots have sell-to-cover shares sold within 30 days?
+    # s.47(3) and s.7(1.31): a sell-to-cover sale can be designated if it is within 30 days of its vest and
+    # no other identical share was acquired or disposed of in between. Dates have no times, so trades on the
+    # vest or sale day itself can't be placed: other plan vests and their sell-to-cover sales that day are the
+    # same payroll event and pass; anything else that day passes with a caution to check the trade times.
     designated_qty: dict[str, Decimal] = {}
+    blocked: dict[int, str] = {}    # id(sale) -> why it can't be designated
+    caution: dict[int, str] = {}    # id(sale) -> same-day trade to confirm
+    vests = {t.lot: t for t in txns if t.kind == Kind.VEST and t.lot}
+    vest_of = {id(s): vests[s.lot] for s in txns if s.kind == Kind.SELL and s.lot in vests}
+    plan_lots = set(vests)
     if opt.designate_47_3:
-        vests = {t.lot: t for t in txns if t.kind == Kind.VEST and t.lot}
         for s in txns:
-            v = vests.get(s.lot) if s.kind == Kind.SELL and s.lot else None
-            if v and v.date <= s.date <= v.date + WINDOW:
-                designated_qty[s.lot] = min(designated_qty.get(s.lot, ZERO) + s.qty, v.qty)
+            v = vest_of.get(id(s))
+            if not v or not v.date <= s.date <= v.date + WINDOW:
+                continue
+            others = [t for t in txns if t is not v and t is not s and (t.acquires_shares or t.kind == Kind.SELL)
+                      and not (t.kind == Kind.SELL and t.lot == s.lot) and v.date <= t.date <= s.date]
+            between = [t for t in others if v.date < t.date < s.date]
+            if between:
+                t = between[0]
+                more = f" and {len(between) - 1} more" if len(between) > 1 else ""
+                blocked[id(s)] = (f"not designated under s.47(3)/s.7(1.31): {t.kind.value} of {t.qty.normalize():f} "
+                                  f"on {t.date}{more}, between the vest on {v.date} and this sale")
+                continue
+            same_day = [t for t in others if not (t.kind in (Kind.VEST, Kind.ESPP)
+                                                 or (t.kind == Kind.SELL and t.lot in plan_lots))]
+            if same_day:
+                t = same_day[0]
+                caution[id(s)] = (f"{t.kind.value} of {t.qty.normalize():f} on {t.date}, the same day as the "
+                                  f"{'vest' if t.date == v.date else 'sale'}: the designation needs it to come "
+                                  "before the vest or after this sale; check the trade times")
+            designated_qty[s.lot] = min(designated_qty.get(s.lot, ZERO) + s.qty, v.qty)
     plan_acquisitions = [t for t in txns if t.kind in (Kind.VEST, Kind.ESPP)]
 
     pool_q, pool_acb = ZERO, ZERO
@@ -207,7 +231,7 @@ def _compute_symbol(symbol: str, txns: list[Txn], fx: FxProvider, opt: Options) 
                 lots[t.lot] = [desig, lot_cost]
                 pool_q += t.qty - desig
                 pool_acb += cost - lot_cost
-                note = f"{desig} sh designated s.47(3), kept out of pool"
+                note = f"{desig} sh designated s.47(3)/s.7(1.31), kept out of pool"
             else:
                 pool_q += t.qty
                 pool_acb += cost
@@ -269,11 +293,17 @@ def _compute_symbol(symbol: str, txns: list[Txn], fx: FxProvider, opt: Options) 
                                     f"then (e.g. a vest, ESPP purchase or DRIP) would deny this loss.")
 
             eligible = any(a.date <= t.date <= a.date + WINDOW for a in plan_acquisitions)
+            if id(t) in blocked:
+                warnings.append(blocked[id(t)])
+            if designated and id(t) in caution:
+                warnings.append(caution[id(t)])
+            v = vest_of.get(id(t))
             disp = Disposition(t.date, settle_date(t.date), symbol, t.qty, proceeds, outlays, acb_out,
-                               raw, denied, designated, eligible, warnings)
+                               raw, denied, designated, eligible, warnings,
+                               vest_date=v.date if v else None, blocked_47_3=blocked.get(id(t), ""))
             res.dispositions.append(disp)
             res.warnings.extend(f"{t.date} SELL {t.qty}: {w}" for w in warnings)
-            note = "s.47(3) designated" if designated else ""
+            note = "s.47(3)/s.7(1.31) designated" if designated else ("s.47(3) blocked: trade in between" if id(t) in blocked else "")
             if denied:
                 note = (note + "; " if note else "") + f"superficial loss {denied:.2f} denied, added to ACB"
             row(t, rate, -t.qty, -acb_out + denied, gain=disp.gain, note=note)
