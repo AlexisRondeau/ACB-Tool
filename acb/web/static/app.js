@@ -24,17 +24,66 @@ const fmtMoney = v => Number(v).toLocaleString("en-CA", { minimumFractionDigits:
 const fmtQty = v => Number(v).toLocaleString("en-CA", { maximumFractionDigits: 4 });
 
 /* ---------------- uploads ---------------- */
-async function uploadFiles(files, symbol = "") {
-  let last = null;
-  for (const f of files) {
-    toast(`Uploading ${f.name}…`);
-    const r = await fetch("/api/upload", { method: "POST", body: f,
-      headers: { "x-acb": "1", "x-filename": encodeURIComponent(f.name), "x-symbol": symbol } });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { toast(`${f.name}: ${j.error || r.status}`, true); continue; }
-    last = j;
+/* While files upload: a progress panel in the drop zone, a warning before the page is closed or reloaded,
+   links and buttons locked, and a second drop refused. Leaving mid-way would stop the upload (nothing is
+   half-added: files only wait for review, but the rest of the batch wouldn't arrive). */
+let uploading = false;
+const WAIT = "Wait for the upload to finish: leaving now would stop it.";
+function warnBeforeLeaving(ev) { ev.preventDefault(); ev.returnValue = ""; }
+function blockWhileUploading(ev) {
+  if (!uploading) return;
+  const el = ev.type === "submit" ? ev.target : ev.target.closest("a[href], button, summary, [role=button]");
+  if (!el || el.closest("#toast")) return;
+  ev.preventDefault(); ev.stopImmediatePropagation(); toast(WAIT, true);
+}
+window.addEventListener("click", blockWhileUploading, true);
+window.addEventListener("submit", blockWhileUploading, true);
+function uploadBusy(on) {
+  uploading = on;
+  document.body.classList.toggle("uploading", on);
+  window.acbBusy = on ? (location.hash || "#") : null;      // the browser edition keeps Back on this page
+  if (on) window.addEventListener("beforeunload", warnBeforeLeaving);
+  else window.removeEventListener("beforeunload", warnBeforeLeaving);
+}
+function uploadPanel(i, n, name, done = false) {
+  const dz = $("#dropzone"); if (!dz) return;
+  let p = $(".upload-progress", dz);
+  if (!p) {
+    p = document.createElement("div"); p.className = "upload-progress"; p.setAttribute("role", "status");
+    p.setAttribute("aria-live", "polite");
+    p.innerHTML = '<div class="up-title"></div><div class="up-bar"><span></span></div>' +
+      '<div class="muted up-note">Don\'t close or leave this page until it\'s finished.</div>';
+    dz.append(p);
   }
-  if (files.length === 1 && last) go(last.url); else reloadPage();
+  dz.classList.add("busy");
+  $(".up-title", p).textContent = done ? "Upload finished, opening the review…" : n > 1 ? `Uploading file ${i + 1} of ${n}: ${name}` : `Uploading ${name}`;
+  $(".up-bar span", p).style.width = `${Math.max(6, Math.round(100 * (done ? n : i + 0.5) / n))}%`;
+  $(".up-bar", p).classList.toggle("done", done);
+}
+function uploadPanelClose() { const dz = $("#dropzone"); if (!dz) return; dz.classList.remove("busy"); $(".upload-progress", dz)?.remove(); }
+
+async function uploadFiles(files, symbol = "") {
+  if (!files.length) return;
+  if (uploading) return toast(WAIT, true);
+  uploadBusy(true);
+  let last = null, failed = 0;
+  try {
+    for (const [i, f] of files.entries()) {
+      uploadPanel(i, files.length, f.name);
+      try {
+        const r = await fetch("/api/upload", { method: "POST", body: f,
+          headers: { "x-acb": "1", "x-filename": encodeURIComponent(f.name), "x-symbol": symbol } });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { failed++; toast(`${f.name}: ${j.error || r.status}`, true); continue; }
+        last = j;
+      } catch (e) { failed++; toast(`${f.name}: ${e.message || e}`, true); }
+    }
+    uploadPanel(files.length - 1, files.length, "", true);
+  } finally {
+    uploadBusy(false);
+  }
+  if (!last) { uploadPanelClose(); const i = $("#fileinput"); if (i) i.value = ""; return; }   // nothing arrived: stay, keep the error
+  if (files.length === 1) go(last.url); else reloadPage();
 }
 function initDropzone() {
   const dz = $("#dropzone"); if (!dz) return;
@@ -43,8 +92,8 @@ function initDropzone() {
   const from = () => {
     try { if (dz.dataset.from === "start") sessionStorage.setItem("acb-return", "/start"); else sessionStorage.removeItem("acb-return"); } catch (e) {}
   };
-  dz.addEventListener("click", () => input.click());
-  input.addEventListener("change", from); dz.addEventListener("drop", from);
+  dz.addEventListener("click", () => { if (uploading) return toast(WAIT, true); input.click(); });
+  input.addEventListener("change", from); dz.addEventListener("drop", (ev) => { if (!uploading) from(ev); });
   input.addEventListener("change", () => uploadFiles([...input.files], $("#defsym")?.value || ""));
   ["dragenter", "dragover"].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.add("over"); }));
   ["dragleave", "drop"].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.remove("over"); }));

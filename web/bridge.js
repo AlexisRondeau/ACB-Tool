@@ -314,7 +314,13 @@ document.addEventListener("submit", (e) => {
   window.acbGo(action + (qs.toString() ? "?" + qs : ""));
 });
 
-window.addEventListener("hashchange", () => acb && render(currentUrl()));
+window.addEventListener("hashchange", () => {
+  if (window.acbBusy) {                                   // files are uploading (app.js): stay on this page
+    if (location.hash !== window.acbBusy) { location.hash = window.acbBusy; toast("Wait for the upload to finish: leaving now would stop it.", true); }
+    return;
+  }
+  acb && render(currentUrl());
+});
 
 // ---------- start ----------
 async function boot() {
