@@ -146,7 +146,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                     has_data=bool(snap.txns), health=services.health(store, snap),
                     series=script_json(services.series(snap)), year_cards=year_cards,
                     imports=list(reversed(store.imports()))[:8], settings=snap.settings,
-                    usd=services.usd_view(snap, fx), this_year=date.today().year, YEAR_STATUSES=YEAR_STATUSES)
+                    usd=services.usd_view(snap, fx), this_year=date.today().year, YEAR_STATUSES=YEAR_STATUSES,
+                    daily={sym: services.daily_ledger(snap, sym) for sym, r in snap.results.items() if r.shares})
 
     @app.get("/transactions", response_class=HTMLResponse)
     def transactions(request: Request, year: int | None = None, symbol: str = "", kind: str = "",

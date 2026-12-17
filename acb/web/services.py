@@ -131,6 +131,37 @@ def income(snap: Snapshot, fx, year: int):
     return income_summary(snap.txns, fx, year)
 
 
+DAY_LABELS = {Kind.OPENING: "opening balance", Kind.BUY: "purchase", Kind.VEST: "RSU vest", Kind.ESPP: "ESPP",
+              Kind.DRIP: "DRIP", Kind.SELL: "sale", Kind.ROC: "return of capital", Kind.RCGD: "reinvested distribution",
+              Kind.SPLIT: "split"}
+
+
+def daily_ledger(snap: Snapshot, symbol: str) -> list[dict]:
+    """A security's ledger with one row per day, newest first: what happened that day (e.g. "RSU vest +230 · sold to
+    cover −122"), the net change in shares, and shares / ACB / ACB per share at the end of the day (the chart's points)."""
+    r = snap.results.get(symbol)
+    if not r:
+        return []
+    vest_lots = {t.lot for t in snap.txns if t.kind == Kind.VEST and t.lot}
+    days: dict[date, dict] = {}
+    for row in r.ledger:
+        t = row.txn
+        d = days.setdefault(t.date, {"date": t.date, "parts": [], "change": ZERO})
+        if t.kind == Kind.SPLIT:
+            part = f"split {t.qty.normalize():f}:1"
+        elif t.kind in (Kind.ROC, Kind.RCGD):
+            part = DAY_LABELS[t.kind]
+        else:
+            label = "sold to cover" if t.kind == Kind.SELL and t.lot in vest_lots else DAY_LABELS.get(t.kind, t.kind.value.lower())
+            q = row.shares_change
+            part = f"{label} {'+' if q > 0 else '−' if q < 0 else ''}{abs(q).normalize():f}"
+        d["parts"].append(part)
+        d["change"] += row.shares_change
+        d.update(shares=row.shares_after, acb=row.acb_after, acb_per_share=row.acb_per_share)
+    out = [dict(d, what=" · ".join(d.pop("parts"))) for d in days.values()]
+    return sorted(out, key=lambda d: d["date"], reverse=True)
+
+
 def series(snap: Snapshot) -> dict[str, list[dict]]:
     """Per security: one point per day with ledger activity (step line): shares and ACB/share at the end of
     that day, plus a plain-language list of what happened (for the chart tooltips)."""

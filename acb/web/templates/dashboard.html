@@ -89,7 +89,7 @@
     <th class="n" title="Your CAD ACB per share at the latest Bank of Canada rate, to compare with the share price in USD">≈ US$ / share</th>
     <th>ACB / share over time</th><th></th></tr>
   {% for sym, r in held %}{% set u = usd.get(sym, {}) %}
-  <tr data-tab-row="{{ sym }}"><td><a href="#" data-tab-link="{{ sym }}" class="sym-link">{{ badge(sym, loop.index0) }}<span><b>{{ sym }}</b>
+  <tr data-tab-row="{{ sym }}"{% if held|length > 1 %} class="pickable" title="Show {{ sym }} over time"{% endif %}><td><a href="#" data-tab-link="{{ sym }}" class="sym-link" aria-controls="sym-charts">{{ badge(sym, loop.index0) }}<span><b>{{ sym }}</b>
       <small class="muted">since {{ r.ledger[0].txn.date if r.ledger else "—" }}</small></span></a></td>
     {% if r.missing_shares %}<td class="n neg" title="In the red: {{ r.missing_shares|qty }} sold share(s) have no recorded purchase, so ACB is understated and gains overstated. See the health check above.">{{ r.net_shares|qty }} {{ icon("error", 14, "missing history") }}</td>
     {% else %}<td class="n">{{ r.shares|qty }}</td>{% endif %}
@@ -115,22 +115,26 @@
 </details>{% endif %}
 
 {% if held %}
-{% if held|length > 1 %}<div class="tabs" role="tablist" id="sym-tabs">{% for sym, r in held %}
-  <button type="button" role="tab" class="tab" data-tab="{{ sym }}">{{ sym }}</button>{% endfor %}</div>{% endif %}
+<div id="sym-charts">
 {% for sym, r in held %}
-<section class="tab-panel" data-panel="{{ sym }}" {% if not loop.first %}hidden{% endif %}>
+<section class="tab-panel" data-panel="{{ sym }}" aria-label="{{ sym }} over time" {% if not loop.first %}hidden{% endif %}>
+<div class="section-head" style="margin-top:14px"><h2 style="margin:0">{{ sym }} over time</h2>
+  {% if held|length > 1 %}<span class="muted" style="font-size:13px">Pick another security in the Holdings table above</span>{% endif %}</div>
 <div class="grid g2" style="margin-bottom:8px">
   <div class="card"><b>{{ sym }} shares held</b><div class="chart" data-chart="shares" data-symbol="{{ sym }}" data-label="Shares held"></div></div>
   <div class="card"><b>{{ sym }} ACB per share (CAD)</b><div class="chart" data-chart="acb_per_share" data-symbol="{{ sym }}" data-label="ACB per share"></div></div>
 </div>
 <details><summary>Table view: {{ sym }} holdings over time</summary>
   <div class="tablewrap" style="margin-top:6px; max-height:300px; overflow:auto"><table>
-    <tr><th>Date</th><th>After event</th><th class="n">Shares</th><th class="n">ACB (CAD)</th><th class="n">ACB/share</th></tr>
-    {% for row in r.ledger|reverse %}<tr><td>{{ row.txn.date }}</td><td>{{ row.txn.kind.value }}</td>
-      <td class="n">{{ row.shares_after|qty }}</td><td class="n">{{ row.acb_after|money }}</td><td class="n">{{ row.acb_per_share|money }}</td></tr>{% endfor %}
-  </table></div></details>
+    <tr><th>Date</th><th>What happened</th><th class="n">Change</th><th class="n">Shares</th><th class="n">ACB (CAD)</th><th class="n">ACB/share</th></tr>
+    {% for d in daily[sym] %}<tr><td class="nowrap">{{ d.date }}</td><td>{{ d.what }}</td>
+      <td class="n {{ 'neg' if d.change < 0 }}">{% if d.change > 0 %}+{% endif %}{{ d.change|qty if d.change else "—" }}</td>
+      <td class="n">{{ d.shares|qty }}</td><td class="n">{{ d.acb|money }}</td><td class="n">{{ d.acb_per_share|money }}</td></tr>{% endfor %}
+  </table></div>
+  <p class="muted" style="font-size:12px; margin:4px 0 0">One row per day, at the end of the day. Each entry is in the <a href="/ledger/{{ sym }}">{{ sym }} ACB ledger</a>.</p></details>
 </section>
 {% endfor %}
+</div>
 {% endif %}
 <script type="application/json" id="series-json">{{ series|safe }}</script>
 
