@@ -99,3 +99,15 @@ def test_welcome_screen_and_menu_lead_to_the_guide(client):
     home = c.get("/").text
     assert "Start the quick start guide" in home and 'class="card qs-cta" href="/start"' in home
     assert '<a href="/start"' in home and ">Quick start</span>" in home
+
+
+def test_side_menu_shows_steps_left_until_the_guide_is_done(tmp_path):
+    import re
+    from fastapi.testclient import TestClient
+    from acb.web.app import create_app
+    from acb.fx import FixedFx
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    left = lambda url: re.search(r'class="badge qs-left" title="(\d) of 6 steps left"', c.get(url).text)
+    assert left("/").group(1) == "6" and left("/settings").group(1) == "6"
+    assert c.post("/api/quickstart", json={"brokers": ["other"]}).status_code == 200
+    assert left("/transactions").group(1) == "5" and left("/start").group(1) == "5"   # cache follows the change

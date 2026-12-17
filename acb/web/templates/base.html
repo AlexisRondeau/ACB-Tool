@@ -19,7 +19,7 @@
     <span>ACB Tracker<small><span class="vtag" title="Version {{ APP.version }}{% if APP.updated %} · updated {{ APP.updated }}{% endif %} · see what's new"{% if APP.updated %} data-updated="{{ APP.updated }}"{% endif %}>v{{ APP.version.split("-")[0] }}</span></small></span></a>
   <nav class="side-nav">
     {{ nav("/", "Dashboard", "dashboard") }}
-    {{ nav("/start", "Quick start", "start") }}
+    {% call nav("/start", "Quick start", "start") %}{% if qs_left %} <span class="badge qs-left" title="{{ qs_left }} of {{ qs_total }} steps left" aria-label="{{ qs_left }} of {{ qs_total }} steps left">{{ qs_left }}</span>{% endif %}{% endcall %}
     {{ nav("/transactions", "Transactions", "list") }}
     {% call nav("/import", "Import", "import") %}{% if pending %} <span class="badge">{{ pending }}</span>{% endif %}{% endcall %}
     {{ nav("/documents", "Documents", "file") }}

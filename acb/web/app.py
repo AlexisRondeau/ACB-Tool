@@ -125,6 +125,12 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
 
     def page(request: Request, name: str, **ctx):
         ctx.setdefault("pending", len(store.pending_imports()))
+        if "qs_left" not in ctx and name != "journal_error.html":
+            try:
+                ctx["qs_left"], ctx["qs_total"] = quickstart.steps_left(
+                    store, lambda: ctx.get("snap") or services.snapshot(store, fx))
+            except JournalError:
+                pass    # the page itself says what's wrong with the journal; the menu badge can wait
         ctx.setdefault("demo", store.is_demo)
         if name in ("dashboard.html", "transactions.html", "events.html"):
             ctx.setdefault("bw", store.backup_warning())
@@ -228,7 +234,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.get("/start", response_class=HTMLResponse)
     def start_page(request: Request):
         snap = services.snapshot(store, fx)
-        return page(request, "start.html", qs=quickstart.status(store, snap))
+        qs = quickstart.status(store, snap)
+        return page(request, "start.html", qs=qs, qs_left=qs["total"] - qs["done"], qs_total=qs["total"])
 
     @app.post("/api/quickstart")
     async def save_quickstart(request: Request):

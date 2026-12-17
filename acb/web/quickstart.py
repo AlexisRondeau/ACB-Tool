@@ -77,6 +77,21 @@ def files(store, brokers: list[str] | None = None) -> list[dict]:
     return out
 
 
+def steps_left(store, snap_fn) -> tuple[int, int]:
+    """(steps left, total) for the side-menu badge. Remembered until a file the guide reads changes (or the day
+    changes, for the backup reminder), so most pages don't recompute the holdings for it. snap_fn gives the
+    snapshot when it is needed."""
+    stamp = (store._stamp("journal.csv", "imports.json", "quickstart.json", "drip.json", "meta.json", "settings.toml"),
+             date.today())
+    cached = getattr(store, "_qs_left_cache", None)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    st = status(store, snap_fn())
+    out = (st["total"] - st["done"], st["total"])
+    store._qs_left_cache = (stamp, out)
+    return out
+
+
 def status(store, snap) -> dict:
     data = load(store)
     brokers = data.get("brokers", [])
