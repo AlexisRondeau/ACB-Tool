@@ -456,7 +456,7 @@ def test_restore_refuses_oversized_backup_and_keeps_data(tmp_path, monkeypatch):
     assert len(st.txns()) == 1
 
 
-def test_dashboard_holdings_table_tabs_and_past_holdings(client):
+def test_dashboard_holdings_table_picks_chart_and_past_holdings(client):
     c, data = client
     add = lambda **r: c.post("/api/txns", json={"row": {"currency": "CAD", **r}})
     add(date="2025-01-10", kind="BUY", symbol="AAA", qty="10", price="100")
@@ -464,9 +464,10 @@ def test_dashboard_holdings_table_tabs_and_past_holdings(client):
     add(date="2025-01-12", kind="BUY", symbol="OLD", qty="3", price="50")
     add(date="2025-03-01", kind="SELL", symbol="OLD", qty="3", price="60")
     html = " ".join(c.get("/").text.split())
-    assert 'id="holdings-table"' in html and 'data-tab="AAA"' in html and 'data-tab="BBB"' in html
-    assert 'data-tab="OLD"' not in html and "Past holdings (1): OLD" in html      # sold out: folded away
-    assert html.count('class="tab-panel"') == 2
+    assert 'id="holdings-table"' in html and 'id="sym-tabs"' not in html          # no tab row: the table picks
+    assert 'data-tab-row="AAA" class="pickable"' in html and 'data-tab-link="BBB"' in html
+    assert 'data-panel="OLD"' not in html and "Past holdings (1): OLD" in html    # sold out: folded away
+    assert html.count('class="tab-panel"') == 2 and "AAA over time" in html
     assert "OLD" in c.get("/").text.split("Realized gains by tax year")[1]         # its gain still counts
 
 
@@ -488,3 +489,17 @@ def test_backup_records_whether_it_will_be_encrypted_and_settings_offers_it(clie
     page = c.get("/settings").text
     assert "Download encrypted backup" in page and 'accept=".acbbackup,.zip"' in page
     assert 'id="lock-panel"' not in page                               # passphrase lock: browser edition only
+
+
+def test_holdings_over_time_table_has_one_row_per_day(client):
+    c, data = client
+    add = lambda **r: c.post("/api/txns", json={"row": {"currency": "CAD", **r}})
+    add(date="2025-01-10", kind="BUY", symbol="AAA", qty="10", price="100")
+    add(date="2025-06-15", kind="VEST", symbol="AAA", qty="20", price="110", lot="G1")
+    add(date="2025-06-15", kind="SELL", symbol="AAA", qty="8", price="110", lot="G1")
+    add(date="2025-06-15", kind="BUY", symbol="AAA", qty="2", price="111")
+    html = " ".join(c.get("/").text.split())
+    table = html.split("Table view: AAA holdings over time")[1].split("</table>")[0]
+    assert table.count("<tr>") == 3                                   # header + 2 days, not 4 events
+    assert "purchase +2 · RSU vest +20 · sold to cover −8" in table
+    assert ">+14<" in table and ">24<" in table                       # net change and shares at day end

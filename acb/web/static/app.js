@@ -267,14 +267,20 @@ function initSymbolTabs() {
   const show = (sym) => {
     if (!panels.some((p) => p.dataset.panel === sym)) sym = panels[0].dataset.panel;
     for (const p of panels) p.hidden = p.dataset.panel !== sym;
-    for (const b of $$("#sym-tabs [data-tab]")) b.setAttribute("aria-selected", b.dataset.tab === sym ? "true" : "false");
-    for (const r of $$("[data-tab-row]")) r.classList.toggle("selected", panels.length > 1 && r.dataset.tabRow === sym);
+    for (const r of $$("[data-tab-row]")) {
+      const on = panels.length > 1 && r.dataset.tabRow === sym;
+      r.classList.toggle("selected", on);
+      r.querySelector("[data-tab-link]")?.setAttribute("aria-current", on ? "true" : "false");
+    }
     try { localStorage.setItem("acb-dashboard-tab", sym); } catch (e) {}
     initCharts();
   };
-  for (const b of $$("#sym-tabs [data-tab]")) b.addEventListener("click", () => show(b.dataset.tab));
-  for (const a of $$("[data-tab-link]")) a.addEventListener("click", (ev) => {
-    ev.preventDefault(); show(a.dataset.tabLink); $("#sym-tabs")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  const pick = (sym) => { show(sym); $("#sym-charts")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); };
+  for (const a of $$("[data-tab-link]")) a.addEventListener("click", (ev) => { ev.preventDefault(); pick(a.dataset.tabLink); });
+  // The whole row picks the chart; its own links (Check vs broker, Ledger) keep working.
+  for (const r of $$("tr.pickable[data-tab-row]")) r.addEventListener("click", (ev) => {
+    if (ev.target.closest("a, button, input, details")) return;
+    pick(r.dataset.tabRow);
   });
   let saved = null; try { saved = localStorage.getItem("acb-dashboard-tab"); } catch (e) {}
   show(saved || panels[0].dataset.panel);

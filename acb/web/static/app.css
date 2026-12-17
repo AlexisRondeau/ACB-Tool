@@ -186,6 +186,8 @@ label.inline { display: inline-flex; flex-direction: row; gap: 6px; align-items:
 .tab:hover { color: var(--text); }
 .tab[aria-selected="true"] { background: var(--surface); border-color: var(--border); color: var(--text); }
 #holdings-table tr.selected td { background: var(--info-bg); }
+#holdings-table tr.pickable { cursor: pointer; }
+#holdings-table tr.pickable:hover:not(.selected) td { background: var(--surface-2, rgba(127,127,127,.06)); }
 .past-holdings summary { cursor: pointer; }
 /* 2.0 dashboard pieces */
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; margin-bottom: 18px; }
