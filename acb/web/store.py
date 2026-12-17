@@ -239,6 +239,12 @@ class Store:
             fmt = etrade.detect_xlsx(path)
             if fmt:
                 txns, warnings = etrade.parse_xlsx(path)
+                if fmt == "etrade-gains-losses":
+                    covered = {id(t) for t in etrade.covered_by_confirmations(txns, self.txns())}
+                    if covered:
+                        txns = [t for t in txns if id(t) not in covered]
+                        warnings.append(f"{len(covered)} sale(s) skipped: already imported from trade confirmations "
+                                        "(same day, stock and shares).")
             else:
                 fmt = "other"
                 warnings.append("Unrecognized spreadsheet. Supported: E*TRADE Benefit History and Gains & Losses "
@@ -260,6 +266,25 @@ class Store:
                 if filled:
                     warnings.append(f"{len(filled)} release(s) already imported from Benefit History got their market "
                                     "value from this confirmation.")
+            elif etrade.detect_trade_confirmation(text):
+                fmt = "etrade-trade-confirmation"
+                txns, warnings = etrade.parse_trade_confirmation(text, _safe_name(filename))
+                matched = etrade.match_confirmations(txns, self.txns())
+                for x, confs in matched:
+                    qty = sum((c.qty for c in confs), Decimal(0))
+                    fees = sum((c.fees for c in confs), Decimal(0))
+                    price = (sum((c.qty * c.price for c in confs), Decimal(0)) / qty).quantize(Decimal("0.000001"))
+                    if (x.fees, x.price) != (fees, price):
+                        self.update(x.source, {"price": str(price), "fees": str(fees),
+                                               "note": (x.note + " | " if x.note else "") + "price and commission/fees "
+                                               "from the trade confirmation"},
+                                    reason=f"commission and fees from trade confirmation {_safe_name(filename)}")
+                    self.link(doc_hash, [x.source])
+                done = {id(c) for _, confs in matched for c in confs}
+                txns = [t for t in txns if id(t) not in done]
+                if matched:
+                    warnings.append(f"{len(matched)} sale(s) already imported from Gains & Losses got their price, "
+                                    "commission and fees from this confirmation, which is linked to them as proof.")
             elif etrade.detect_merger_statement(text):
                 fmt = "etrade-merger-statement"
                 txns, warnings = etrade.parse_merger_statement(text, _safe_name(filename))
