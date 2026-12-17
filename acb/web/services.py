@@ -316,7 +316,7 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
     if snap.designation_effect:
         lines = "; ".join(f"{e['year']}: C${e['now']:,.0f} now, C${e['designated']:,.0f} with it"
                           for e in snap.designation_effect)
-        add("info", "Sell-to-cover sales: the s.47(3) designation would change your capital gains",
+        add("info", "Sell-to-cover sales: the s.47(3) / s.7(1.31) designation would change your capital gains",
             f"{lines}. With the designation, shares sold within 30 days of vesting use their vest-date value "
             "instead of your average cost. You must also designate them in your tax return: confirm with your "
             "accountant before relying on it.",
@@ -366,10 +366,22 @@ def checklist(store: Store, snap: Snapshot, year: int) -> list[dict]:
         add("warn", f"{len(fb)} sell-to-cover vest(s) without a matching brokerage sale",
             "Treated as shares withheld. Import the brokerage export covering these dates if they were sold.",
             "/transactions?year=%d&kind=VEST" % year)
+    blocked = [(s, d) for s, d in disp if d.blocked_47_3]
+    if blocked:
+        add("warn", f"{len(blocked)} sell-to-cover sale(s) can't use the s.47(3) designation",
+            "Other shares of the same security were bought, sold or received between the vest and the sale, so "
+            "these use your average cost: " + "; ".join(f"{s} sold {d.trade_date}: {d.blocked_47_3.split(': ', 1)[1]}"
+                                                         for s, d in blocked[:5])
+            + ". If a date is wrong in your records, fix the transaction.", f"/years/{year}#sales")
     designated = [(s, d) for s, d in disp if d.designated_47_3]
     if designated:
-        add("info", f"{len(designated)} sale(s) use the s.47(3) designation",
-            "The designation must be made in the return for this year: include the note from the export.")
+        same_day = [d for _, d in designated if any("check the trade times" in w for w in d.warnings)]
+        add("warn" if same_day else "info",
+            f"{len(designated)} sale(s) use the s.47(3) / s.7(1.31) designation",
+            "The shares must be identified in the return for this year: give your accountant the method note "
+            "from the export, which cites both sections and lists each sale."
+            + (f" {len(same_day)} of them had another trade the same day as the vest or sale: check its time "
+               "against your broker's confirmation." if same_day else ""), f"/years/{year}#sales")
     denied = [(s, d) for s, d in disp if d.denied_loss]
     if denied:
         add("info", f"{len(denied)} superficial loss(es) denied this year",

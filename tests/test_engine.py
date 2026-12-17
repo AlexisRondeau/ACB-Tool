@@ -234,3 +234,44 @@ def test_transfers_and_splits_never_need_a_rate(tmp_path):
     dep = Txn(date(2026, 12, 16), Kind.TRANSFER, "ACMX", qty=D(5), currency="USD", source="t")
     spl = Txn(date(2026, 12, 16), Kind.SPLIT, "ACMX", qty=D(10), currency="USD", source="s")
     assert services.provisional_rates([dep, spl], fx, settlement=False) == []
+
+
+DESIG = Options(designate_47_3=True, today=date(2030, 1, 1))
+
+
+def _stc(*extra):
+    """10 sh bought, then a vest of 100 with 45 sold to cover two days later, plus any extra trades."""
+    return [T("2026-01-05", Kind.BUY, 10, 300), T("2026-06-15", Kind.VEST, 100, 400, lot="G1"),
+            T("2026-06-17", Kind.SELL, 45, 405, lot="G1"), *extra]
+
+
+def test_47_3_blocked_when_identical_shares_sold_in_between():
+    r = run(_stc(T("2026-06-16", Kind.SELL, 5, 402)), opt=DESIG)
+    d = [d for d in r.dispositions if d.trade_date == date(2026, 6, 17)][0]
+    assert not d.designated_47_3 and d.vest_date == date(2026, 6, 15)
+    assert "between the vest on 2026-06-15 and this sale" in d.blocked_47_3
+    assert d.acb != 45 * D(400)                   # average cost, not the vest value
+
+
+def test_47_3_blocked_when_identical_shares_received_in_between():
+    r = run(_stc(T("2026-06-16", Kind.DRIP, D("0.5"), 401)), opt=DESIG)
+    assert r.dispositions[0].blocked_47_3 and not r.dispositions[0].designated_47_3
+
+
+def test_47_3_other_grant_vesting_and_sold_the_same_days_still_designated():
+    r = run(_stc(T("2026-06-15", Kind.VEST, 40, 400, lot="G2"), T("2026-06-17", Kind.SELL, 18, 405, lot="G2")),
+            opt=DESIG)
+    assert all(d.designated_47_3 and not d.warnings for d in r.dispositions)
+    assert r.dispositions[0].acb == 45 * D(400)
+
+
+def test_47_3_other_trade_on_the_vest_day_designated_with_a_caution():
+    r = run(_stc(T("2026-06-15", Kind.BUY, 3, 399)), opt=DESIG)
+    d = r.dispositions[0]
+    assert d.designated_47_3 and not d.blocked_47_3
+    assert any("check the trade times" in w for w in d.warnings)
+
+
+def test_47_3_clean_case_unchanged():
+    d = run(_stc(), opt=DESIG).dispositions[0]
+    assert d.designated_47_3 and not d.warnings and d.acb == 45 * D(400)

@@ -44,9 +44,22 @@ def method_notes(snap, year: int) -> list[str]:
         "reinvested dividends (DRIP) add to ACB.",
     ]
     if s["designate_47_3"]:
-        notes.append("s.47(3) designation: securities acquired under the employee plan and sold within 30 days "
-                     "(sell-to-cover) are designated and excluded from the pool; their cost is the vest-date FMV. "
-                     "The designation must be made in the return for the year of disposition.")
+        disp = services.dispositions(snap, year)
+        desig = [(sym, d) for sym, d in disp if d.designated_47_3]
+        notes.append("Designation under s.47(3) and s.7(1.31) ITA: securities acquired under the employee plan "
+                     "(RSU vest) and sold within 30 days (sell-to-cover), with no other identical security acquired "
+                     "or disposed of in between, are identified as the securities disposed of and are not pooled "
+                     "with identical securities; their cost is the fair market value on the vest date. The "
+                     "securities must be identified in the return for the year of disposition.")
+        if desig:
+            notes.append("Securities identified for " + str(year) + ": " + "; ".join(
+                f"{sym}: {d.qty.normalize():f} sh vested {d.vest_date}, sold {d.trade_date}"
+                for sym, d in desig) + ".")
+        blocked = [(sym, d) for sym, d in disp if d.blocked_47_3]
+        if blocked:
+            notes.append("Sell-to-cover sales NOT designated (another identical security was acquired or disposed of "
+                         "between the vest and the sale), so their ACB is the average cost: " + "; ".join(
+                             f"{sym} {d.qty.normalize():f} sh sold {d.trade_date}" for sym, d in blocked) + ".")
     return notes
 
 
@@ -125,7 +138,7 @@ def excel(store: Store, fx, year: int) -> bytes:
            ["Security", "Shares", "Trade date", "Settlement date", "Proceeds", "ACB", "Outlays (selling fees)", "Gain/(loss) before SL",
             "Superficial loss denied", "Reported gain/(loss)", "s.47(3) designated", "Type", "Notes"],
            [[s, d.qty, d.trade_date, d.settle_date, d.proceeds, d.acb, d.outlays, d.raw_gain, d.denied_loss, d.gain,
-             "yes" if d.designated_47_3 else "", d.kind, " | ".join(d.warnings)] for s, d in disp]
+             "yes, s.47(3)/s.7(1.31)" if d.designated_47_3 else "", d.kind, " | ".join(d.warnings)] for s, d in disp]
            + ([["Total", sum(d.qty for _, d in disp), None, None]
                + [sum(getattr(d, a) for _, d in disp) for a in ("proceeds", "acb", "outlays", "raw_gain",
                                                                "denied_loss", "gain")]
@@ -190,7 +203,7 @@ def summary_html(store: Store, fx, year: int, autoprint: bool = False) -> str:
         f"<tr><td>{e(s)}</td><td>{d.trade_date}</td><td>{d.settle_date}</td><td class=n>{d.qty.normalize():f}</td>"
         f"<td class=n>{m(d.proceeds)}</td><td class=n>{m(d.acb)}</td><td class=n>{m(d.outlays)}</td>"
         f"<td class=n>{m(d.denied_loss) if d.denied_loss else ''}</td><td class=n><b>{m(d.gain)}</b></td>"
-        f"<td>{'s.47(3)' if d.designated_47_3 else ''}</td></tr>" for s, d in disp)
+        f"<td>{'s.47(3) / s.7(1.31)' if d.designated_47_3 else ''}</td></tr>" for s, d in disp)
     divs = "".join(f"<tr><td>{e(l.symbol)}</td><td>{e(l.dividend_type)}</td><td class=n>{m(l.gross_cad)}</td>"
                    f"<td class=n>{m(l.withheld_cad)}</td></tr>" for l in inc)
     notes = "".join(f"<li>{e(n)}</li>" for n in method_notes(snap, year))

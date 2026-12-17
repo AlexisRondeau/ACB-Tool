@@ -7,8 +7,9 @@
 <form class="card" onsubmit="saveSettings(event)" style="max-width:720px">
   <div class="form-grid" style="grid-template-columns:1fr">
     <label style="flex-direction:row; gap:8px; align-items:flex-start; color:var(--text)"><input type="checkbox" name="designate_47_3" {{ "checked" if s.designate_47_3 }}>
-      <span><b>s.47(3) designation for sell-to-cover shares</b><br><span class="muted">Shares from an employee plan sold within 30 days of vesting
-      use their vest-date value instead of your average cost. Must also be designated in your return; agree with your accountant.</span></span></label>
+      <span><b>s.47(3) / s.7(1.31) designation for sell-to-cover shares</b><br><span class="muted">Shares from an employee plan sold within 30 days of vesting,
+      with no other shares of that security bought, sold or received in between, use their vest-date value instead of your average cost.
+      The tool skips any sale that fails the in-between test. You must also identify the shares in your return; agree with your accountant.</span></span></label>
     <label style="flex-direction:row; gap:8px; align-items:flex-start; color:var(--text)"><input type="checkbox" name="superficial_loss" {{ "checked" if s.superficial_loss }}>
       <span><b>Apply the superficial loss rule</b><br><span class="muted">Deny a loss when identical shares are acquired within 30 days before or after and still held; add it to the ACB.</span></span></label>
     <label style="flex-direction:row; gap:8px; align-items:flex-start; color:var(--text)"><input type="checkbox" name="fx_settlement" {{ "checked" if s.fx_settlement }}>
