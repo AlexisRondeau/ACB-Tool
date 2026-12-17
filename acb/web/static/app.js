@@ -5,7 +5,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const inBrowserEdition = () => !!window.ACB_BROWSER;
 function acbPath() { return inBrowserEdition() ? (location.hash.slice(1) || "/").split("?")[0] : location.pathname; }
 function go(url) { if (inBrowserEdition()) window.acbGo(url); else location.href = url; }
-function reloadPage() { if (inBrowserEdition()) window.acbGo(null); else location.reload(); }
+function reloadPage() { if (inBrowserEdition()) return window.acbGo(null); location.reload(); }
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
 function toast(msg, err = false) {
@@ -286,8 +286,17 @@ async function saveSettings(ev) {
 }
 async function acbRestore(file) {
   if (!file) return;
+  let data = new Uint8Array(await file.arrayBuffer());
+  if (acbCrypto.isSealed(data)) {
+    if (!acbCrypto.available()) return toast("This browser can't decrypt here: open the app over HTTPS or on localhost.", true);
+    const opened = await askPassphrase({
+      title: "Encrypted backup", intro: `Enter the passphrase of “${file.name}”.`, okLabel: "Unlock",
+      check: async (pass) => { try { return { value: await acbCrypto.openFile(pass, data) }; } catch (e) { return { error: "Wrong passphrase, or the file is damaged." }; } } });
+    if (!opened) return;
+    data = opened;
+  }
   if (!confirm(`Replace all current data with the backup "${file.name}"? A copy of the current data is kept first.`)) return;
-  const r = await fetch("/api/restore", { method: "POST", body: file, headers: { "x-acb": "1" } });
+  const r = await fetch("/api/restore", { method: "POST", body: data, headers: { "x-acb": "1" } });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return toast(j.error || "Restore failed", true);
   toast(`Backup restored: ${j.transactions} transactions`); setTimeout(() => go("/"), 800);
@@ -510,3 +519,186 @@ window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer
     apply();
   };
 })();
+
+
+/* ---------------- encryption: AES-256-GCM with a key made from a passphrase (PBKDF2-SHA256) ----------------
+   Used for encrypted backups (both editions) and the passphrase lock (browser edition, see bridge.js). Everything
+   happens in this browser with its built-in Web Crypto: the passphrase and the key never leave it. */
+const acbCrypto = window.acbCrypto = (() => {
+  const ITERATIONS = 600000, te = new TextEncoder(), td = new TextDecoder();
+  const MAGIC = "ACB Tracker encrypted backup v1\n";
+  const available = () => !!(window.isSecureContext && window.crypto && crypto.subtle);
+  const random = (n) => crypto.getRandomValues(new Uint8Array(n));
+  const b64 = (u8) => { let s = ""; for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s); };
+  const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  async function deriveKey(pass, salt, iterations = ITERATIONS) {
+    const base = await crypto.subtle.importKey("raw", te.encode(pass.normalize("NFC")), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, base,
+                                   { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  }
+  const params = (iv, aad) => ({ name: "AES-GCM", iv, ...(aad ? { additionalData: te.encode(aad) } : {}) });
+  async function encrypt(key, data, aad) {
+    const iv = random(12);
+    return { iv, ct: new Uint8Array(await crypto.subtle.encrypt(params(iv, aad), key, data)) };
+  }
+  async function decrypt(key, iv, ct, aad) {
+    return new Uint8Array(await crypto.subtle.decrypt(params(iv, aad), key, ct));
+  }
+  // Backup file: a readable first line, a JSON line with the parameters, then the encrypted zip.
+  async function sealFile(pass, data) {
+    const salt = random(16), key = await deriveKey(pass, salt);
+    const { iv, ct } = await encrypt(key, data, MAGIC);
+    const head = te.encode(MAGIC + JSON.stringify({ cipher: "AES-256-GCM", kdf: "PBKDF2-SHA256", iterations: ITERATIONS,
+                                                    salt: b64(salt), iv: b64(iv) }) + "\n");
+    const out = new Uint8Array(head.length + ct.length); out.set(head); out.set(ct, head.length);
+    return out;
+  }
+  const isSealed = (bytes) => td.decode(bytes.subarray(0, MAGIC.length)) === MAGIC;
+  async function openFile(pass, bytes) {
+    const end = bytes.indexOf(10, MAGIC.length);
+    const h = JSON.parse(td.decode(bytes.subarray(MAGIC.length, end)));
+    if (h.cipher !== "AES-256-GCM" || h.kdf !== "PBKDF2-SHA256") throw new Error("Unknown encryption");
+    const key = await deriveKey(pass, unb64(h.salt), h.iterations);
+    return decrypt(key, unb64(h.iv), bytes.subarray(end + 1), MAGIC);
+  }
+  return { available, random, b64, unb64, deriveKey, encrypt, decrypt, sealFile, openFile, isSealed, ITERATIONS };
+})();
+
+// A small dialog asking for a passphrase. confirm: ask twice (a new passphrase); ack: a checkbox that must be ticked;
+// check(pass) -> {value} to close with that value, or {error} to stay open; extra: a second button {label, value}.
+function askPassphrase({ title, intro = "", confirm = false, ack = "", okLabel = "OK", check = null, extra = null }) {
+  return new Promise((resolve) => {
+    const d = document.createElement("dialog");
+    d.className = "pass-dialog";
+    d.innerHTML = `<form method="dialog"><div class="head"><b></b></div><div class="body">
+        <p class="intro"></p>
+        <label>Passphrase<input name="pass" type="password" required autocomplete="${confirm ? "new-password" : "current-password"}"></label>
+        ${confirm ? `<label>Type it again<input name="pass2" type="password" required autocomplete="new-password"></label>
+                     <p class="muted small">At least 10 characters. Four random words are easy to remember and hard to guess.</p>` : ""}
+        <label class="show"><input type="checkbox" name="show"> Show what I type</label>
+        ${ack ? `<label class="show ack"><input type="checkbox" name="ack" required> <span></span></label>` : ""}
+        <p class="err" role="alert"></p></div>
+      <div class="foot">${extra ? `<button type="button" class="extra"></button><span class="spacer"></span>` : ""}
+        <button type="button" class="cancel">Cancel</button><button class="primary ok"></button></div></form>`;
+    d.querySelector(".head b").textContent = title;
+    d.querySelector(".intro").textContent = intro;
+    d.querySelector(".ok").textContent = okLabel;
+    if (ack) d.querySelector(".ack span").textContent = ack;
+    if (extra) d.querySelector(".extra").textContent = extra.label;
+    const f = d.querySelector("form"), err = d.querySelector(".err");
+    const done = (v) => { d.close(); d.remove(); resolve(v); };
+    f.show.addEventListener("change", () => { for (const n of ["pass", "pass2"]) if (f[n]) f[n].type = f.show.checked ? "text" : "password"; });
+    d.querySelector(".cancel").addEventListener("click", () => done(null));
+    d.addEventListener("cancel", (e) => { e.preventDefault(); done(null); });
+    if (extra) d.querySelector(".extra").addEventListener("click", () => done(extra.value));
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pass = f.pass.value;
+      if (confirm && pass.length < 10) return (err.textContent = "Use at least 10 characters.");
+      if (confirm && pass !== f.pass2.value) return (err.textContent = "The two passphrases are different.");
+      if (!check) return done(pass);
+      const ok = d.querySelector(".ok"); ok.disabled = true; err.textContent = "Checking…";
+      const r = await check(pass);
+      ok.disabled = false;
+      if (r && r.error) { err.textContent = r.error; f.pass.select(); return; }
+      done(r ? r.value : pass);
+    });
+    document.body.append(d);
+    d.showModal();
+    f.pass.focus();
+  });
+}
+
+function downloadBytes(bytes, name, type = "application/octet-stream") {
+  const href = URL.createObjectURL(new Blob([bytes], { type }));
+  const a = document.createElement("a"); a.href = href; a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 120000);
+}
+
+// Backups: encrypted with a passphrase unless the person explicitly asks for a plain zip.
+async function acbBackup() {
+  let pass = null;
+  if (acbCrypto.available()) {
+    pass = await askPassphrase({
+      title: "Download an encrypted backup", okLabel: "Download encrypted backup", confirm: true,
+      intro: "Choose a passphrase for this backup file. You'll need it to restore the backup, and nobody can recover it " +
+             "if it's forgotten: keep it in a password manager or somewhere safe.",
+      extra: { label: "Without a passphrase…", value: "\u0000plain" } });
+    if (pass === null) return;
+  }
+  if (pass === null || pass === "\u0000plain") {
+    const why = acbCrypto.available() ? "" : "This browser can't encrypt here (it needs HTTPS or localhost). ";
+    if (!confirm(why + "Download a backup WITHOUT a passphrase? Anyone who gets the file can read all your data.")) return;
+    pass = null;
+  }
+  toast(pass ? "Encrypting the backup…" : "Preparing the backup…");
+  const r = await fetch(pass ? "/backup.zip?encrypted=1" : "/backup.zip");
+  if (!r.ok) return toast(`Backup failed (error ${r.status})`, true);
+  const zip = new Uint8Array(await r.arrayBuffer());
+  const name = ((r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/) || [])[1] || "ACB_backup.zip";
+  if (pass) downloadBytes(await acbCrypto.sealFile(pass, zip), name.replace(/\.zip$/, "_encrypted.acbbackup"));
+  else downloadBytes(zip, name, "application/zip");
+  await window.acbPersist?.();                      // browser edition: keep the "last backup" date
+  toast(pass ? "Encrypted backup downloaded" : "Backup downloaded");
+  setTimeout(reloadPage, 900);
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest?.('a[href^="/backup.zip"]');
+  if (!a || e.button !== 0 || e.metaKey || e.ctrlKey) return;
+  e.preventDefault();
+  acbBackup();
+});
+
+// Settings > Passphrase lock (browser edition only; window.acbVault comes from bridge.js).
+function initLockPanel() {
+  const panel = $("#lock-panel");
+  if (!panel) return;
+  const v = window.acbVault;
+  if (!v || !acbCrypto.available()) {
+    panel.innerHTML = `<p style="margin:0" class="muted">The passphrase lock needs a browser with Web Crypto over HTTPS.</p>`;
+    return;
+  }
+  const on = v.state() === "on";
+  panel.innerHTML = on
+    ? `<p style="margin-top:0"><span class="pill ok">On</span> Your data in this browser is encrypted. The app asks for your
+         passphrase each time it opens; closing the tab locks it again.</p>
+       <div class="row"><button type="button" id="lock-change">Change passphrase</button><button type="button" id="lock-off">Turn off</button></div>`
+    : `<p style="margin-top:0"><span class="pill">Off</span> Your data in this browser is not encrypted: anyone who can use this
+         computer account can open this page and see it.</p>
+       <p class="muted small">With the lock on, the data is stored encrypted (AES-256) and the app asks for your passphrase each time
+         it opens. <b>If you forget the passphrase, the data can't be recovered</b>, except from a backup: download an
+         encrypted backup first.</p>
+       <div class="row"><button type="button" class="primary" id="lock-on">Turn on the passphrase lock</button></div>`;
+  const settle = async (job, msg) => {         // run, redraw the page, then say how it went
+    let error = null;
+    try { await job; } catch (e) { error = String(e.message || e); }
+    await reloadPage();
+    toast(error || msg, !!error);
+  };
+  const current = (title) => askPassphrase({ title, intro: "Enter your current passphrase.", okLabel: "Continue",
+    check: async (p) => ((await v.verify(p)) ? { value: p } : { error: "That's not the current passphrase." }) });
+  $("#lock-on")?.addEventListener("click", async () => {
+    const pass = await askPassphrase({ title: "Turn on the passphrase lock", confirm: true, okLabel: "Encrypt my data",
+      intro: "The app will ask for this passphrase each time it opens in this browser.",
+      ack: "I understand that if I forget it, my data can only be recovered from a backup." });
+    if (!pass) return;
+    toast("Encrypting your data…");
+    await settle(v.enable(pass), "Passphrase lock on: your data is encrypted");
+  });
+  $("#lock-change")?.addEventListener("click", async () => {
+    if (!(await current("Change passphrase"))) return;
+    const pass = await askPassphrase({ title: "New passphrase", confirm: true, okLabel: "Change passphrase" });
+    if (!pass) return;
+    await settle(v.enable(pass), "Passphrase changed");
+  });
+  $("#lock-off")?.addEventListener("click", async () => {
+    if (!(await current("Turn off the passphrase lock"))) return;
+    if (!confirm("Store your data in this browser without encryption?")) return;
+    await settle(v.disable(), "Passphrase lock off");
+  });
+}
+{
+  const init = window.acbInit;
+  window.acbInit = () => { init(); initLockPanel(); };
+}
