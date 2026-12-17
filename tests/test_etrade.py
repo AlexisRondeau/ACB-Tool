@@ -202,3 +202,64 @@ def test_vmware_dividend_button_adds_income_once_without_changing_acb(tmp_path):
     assert "</svg>in your records" in html and "to my records" not in html
     rows = c.get("/transactions?view=rows&symbol=VMW").text
     assert "2,740.00" in rows or "2740.00" in rows
+
+
+def _conf(trade_date, settle, sym, side, qty, price, commission="4.95", fee="0.02"):
+    return (f"TRADE CONFIRMATION Page 1 of 2 TRADE DATE SETL DATE MKT / CPT SYMBOL / CUSIP BUY / SELL QUANTITY PRICE "
+            f"ACCT TYPE {trade_date} {settle} 6 1 {sym} {side} {qty} ${price} Stock Plan PRINCIPAL $1,000.00 "
+            f"COMPANY NAME CL A COMMISSION ${commission} FEE ${fee} NET AMOUNT $995.03\n")
+
+
+# Made-up confirmations in E*TRADE's layout: one PDF holding three trades.
+CONFIRMATIONS = ("E*TRADE Securities LLC PO Box 0 Account Name: TEST ACCOUNT\n"
+                 + _conf("06/24/20", "06/26/20", "VMW", "SELL", "10", "119.00")
+                 + _conf("12/11/23", "12/13/23", "AVGO", "SELL", "2", "1,000.10", "9.95", "0.03")
+                 + _conf("12/11/23", "12/13/23", "AVGO", "SELL", "1", "1,000.10", "0.00", "0.01"))
+
+
+def test_trade_confirmation_reads_every_trade_with_its_fees():
+    assert etrade.detect_trade_confirmation(CONFIRMATIONS)
+    assert not etrade.detect_release(CONFIRMATIONS) and not etrade.detect_merger_statement(CONFIRMATIONS)
+    txns, warnings = etrade.parse_trade_confirmation(CONFIRMATIONS, "c.pdf")
+    assert warnings == ["c.pdf: 3 trade(s) read."]
+    vmw, a, b = txns
+    assert (vmw.date, vmw.kind, vmw.symbol, vmw.qty, vmw.price, vmw.fees) == (date(2020, 6, 24), Kind.SELL, "VMW", D(10), D("119.00"), D("4.97"))
+    assert "settled 2020-06-26" in vmw.note and "commission US$4.95" in vmw.note
+    assert (a.symbol, a.qty, a.price, a.fees) == ("AVGO", D(20), D("100.010"), D("9.98"))   # before the 10-for-1 split
+    assert len({t.source for t in txns}) == 3 and all(t.source.startswith(etrade.CONF_PREFIX) for t in txns)
+
+
+def _stage_pdf(st, monkeypatch, text, name="TradeConfirmations.pdf"):
+    from acb.web import store as store_mod
+    monkeypatch.setattr(store_mod.pdf_text, "extract_text", lambda path: text)
+    return st.stage(name, b"%PDF-1.4 test", "")
+
+
+def test_trade_confirmation_fills_fees_of_gains_and_losses_sales(tmp_path, monkeypatch):
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+    gl, _ = etrade.parse_gains_losses(_gl(tmp_path))
+    st._save(gl)
+    rec = _stage_pdf(st, monkeypatch, CONFIRMATIONS)
+    assert rec["format"] == "etrade-trade-confirmation"
+    assert not [r for r in rec["rows"] if r["status"] == "new"]        # nothing added twice
+    sales = {(t.symbol, t.date): t for t in st.txns() if t.kind == Kind.SELL}
+    v = sales[("VMW", date(2020, 6, 24))]
+    assert (v.price, v.fees) == (D("119.00"), D("4.97")) and "from the trade confirmation" in v.note
+    a = sales[("AVGO", date(2023, 12, 11))]                            # two trades, one Gains & Losses sale
+    assert (a.qty, a.price, a.fees) == (D(30), D("100.010000"), D("9.99"))
+    assert {v.source, a.source} <= set(st.documents_by_source())       # the PDF is their proof
+    again = _stage_pdf(st, monkeypatch, CONFIRMATIONS, "copy.pdf")     # same PDF again: no change, nothing new
+    assert not [r for r in again["rows"] if r["status"] == "new"]
+
+
+def test_gains_and_losses_after_confirmations_skips_their_sales(tmp_path, monkeypatch):
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+    rec = _stage_pdf(st, monkeypatch, CONFIRMATIONS)
+    assert len([r for r in rec["rows"] if r["status"] == "new"]) == 3
+    st.accept(rec["id"], [r["row"] for r in rec["rows"] if r["include"]])
+    gl = st.stage("G&L_Expanded2023.xlsx", _gl(tmp_path).read_bytes(), "")
+    new = [r["row"] for r in gl["rows"] if r["status"] == "new"]
+    assert [(r["date"], r["symbol"]) for r in new if r["kind"] == "SELL"] == [("2023-11-24", "AVGO")]
+    assert any("already imported from trade confirmations" in w for w in gl["warnings"])

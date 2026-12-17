@@ -272,6 +272,80 @@ def parse_merger_statement(text: str, filename: str = "") -> tuple[list[Txn], li
     return rows, warnings
 
 
+# ------------------------------------------------------------------ trade confirmations
+CONF_PREFIX = "etrade:conf:"
+_TRADE = re.compile(r"(\d{2}/\d{2}/\d{2}) (\d{2}/\d{2}/\d{2}) (?:\d+ ){0,3}([A-Z][A-Z.]{0,5}) (BUY|SELL) "
+                    r"([\d,]+(?:\.\d+)?) \$([\d,]+(?:\.\d+)?)")
+_CHARGE = re.compile(r"\b(COMMISSION|(?:[A-Z]+ )?FEE)S? \$([\d,]+\.\d{2})")
+
+
+def detect_trade_confirmation(text: str) -> bool:
+    flat = re.sub(r"\s+", " ", text).upper()
+    return "TRADE CONFIRMATION" in flat and "NET AMOUNT" in flat and "E*TRADE" in flat and bool(_TRADE.search(
+        re.sub(r"\s+", " ", text)))
+
+
+def parse_trade_confirmation(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
+    """E*TRADE trade confirmations (one trade or several in one PDF): trade date, buy/sell, shares, price per
+    share, and the commission and fees, which the Gains & Losses file doesn't give."""
+    flat = re.sub(r"\s+", " ", text)
+    found = list(_TRADE.finditer(flat))
+    txns = []
+    for i, m in enumerate(found):
+        block = flat[m.end(): found[i + 1].start() if i + 1 < len(found) else len(flat)]
+        block = block.split("NET AMOUNT", 1)[0] + "NET AMOUNT"
+        d = datetime.strptime(m.group(1), "%m/%d/%y").date()
+        settle = datetime.strptime(m.group(2), "%m/%d/%y").date()
+        qty, price = _n(m.group(5)), _n(m.group(6))
+        charges = [(name, _n(v)) for name, v in _CHARGE.findall(block)]
+        fees = sum((v for _, v in charges), Decimal(0))
+        sym = _symbol(m.group(3), d)
+        kind = Kind.SELL if m.group(4) == "SELL" else Kind.BUY
+        plan = "Stock Plan" in block[:40]
+        t = Txn(date=d, kind=kind, symbol=sym, qty=qty, price=price, fees=fees, currency="USD",
+                account=ACCOUNT if plan else "E*TRADE", source=CONF_PREFIX + _src("conf", sym, d, kind.value, qty, price,
+                                                                               fees)[len("etrade:"):],
+                note=f"E*TRADE trade confirmation: {kind.value.lower()} {qty.normalize():f} @ US${price.normalize():f}, "
+                     f"settled {settle}" + "".join(f", {n.lower()} US${v:,.2f}" for n, v in charges))
+        if splits.factor(t.symbol, t.date) != 1:
+            splits.restate(t)
+        txns.append(t)
+    warnings = [f"{filename}: {len(txns)} trade(s) read." if txns else
+                f"{filename}: no trade found in this confirmation."]
+    return txns, warnings
+
+
+def match_confirmations(found: list[Txn], existing: list[Txn]) -> list[tuple[Txn, list[Txn]]]:
+    """Sales already imported from Gains & Losses that these confirmations describe: (existing sale, its trades).
+    Gains & Losses adds up the trades of one day, so the trades of a day are matched together first, then one by one."""
+    pool = [x for x in existing if x.kind == Kind.SELL and not x.source.startswith(CONF_PREFIX)]
+    used: set[int] = set()
+    out = []
+    groups: dict[tuple, list[Txn]] = {}
+    for t in found:
+        if t.kind == Kind.SELL:
+            groups.setdefault((t.symbol, t.date), []).append(t)
+    for (sym, d), ts in groups.items():
+        total = sum((t.qty for t in ts), Decimal(0))
+        x = next((x for x in pool if id(x) not in used and x.symbol == sym and x.date == d and x.qty == total), None)
+        if x is not None:
+            used.add(id(x)); out.append((x, ts)); continue
+        for t in ts:
+            x = next((x for x in pool if id(x) not in used and x.symbol == sym and x.date == d and x.qty == t.qty), None)
+            if x is not None:
+                used.add(id(x)); out.append((x, [t]))
+    return out
+
+
+def covered_by_confirmations(sales: list[Txn], existing: list[Txn]) -> list[Txn]:
+    """Gains & Losses sales whose trades are already in from confirmations (same stock, day and total shares)."""
+    conf: dict[tuple, Decimal] = {}
+    for x in existing:
+        if x.kind == Kind.SELL and x.source.startswith(CONF_PREFIX):
+            conf[(x.symbol, x.date)] = conf.get((x.symbol, x.date), Decimal(0)) + x.qty
+    return [t for t in sales if t.kind == Kind.SELL and conf.get((t.symbol, t.date)) == t.qty]
+
+
 # ------------------------------------------------------------------ RSU release confirmations
 def detect_release(text: str) -> bool:
     return "RELEASE CONFIRMATION" in text.upper() and "Market Value Per Share" in text and "Release Date" in text
