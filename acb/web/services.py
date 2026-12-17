@@ -10,7 +10,7 @@ from decimal import Decimal
 from .. import drip as drip_plan
 from ..engine import Options, SecurityResult, compute, fx_date, link_sell_to_cover
 from ..fx import BankOfCanadaFx, FxError
-from ..importers import splits
+from ..importers import etrade, splits
 from ..income import summarize as income_summary
 from ..models import Kind, Txn
 from .store import Store
@@ -233,8 +233,12 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
             add("error", f"{sym}: {ACQUIRE_NAMES[t.kind]} of {t.qty.normalize():f} share(s) on {t.date} has no cost",
                 "These shares count as costing $0, which overstates your gain when they're sold. "
                 + ("Enter the total ACB in Amount, or the ACB per share in Price." if t.kind == Kind.OPENING
+                   else "Import its E*TRADE release confirmation (PDF): it fills in the market value per share. "
+                        "Or enter the price per share yourself." if etrade.RELEASE_FMV_NOTE in (t.note or "")
                    else "Enter the price per share."),
-                [{"label": "Fix this transaction", "edit": t.source, "primary": True}])
+                [{"label": "Fix this transaction", "edit": t.source, "primary": True}]
+                + ([{"label": "Import release confirmation", "href": "/import?broker=etrade"}]
+                   if etrade.RELEASE_FMV_NOTE in (t.note or "") else []))
         if len(free) > 5:
             add("error", f"{sym}: {len(free) - 5} more acquisition(s) with no cost", "Check the ACB ledger.",
                 [{"label": "Open ACB ledger", "href": f"/ledger/{sym}"}])

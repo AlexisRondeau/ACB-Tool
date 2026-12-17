@@ -228,6 +228,7 @@ class Store:
         path = self.document_path(doc_hash)
         ext = path.suffix.lower()
         fmt, txns, warnings, text = None, [], [], ""
+        explain: dict[str, str] = {}      # source -> why, for rows this file filled in rather than added
         if ext == ".csv":
             fmt = "adjustedcostbase.ca" if acbca.detect(path) else schwab.detect(path)
             if fmt:
@@ -263,9 +264,19 @@ class Store:
                     self.update(x.source, {"price": str(value), "note": x.note.replace(
                         etrade.RELEASE_FMV_NOTE, f"market value US${value.normalize():f}/sh from the release confirmation")},
                         reason=f"value from release confirmation {_safe_name(filename)}")
+                    explain[x.source] = (f"Price filled in: this release was already in your transactions without a "
+                                         f"price. It now has US${value.normalize():f}/sh from this confirmation, which "
+                                         "is linked to it as proof. Nothing else to add.")
+                have = {x.source for x in self.txns()}
+                for t in txns:
+                    if t.source in have:
+                        self.link(doc_hash, [t.source])
+                        explain.setdefault(t.source, "Already in your transactions, with this price per share. "
+                                                     "This confirmation is linked to it as proof.")
                 if filled:
-                    warnings.append(f"{len(filled)} release(s) already imported from Benefit History got their market "
-                                    "value from this confirmation.")
+                    warnings.append(f"Price per share filled in for {len(filled)} release(s) that were already in "
+                                    "your transactions without one. They are listed below as already imported: "
+                                    "nothing else to add, press Accept or Discard.")
             elif etrade.detect_trade_confirmation(text):
                 fmt = "etrade-trade-confirmation"
                 txns, warnings = etrade.parse_trade_confirmation(text, _safe_name(filename))
@@ -314,6 +325,9 @@ class Store:
             fmt = "other"
 
         rows = self._mark_other_securities(self.classify(txns), txns)
+        for r, t in zip(rows, txns):
+            if t.source in explain and r["status"] == "already_imported":
+                r["why"] = explain[t.source]
         rec = {"id": uuid.uuid4().hex[:10], "filename": _safe_name(filename), "doc": doc_hash, "format": fmt,
                "created": _now(), "status": "staged", "warnings": warnings, "text": text[:200000],
                "rows": rows, "added": [], "skipped": 0}
