@@ -28,6 +28,7 @@ CASH_PER_SHARE = Decimal("142.50")         # USD per VMware share (cash consider
 AVGO_FMV_AT_CLOSE = Decimal("979.50")      # USD per pre-split AVGO share used in Broadcom's Form 8937 (check it)
 ACCOUNT = "E*TRADE Stock Plan"
 RELEASE_FMV_NOTE = "market value at release needed"
+GAIN_FMV_NOTE = "from the taxable gain in Benefit History"   # replaced by a release confirmation's exact value
 
 # VMware special dividends (US$ per share). The US treated part of each as a return of capital; in Canada a distribution
 # from a US company is normally a dividend in full (no ACB change). Sources: VMware 8-K filings.
@@ -146,6 +147,38 @@ def parse_gains_losses(path: Path) -> tuple[list[Txn], list[str]]:
     return txns, warnings
 
 
+def _release_values(rs: list[tuple]) -> dict[tuple[str, date], Decimal]:
+    """{(grant, release date): market value per share} from the Restricted Stock sheet's tax rows: each vest period's
+    taxable gain (all jurisdictions' rows are the same gain, so one is used) divided by the shares vested that day.
+    The sheet repeats some column names, so the vest-schedule columns are found after "Vest Date"."""
+    h = list(rs[0])
+    try:
+        kind, grant_c, period_c, date_c = h.index("Record Type"), h.index("Grant Number"), h.index("Vest Period"), \
+            h.index("Vest Date")
+        vested_c, gain_c = h.index("Vested Qty.", date_c), h.index("Taxable Gain")
+        ev_date, ev_type, ev_qty = h.index("Date"), h.index("Event Type"), h.index("Qty. or Amount")
+    except ValueError:
+        return {}
+    when, gain, vested = {}, {}, {}
+    for r in rs[1:]:
+        if not r:
+            continue
+        g = str(r[grant_c] or "")
+        if r[kind] == "Vest Schedule":
+            when[(g, r[period_c])] = (_d(r[date_c]), _n(r[vested_c]))
+        elif r[kind] == "Tax Withholding" and (g, r[period_c]) not in gain:
+            gain[(g, r[period_c])] = _n(r[gain_c])
+        elif r[kind] == "Event" and str(r[ev_type]).strip().lower() == "shares vested":
+            vested[(g, _d(r[ev_date]))] = _n(r[ev_qty])
+    out = {}
+    for (g, period), total in gain.items():
+        d, sched_qty = when.get((g, period), (None, Decimal(0)))
+        qty = vested.get((g, d)) or sched_qty
+        if d and qty and total > 0:
+            out[(g, d)] = (total / qty).quantize(Decimal("0.0001"))
+    return out
+
+
 def parse_benefit_history(path: Path) -> tuple[list[Txn], list[str]]:
     sheets = _sheets(path)
     txns, warnings = [], []
@@ -167,10 +200,11 @@ def parse_benefit_history(path: Path) -> tuple[list[Txn], list[str]]:
                             currency="USD", account=ACCOUNT, source=_src("espp", sym, d, qty, paid),
                             note=f"E*TRADE ESPP purchase: paid US${paid}/sh, market value US${fmv}/sh"))
     rs = sheets.get("Restricted Stock", [])
-    releases = 0
+    releases = priced = 0
     if rs:
         h = list(rs[0])
         c = {k: h.index(k) for k in ("Record Type", "Symbol", "Grant Number", "Date", "Event Type", "Qty. or Amount")}
+        fmv = _release_values(rs)
         sym_raw = ""
         for r in rs[1:]:
             if not r:
@@ -183,19 +217,28 @@ def parse_benefit_history(path: Path) -> tuple[list[Txn], list[str]]:
                     continue
                 sym = _symbol(sym_raw, d)
                 releases += 1
-                txns.append(Txn(date=d, kind=Kind.VEST, symbol=sym, qty=qty, price=Decimal(0), currency="USD",
+                value = fmv.get((grant, d), Decimal(0))
+                priced += bool(value)
+                txns.append(Txn(date=d, kind=Kind.VEST, symbol=sym, qty=qty, price=value, currency="USD",
                                 account=ACCOUNT, lot=f"{grant}@{d.isoformat()}", source=_rsu_src(grant, d, qty),
-                                note=f"E*TRADE RSU release, grant {grant}: {qty} net shares; {RELEASE_FMV_NOTE} "
-                                     "(on the release confirmation)"))
+                                note=f"E*TRADE RSU release, grant {grant}: {qty} net shares; " + (
+                                    f"market value US${value.normalize():f}/sh {GAIN_FMV_NOTE} (taxable gain / shares "
+                                    "vested; a release confirmation gives the exact value)" if value else
+                                    f"{RELEASE_FMV_NOTE} (on the release confirmation)")))
     for t in txns:
         if splits.factor(t.symbol, t.date) != 1:
             splits.restate(t)
     if txns:
         warnings.append(f"{path.name}: {sum(t.kind == Kind.ESPP for t in txns)} ESPP purchase(s) and {releases} RSU "
                         "release(s) read. Sales come from the Gains & Losses files, not from this one.")
-    if releases:
-        warnings.append("RSU releases have no market value in this file: enter the price per share on the release "
-                        "date (from each release confirmation) in Price, or import the release confirmations.")
+    if priced:
+        warnings.append(f"{priced} RSU release(s) got their market value from the taxable gain in this file (taxable gain "
+                        "/ shares vested). Release confirmations (PDF) are optional: they give the exact value and "
+                        "replace it.")
+    if releases > priced:
+        warnings.append(f"{releases - priced} RSU release(s) have no market value in this file: enter the price per "
+                        "share on the release date (from each release confirmation) in Price, or import the release "
+                        "confirmations.")
     if any(t.symbol == "VMW" for t in txns):
         warnings.append("Rows before the Broadcom merger (Nov 22, 2023) are VMware (VMW) shares, though E*TRADE now "
                         "labels them AVGO. Their conversion to Broadcom is added with the merger statement or the "
@@ -380,12 +423,15 @@ def parse_release(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
     return txns, warnings
 
 
-def fill_release_values(found: list[Txn], existing: list[Txn]) -> list[tuple[Txn, Decimal]]:
-    """Releases already in the journal (from Benefit History) without a value: (existing row, value to set)."""
+def fill_release_values(found: list[Txn], existing: list[Txn], exact: bool = True) -> list[tuple[Txn, Decimal]]:
+    """Releases already in the journal (from Benefit History) to give a value: (existing row, value to set). Those
+    without a value always; with exact=True (a release confirmation), also those valued from the taxable gain."""
     by_src = {t.source: t for t in existing if t.kind == Kind.VEST}
     out = []
     for f in found:
         x = by_src.get(f.source)
-        if x is not None and not x.price:
+        if x is None or not f.price:
+            continue
+        if not x.price or (exact and GAIN_FMV_NOTE in (x.note or "") and x.price != f.price):
             out.append((x, f.price))
     return out

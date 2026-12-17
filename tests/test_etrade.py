@@ -277,3 +277,47 @@ def test_release_confirmation_says_it_filled_the_price_and_links_itself(tmp_path
     assert st.txns()[0].price == found[0].price and blank.source in st.documents_by_source()
     again = _stage_pdf(st, monkeypatch, RELEASE, "release-copy.pdf")
     assert again["rows"][0]["why"].startswith("Already in your transactions, with this price")
+
+
+RS_HEAD = ["Record Type", "Symbol", "Grant Date", "Settlement Type", "Granted Qty.", "Withheld Qty.", "Vested Qty.",
+           "Deferred / Pending Release Qty.", "Sellable Qty.", "Est. Market Value", "Grant Number", "Achieved Qty.",
+           "Unvested Qty.", "Type", "Unreleased Dividend Value", "Award Price", "Class", "Status", "Pending Sale Qty.",
+           "Blocked Qty.", "Cancelled Qty.", "Date", "Event Type", "Qty. or Amount", "Vest Period", "Vest Date",
+           "Deferred Until", "Granted Qty.", "Achieved Qty.", "Reason for cancelled qty", "Cancelled Qty.",
+           "Date Cancelled", "Vested Qty.", "Released Qty", "Released Amount", "Sellable Qty.", "Blocked Qty.",
+           "Total Taxes Paid", "Tax Description", "Taxable Gain", "Effective Tax Rate", "Withholding Amount"]
+
+
+def _benefit_with_tax(tmp_path, with_tax=True):
+    row = lambda **kv: [kv.get(h) for h in RS_HEAD[:24]] + [kv.get("_" + h) for h in RS_HEAD[24:]]
+    rs = [RS_HEAD, row(**{"Record Type": "Grant", "Symbol": "AVGO", "Grant Number": "G7"}),
+          row(**{"Record Type": "Event", "Grant Number": "G7", "Date": "02/01/2022", "Event Type": "Shares vested", "Qty. or Amount": 21}),
+          row(**{"Record Type": "Event", "Grant Number": "G7", "Date": "02/01/2022", "Event Type": "Shares released", "Qty. or Amount": 9}),
+          row(**{"Record Type": "Vest Schedule", "Grant Number": "G7", "_Vest Period": 1, "_Vest Date": "02/01/2022", "_Vested Qty.": 21})]
+    if with_tax:
+        rs.append(row(**{"Record Type": "Tax Withholding", "Grant Number": "G7", "_Vest Period": 1,
+                         "_Tax Description": "Canada", "_Taxable Gain": 2697.87}))
+    return _xlsx(tmp_path / "BenefitHistory.xlsx", {"Restricted Stock": rs})
+
+
+def test_benefit_history_values_releases_from_their_taxable_gain(tmp_path):
+    txns, warnings = etrade.parse_xlsx(_benefit_with_tax(tmp_path))
+    (v,) = txns
+    assert (v.date, v.symbol, v.qty, v.price) == (date(2022, 2, 1), "VMW", D(9), D("128.4700"))   # 2697.87 / 21 vested
+    assert etrade.GAIN_FMV_NOTE in v.note and any("got their market value" in w for w in warnings)
+
+
+def test_release_values_fill_in_and_the_confirmation_wins(tmp_path, monkeypatch):
+    from acb.web.store import Store
+    (tmp_path / "old").mkdir()
+    st = Store(tmp_path / "data")
+    blank, _ = etrade.parse_xlsx(_benefit_with_tax(tmp_path / "old", with_tax=False))
+    st._save(blank)
+    assert st.txns()[0].price == 0
+    rec = st.stage("BenefitHistory.xlsx", _benefit_with_tax(tmp_path).read_bytes(), "")   # re-import, now with tax rows
+    assert rec["rows"][0]["why"].startswith("Price filled in") and st.txns()[0].price == D("128.47")
+    exact = (RELEASE.replace("Award Number G1", "Award Number G7").replace("03-01-2023", "02-01-2022")
+             .replace("$150.250000", "$128.475000"))
+    rec = _stage_pdf(st, monkeypatch, exact, "release.pdf")
+    assert rec["rows"][0]["why"].startswith("Price confirmed")
+    assert st.txns()[0].price == D("128.475") and "from the release confirmation" in st.txns()[0].note

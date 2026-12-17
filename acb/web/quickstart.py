@@ -22,7 +22,7 @@ BROKERS = {
         {"format": "etrade-benefit-history", "label": "Benefit History (Excel)", "needed": True,
          "alt": "adjustedcostbase.ca"},
         {"format": "etrade-gains-losses", "label": "Gains & Losses (Excel), each year you sold", "needed": False},
-        {"format": "etrade-release-confirmation", "label": "RSU release confirmations (PDF)", "needed": False},
+        {"format": "etrade-release-confirmation", "label": "RSU release confirmations (PDF), optional: exact release values", "needed": False},
         {"format": "etrade-trade-confirmation", "label": "Trade confirmations (PDF), for each sale's fees", "needed": False},
         {"format": "etrade-merger-statement", "label": "Oct–Nov 2023 statement, if you held VMware at the merger",
          "needed": False}]},

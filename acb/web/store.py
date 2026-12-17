@@ -240,6 +240,19 @@ class Store:
             fmt = etrade.detect_xlsx(path)
             if fmt:
                 txns, warnings = etrade.parse_xlsx(path)
+                if fmt == "etrade-benefit-history":
+                    for x, value in etrade.fill_release_values(txns, self.txns(), exact=False):
+                        self.update(x.source, {"price": str(value), "note": x.note.replace(
+                            f"{etrade.RELEASE_FMV_NOTE} (on the release confirmation)",
+                            f"market value US${value.normalize():f}/sh {etrade.GAIN_FMV_NOTE} (taxable gain / shares "
+                            "vested; a release confirmation gives the exact value)")},
+                            reason=f"value from the taxable gain in {_safe_name(filename)}")
+                        explain[x.source] = (f"Price filled in: this release was already in your transactions without "
+                                             f"a price. It now has US${value.normalize():f}/sh, worked out from the "
+                                             "taxable gain in this file. Nothing else to add.")
+                    if explain:
+                        warnings.append(f"Price per share filled in for {len(explain)} release(s) that were already in "
+                                        "your transactions without one.")
                 if fmt == "etrade-gains-losses":
                     covered = {id(t) for t in etrade.covered_by_confirmations(txns, self.txns())}
                     if covered:
@@ -261,12 +274,17 @@ class Store:
                 txns, warnings = etrade.parse_release(text, _safe_name(filename))
                 filled = etrade.fill_release_values(txns, self.txns())
                 for x, value in filled:
-                    self.update(x.source, {"price": str(value), "note": x.note.replace(
-                        etrade.RELEASE_FMV_NOTE, f"market value US${value.normalize():f}/sh from the release confirmation")},
-                        reason=f"value from release confirmation {_safe_name(filename)}")
-                    explain[x.source] = (f"Price filled in: this release was already in your transactions without a "
-                                         f"price. It now has US${value.normalize():f}/sh from this confirmation, which "
-                                         "is linked to it as proof. Nothing else to add.")
+                    note = (f"E*TRADE RSU release, grant {x.lot.split('@')[0]}: {x.qty.normalize():f} net shares; market "
+                            f"value US${value.normalize():f}/sh from the release confirmation")
+                    self.update(x.source, {"price": str(value), "note": note},
+                                reason=f"value from release confirmation {_safe_name(filename)}")
+                    explain[x.source] = (
+                        (f"Price filled in: this release was already in your transactions without a price. It now has "
+                         if not x.price else
+                         f"Price confirmed: this release had US${x.price.normalize():f}/sh worked out from Benefit "
+                         "History; it now has the exact ")
+                        + f"US${value.normalize():f}/sh from this confirmation, which is linked to it as proof. "
+                          "Nothing else to add.")
                 have = {x.source for x in self.txns()}
                 for t in txns:
                     if t.source in have:
