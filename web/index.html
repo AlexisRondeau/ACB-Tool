@@ -24,8 +24,15 @@
     <div class="card">
       <h1>ACB Tracker</h1>
       <p class="sub">Adjusted cost base and capital gains for your shares, for Canadian and Québec taxes.</p>
-      <div class="bar"><div id="boot-bar"></div></div>
-      <div id="boot-status" class="muted">Starting…</div>
+      <div id="boot-progress"><div class="bar"><div id="boot-bar"></div></div>
+        <div id="boot-status" class="muted">Starting…</div></div>
+      <form id="unlock" hidden>
+        <p><b>Your data is locked.</b> Enter your passphrase to open it.</p>
+        <div class="row" style="justify-content:center"><input name="pass" type="password" autocomplete="current-password"
+          aria-label="Passphrase" placeholder="Passphrase" required style="min-width:240px"><button class="primary">Unlock</button></div>
+        <p id="unlock-err" class="err" role="alert" style="text-align:center"></p>
+        <p class="muted" style="font-size:12px"><a href="#" id="unlock-forgot">Forgot your passphrase?</a></p>
+      </form>
       <p class="muted" style="font-size:12px; margin-top:18px">Everything runs inside your browser: your data never leaves this
         device. The first visit downloads about 20&nbsp;MB of program files from this site; later visits are much faster.</p>
       <noscript><p class="err">This app needs JavaScript.</p></noscript>

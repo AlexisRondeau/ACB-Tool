@@ -245,3 +245,10 @@ html.privacy input[inputmode="decimal"]:focus, html.privacy input[type="number"]
 @media (max-width: 860px) { .side-nav .privacy-toggle { padding: 8px; width: auto; } }
 .privacy-only { display: none; }
 html.privacy .privacy-only { display: block; } html.privacy .ev-detail table { display: none; }
+/* passphrase dialogs (encrypted backups, passphrase lock) */
+dialog.pass-dialog { width: min(480px, 96vw); }
+.pass-dialog label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.pass-dialog label.show { flex-direction: row; align-items: flex-start; gap: 8px; font-size: 13px; }
+.pass-dialog .intro { margin-top: 0; } .pass-dialog .small, .small { font-size: 12px; }
+.pass-dialog .err { color: var(--error); min-height: 1em; margin: 4px 0 0; }
+.pass-dialog .foot .spacer { flex: 1; }

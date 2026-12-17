@@ -26,13 +26,172 @@ function bootError(e) {
 }
 
 // ---------- persistence (IndexedDB) ----------
+// Two ways to keep /idb between visits:
+//  - "idbfs" (default): Emscripten's IDBFS, files stored as they are in IndexedDB "/idb".
+//  - "vault" (once the passphrase lock has been used): our own IndexedDB "acb-vault", one record per file, each
+//    encrypted with AES-256-GCM (key from the passphrase, never stored) or, after the lock is turned off, plain.
+//    Records are written under a generation number; switching (lock on, new passphrase, lock off) writes a complete
+//    new generation first, then flips the "meta" record in one step, then deletes the old one. An interruption
+//    therefore always leaves one complete, readable copy.
 let syncChain = Promise.resolve();
-function syncfs(populate) {
+const queue = (job) => (syncChain = syncChain.then(job, job));
+function idbfsSync(populate) {
   // populate=true: IndexedDB -> memory (at start); false: memory -> IndexedDB (after every change)
-  syncChain = syncChain.then(() => new Promise((res, rej) => py.FS.syncfs(populate, (err) => (err ? rej(err) : res()))));
-  return syncChain;
+  return new Promise((res, rej) => py.FS.syncfs(populate, (err) => (err ? rej(err) : res())));
 }
-const persist = () => syncfs(false);
+
+const VAULT_DB = "acb-vault", IDBFS_DB = "/idb", SMALL = 1 << 20;
+const vault = { db: null, meta: null, key: null, stamps: new Map() };   // stamps: path -> what was last saved
+
+const reqP = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const txDone = (tx) => new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = tx.onabort = () => rej(tx.error || new Error("IndexedDB write failed")); });
+function openVaultDb() {
+  const r = indexedDB.open(VAULT_DB, 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore("meta"); r.result.createObjectStore("files"); };
+  return reqP(r);
+}
+const metaGet = () => reqP(vault.db.transaction("meta").objectStore("meta").get("meta"));
+function deleteDb(name) {
+  return new Promise((res) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => res(); });
+}
+async function dropIdbfs() {                       // the unencrypted copy, once the vault holds everything
+  const fs = py && py.FS.filesystems.IDBFS;
+  if (fs && fs.dbs && fs.dbs[IDBFS_DB]) { fs.dbs[IDBFS_DB].close(); delete fs.dbs[IDBFS_DB]; }
+  await deleteDb(IDBFS_DB);
+}
+
+function walk(dir = "/idb", out = []) {
+  for (const name of py.FS.readdir(dir)) {
+    if (name === "." || name === "..") continue;
+    const path = `${dir}/${name}`, st = py.FS.stat(path);
+    if (py.FS.isDir(st.mode)) { out.push({ path, dir: true }); walk(path, out); }
+    else out.push({ path, size: st.size, mtime: +st.mtime });
+  }
+  return out;
+}
+async function stampOf(e) {
+  if (e.dir) return "dir";
+  if (e.size >= SMALL) return `${e.size}:${e.mtime}`;          // documents: written once, under their hash
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", py.FS.readFile(e.path)));
+  return acbCrypto.b64(h);
+}
+const recKey = (gen, path) => `${gen}:${path}`;
+async function sealRecord(key, e) {
+  if (e.dir) return { dir: true };
+  const data = py.FS.readFile(e.path);
+  if (!key) return { data };
+  const { iv, ct } = await acbCrypto.encrypt(key, data, e.path);
+  return { iv, ct };
+}
+
+// Save what changed since the last save (only the files whose stamp differs) into generation `gen`.
+async function vaultSave(key = vault.key, gen = vault.meta.gen, stamps = vault.stamps) {
+  const entries = walk(), seen = new Set(), puts = [];
+  for (const e of entries) {
+    seen.add(e.path);
+    const st = await stampOf(e);
+    if (stamps.get(e.path) !== st) puts.push([e, st, await sealRecord(key, e)]);
+  }
+  const gone = [...stamps.keys()].filter((p) => !seen.has(p));
+  if (!puts.length && !gone.length) return;
+  const tx = vault.db.transaction("files", "readwrite"), store = tx.objectStore("files");
+  for (const [e, , rec] of puts) store.put(rec, recKey(gen, e.path));
+  for (const p of gone) store.delete(recKey(gen, p));
+  await txDone(tx);
+  for (const [e, st] of puts) stamps.set(e.path, st);
+  for (const p of gone) stamps.delete(p);
+}
+
+// Write everything as a new generation, then make it the current one, then delete the others.
+async function vaultSwitch(key, metaExtra) {
+  const gen = (vault.meta ? vault.meta.gen : 0) + 1, stamps = new Map();
+  await vaultSave(key, gen, stamps);
+  const meta = { gen, files: stamps.size, ...metaExtra };
+  const tx = vault.db.transaction("meta", "readwrite");
+  tx.objectStore("meta").put(meta, "meta");
+  await txDone(tx);
+  vault.meta = meta; vault.key = key; vault.stamps = stamps;
+  await vaultPrune();
+  await dropIdbfs();
+}
+async function vaultPrune() {                       // records of any other generation (an old copy, or an interrupted switch)
+  const keep = vault.meta ? `${vault.meta.gen}:` : "\u0000";
+  const tx = vault.db.transaction("files", "readwrite"), store = tx.objectStore("files");
+  const keys = await reqP(store.getAllKeys());
+  for (const k of keys) if (!String(k).startsWith(keep)) store.delete(k);
+  await txDone(tx);
+}
+
+async function keyFor(pass, meta = vault.meta) {
+  const key = await acbCrypto.deriveKey(pass, acbCrypto.unb64(meta.salt), meta.iterations);
+  try { await acbCrypto.decrypt(key, meta.check.iv, meta.check.ct, "acb-vault"); return key; } catch (e) { return null; }
+}
+async function vaultLoad() {
+  const tx = vault.db.transaction("files"), store = tx.objectStore("files");
+  const prefix = `${vault.meta.gen}:`;
+  const range = IDBKeyRange.bound(prefix, prefix + "\uffff");
+  const [keys, recs] = await Promise.all([reqP(store.getAllKeys(range)), reqP(store.getAll(range))]);
+  const files = [];
+  for (let i = 0; i < keys.length; i++) {
+    const path = String(keys[i]).slice(prefix.length), r = recs[i];
+    if (r.dir) { py.FS.mkdirTree(path); continue; }
+    const data = r.data || await acbCrypto.decrypt(vault.key, r.iv, r.ct, path);   // throws if tampered with
+    files.push([path, data]);
+  }
+  for (const [path, data] of files) {
+    py.FS.mkdirTree(path.slice(0, path.lastIndexOf("/")));
+    py.FS.writeFile(path, data);
+  }
+  vault.stamps = new Map();
+  for (const e of walk()) vault.stamps.set(e.path, await stampOf(e));
+}
+
+const persist = () => queue(() => (vault.meta ? vaultSave() : idbfsSync(false))).catch((e) => {
+  console.error(e); toast("Couldn't save your changes in this browser: " + (e.message || e), true);
+});
+window.acbPersist = persist;
+
+// For Settings > Passphrase lock (app.js).
+window.acbVault = {
+  state: () => (vault.meta && vault.meta.salt ? "on" : "off"),
+  verify: async (pass) => !!(vault.meta && vault.meta.salt && (await keyFor(pass))),
+  enable: (pass) => queue(async () => {           // also used to change the passphrase
+    const salt = acbCrypto.random(16), key = await acbCrypto.deriveKey(pass, salt);
+    const check = await acbCrypto.encrypt(key, new TextEncoder().encode("acb-vault-ok"), "acb-vault");
+    await vaultSwitch(key, { salt: acbCrypto.b64(salt), iterations: acbCrypto.ITERATIONS, check });
+  }),
+  disable: () => queue(() => vaultSwitch(null, {})),
+};
+
+// Unlock screen (index.html): resolves once the right passphrase is entered.
+function askUnlock() {
+  return new Promise((resolve) => {
+    const f = document.getElementById("unlock"), err = document.getElementById("unlock-err");
+    document.getElementById("boot-progress").hidden = true;
+    f.hidden = false;
+    f.pass.focus();
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = f.querySelector("button"); btn.disabled = true; err.textContent = "Checking…";
+      const key = await keyFor(f.pass.value);
+      btn.disabled = false;
+      if (!key) { err.textContent = "That passphrase isn't right."; f.pass.select(); return; }
+      err.textContent = "";
+      f.hidden = true;
+      document.getElementById("boot-progress").hidden = false;
+      resolve(key);
+    });
+    document.getElementById("unlock-forgot").addEventListener("click", async (e) => {
+      e.preventDefault();
+      const word = prompt("Without the passphrase your data can't be opened. You can erase it from this browser and " +
+                          "start over (then restore a backup from Settings).\n\nType ERASE to delete all ACB Tracker data in this browser:");
+      if ((word || "").trim().toUpperCase() !== "ERASE") return;
+      vault.db.close();
+      await deleteDb(VAULT_DB); await deleteDb(IDBFS_DB);
+      location.reload();
+    });
+  });
+}
 
 // ---------- requests to the Python app ----------
 async function call(method, url, body = null, headers = {}) {
@@ -163,8 +322,22 @@ async function boot() {
     bootStatus("Starting Python in your browser…", 8);
     py = await loadPyodide({ indexURL: PYODIDE_URL });
     py.FS.mkdirTree("/idb");
-    py.FS.mount(py.FS.filesystems.IDBFS, {}, "/idb");
-    await syncfs(true);
+    vault.db = await openVaultDb();
+    vault.meta = (await metaGet()) || null;
+    if (vault.meta) {                                  // the passphrase lock has been used in this browser
+      if (vault.meta.salt) {
+        bootStatus("Locked", 10);
+        vault.key = await askUnlock();
+      }
+      bootStatus("Opening your data…", 20);
+      await vaultLoad();
+      await vaultPrune();
+      await dropIdbfs();                               // an unencrypted copy left from before the lock, if any
+    } else {
+      await vaultPrune();                              // leftovers of an interrupted first switch
+      py.FS.mount(py.FS.filesystems.IDBFS, {}, "/idb");
+      await idbfsSync(true);
+    }
     bootStatus("Loading components (first visit only)…", 30);
     await py.loadPackage(PYODIDE_PACKAGES);
     bootStatus("Loading components (first visit only)…", 55);
