@@ -475,3 +475,13 @@ def test_vest_summary_colours_tax_and_kept_shares_and_hide_amounts_toggle(client
     assert "&lt;b&gt;" in summary_html("<b> kept")             # still escaped
     c, _ = client
     assert 'class="small privacy-toggle"' in c.get("/").text
+
+
+def test_backup_records_whether_it_will_be_encrypted_and_settings_offers_it(client):
+    c, data = client
+    assert c.get("/backup.zip?encrypted=1").content[:2] == b"PK"      # encrypted in the browser, with the passphrase
+    log = [json.loads(l) for l in (data / "audit.jsonl").read_text().splitlines()]
+    assert log[-1]["action"] == "backup.download" and log[-1]["encrypted"] is True
+    page = c.get("/settings").text
+    assert "Download encrypted backup" in page and 'accept=".acbbackup,.zip"' in page
+    assert 'id="lock-panel"' not in page                               # passphrase lock: browser edition only

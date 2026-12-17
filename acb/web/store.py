@@ -522,7 +522,9 @@ class Store:
         self.log("drip.update", symbol=symbol, before=before, after=after)
 
     # ---------- backup / restore (whole data folder as one zip) ----------
-    def backup_zip(self) -> bytes:
+    def backup_zip(self, encrypted: bool = False) -> bytes:
+        """The whole data folder as a zip. encrypted=True only records that the page will encrypt it with the
+        person's passphrase before saving it (that happens in their browser; the passphrase never reaches Python)."""
         import io
         import zipfile
         buf = io.BytesIO()
@@ -535,7 +537,7 @@ class Store:
         meta = self._read_json("meta.json", {})
         meta["last_backup"] = _now()
         self._write_json("meta.json", meta)
-        self.log("backup.download", bytes=buf.tell())
+        self.log("backup.download", bytes=buf.tell(), encrypted=encrypted)
         return buf.getvalue()
 
     def last_backup(self) -> str | None:

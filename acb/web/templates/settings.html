@@ -52,13 +52,17 @@
   March 1, 2026: record “on from 2021-…”, “off from 2024-06-10” and “on from 2026-03-01”. Dividends paid in cash while
   it's off are income only; reinvested ones also buy shares that add to your ACB.</p>
 
+{% if BROWSER %}<h2 id="lock">Passphrase lock</h2>
+<div class="card" id="lock-panel" style="max-width:720px"><p style="margin:0" class="muted">Loading…</p></div>
+{% endif %}
 <h2 id="backup">Backup</h2>
 <div class="card" style="max-width:720px">
-  <p style="margin-top:0">One file with everything: transactions, documents, change log, settings.
+  <p style="margin-top:0">One file with everything: transactions, documents, change log, settings. It's
+    <b>encrypted with a passphrase you choose</b>, so the file is safe in your Downloads folder, a cloud drive or an email.
     {% if BROWSER %}<b>Your data lives only in this browser</b>: download a backup regularly, and use it to move to another
     computer or browser.{% endif %}</p>
-  <div class="row"><a class="btn primary" href="/backup.zip">Download backup</a>
-    <label class="btn">Restore from a backup…<input type="file" accept=".zip" hidden onchange="acbRestore(this.files[0])"></label></div>
+  <div class="row"><a class="btn primary" href="/backup.zip">Download encrypted backup</a>
+    <label class="btn">Restore from a backup…<input type="file" accept=".acbbackup,.zip" hidden onchange="acbRestore(this.files[0])"></label></div>
   <p class="muted" style="font-size:12px">Restoring replaces the current data; a copy of the current data is kept first.</p>
 </div>
 
