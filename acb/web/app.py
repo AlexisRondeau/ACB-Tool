@@ -32,7 +32,7 @@ from ..importers import etrade
 from ..models import Kind, Txn
 from . import events as events_mod
 from .. import version
-from . import export, icons, security, services
+from . import export, icons, quickstart, security, services
 from .store import IMAGE_EXT, YEAR_STATUSES, Store
 
 HERE = Path(__file__).parent
@@ -202,13 +202,29 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         return page(request, "compare.html", rows=list(reversed(rows)), files=[p.name.split("-", 1)[1] for p in files],
                     symbol=symbol.upper(), only=only)
 
+    @app.get("/start", response_class=HTMLResponse)
+    def start_page(request: Request):
+        snap = services.snapshot(store, fx)
+        return page(request, "start.html", qs=quickstart.status(store, snap))
+
+    @app.post("/api/quickstart")
+    async def save_quickstart(request: Request):
+        b = await body(request)
+        brokers = b.get("brokers")
+        if not isinstance(brokers, list) or not all(x in quickstart.BROKERS for x in brokers):
+            raise HTTPException(400, "Unknown broker")
+        return {"ok": True, "brokers": quickstart.save_brokers(store, brokers)}
+
     @app.get("/import", response_class=HTMLResponse)
-    def import_page(request: Request):
+    def import_page(request: Request, broker: str = ""):
         cover = {}
         for t in store.txns():
             a = cover.setdefault(t.account or "Entered by hand", [t.date, t.date, 0])
             a[0], a[1], a[2] = min(a[0], t.date), max(a[1], t.date), a[2] + 1
-        return page(request, "import.html", imports=list(reversed(store.imports())), coverage=sorted(cover.items()))
+        chosen = quickstart.load(store).get("brokers", [])
+        tab = broker if broker in quickstart.BROKERS else (chosen[0] if chosen else "schwab")
+        return page(request, "import.html", imports=list(reversed(store.imports())), coverage=sorted(cover.items()),
+                    chosen=chosen, tab=tab, broker_files=quickstart.files(store, chosen), choices=quickstart.BROKERS)
 
     @app.get("/import/{import_id}", response_class=HTMLResponse)
     def review(request: Request, import_id: str):
@@ -245,6 +261,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         rec = services.reconcile(snap, symbol.upper(), qty)
         if not rec:
             raise HTTPException(404)
+        if rec["diff"] == 0 and rec["total"]:
+            quickstart.record_check(store, rec["symbol"], rec["total"])
         return page(request, "holdings.html", rec=rec, broker=broker)
 
     @app.get("/ledger/{symbol}", response_class=HTMLResponse)

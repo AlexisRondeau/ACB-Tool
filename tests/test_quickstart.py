@@ -1,0 +1,101 @@
+"""Quick start guide: steps tick themselves off from the data; the import page shows the chosen brokers' files."""
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from acb.fx import FixedFx
+from acb.web import quickstart, services
+from acb.web.app import create_app
+from acb.web.store import Store
+
+FIX = Path(__file__).parent / "fixtures"
+EAC = FIX / "EquityAwardsCenter_Transactions_20260101000000.csv"
+BRK = FIX / "Individual_XXX999_Transactions_20260101-000000.csv"
+
+
+@pytest.fixture
+def client(tmp_path):
+    return TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"}), tmp_path / "data"
+
+
+def snap(data):
+    return services.snapshot(Store(data), FixedFx("1.35"))
+
+
+def steps(data):
+    return {s["key"]: s["done"] for s in quickstart.status(Store(data), snap(data))["steps"]}
+
+
+def import_accept(c, path):
+    r = c.post("/api/upload", content=path.read_bytes(), headers={"x-filename": path.name})
+    iid = r.json()["id"]
+    return iid
+
+
+def accept(c, data, iid):
+    rec = json.loads((data / "staging" / f"{iid}.json").read_text())
+    rows = [r["row"] for r in rec["rows"] if r["include"]]
+    assert c.post(f"/api/import/{iid}/accept", json={"rows": rows}).status_code == 200
+
+
+def test_guide_ticks_steps_off_as_the_data_comes_in(client):
+    c, data = client
+    page = c.get("/start").text
+    assert "Quick start" in page and "0 of 6 done" in page and 'name="broker" value="schwab"' in page
+    assert c.post("/api/quickstart", json={"brokers": ["nope"]}).status_code == 400
+    assert c.post("/api/quickstart", json={"brokers": ["fidelity", "schwab"]}).json()["brokers"] == ["schwab", "fidelity"]
+    assert json.loads((data / "quickstart.json").read_text())["brokers"] == ["schwab", "fidelity"]
+    page = c.get("/start").text
+    assert "1 of 6 done" in page and "Equity Award Center transaction history" in page and "not imported yet" in page
+
+    # Schwab's two files: waiting for review, then added. Fidelity still missing, so the files step stays open.
+    iid = import_accept(c, EAC)
+    page = c.get("/start").text
+    assert "waiting for review" in page and f'href="/import/{iid}"' in page
+    accept(c, data, iid)
+    accept(c, data, import_accept(c, BRK))
+    s = steps(data)
+    assert s["review"] and not s["files"] and not s["check"] and not s["backup"]
+    c.post("/api/quickstart", json={"brokers": ["schwab"]})
+    assert steps(data)["files"]
+
+    # share count matches the broker -> remembered; a different count does not tick it
+    sn = snap(data)
+    held = {s: r.shares for s, r in sn.results.items() if r.shares}
+    for sym, n in held.items():
+        c.get(f"/holdings/{sym}", params={"broker": str(n + 1)})
+    assert not steps(data)["check"]
+    for sym, n in held.items():
+        c.get(f"/holdings/{sym}", params={"broker": str(n)})
+    assert steps(data)["check"]
+    assert any(e["action"] == "broker.check" for e in Store(data).audit())
+
+    # DRIP: every dividend payer needs an on/off choice
+    payers = sorted({t.symbol for t in sn.txns if t.kind.value in ("DIVIDEND", "DRIP")})
+    for sym in payers:
+        c.post(f"/api/drip/{sym}", json={"on": False, "from": "2020-01-01"})
+    assert steps(data)["drip"]
+
+    assert c.get("/backup.zip").status_code == 200
+    assert all(steps(data).values())
+    assert "All set" in c.get("/start").text and "6 of 6 done" in c.get("/start").text
+
+
+def test_import_page_has_broker_tabs_and_the_files_still_missing(client):
+    c, _ = client
+    page = c.get("/import").text
+    assert 'data-tabs="broker"' in page and 'data-tab="fidelity"' in page and 'data-panel="etrade"' in page
+    assert "Not sure which files you need?" in page and 'href="/start"' in page
+    c.post("/api/quickstart", json={"brokers": ["fidelity"]})
+    page = c.get("/import").text
+    assert 'data-tab="fidelity" aria-selected="true"' in page and "Custom transaction summary (PDF)" in page
+    assert 'data-tab="schwab" aria-selected="true"' in c.get("/import?broker=schwab").text
+
+
+def test_welcome_screen_and_menu_lead_to_the_guide(client):
+    c, _ = client
+    home = c.get("/").text
+    assert "Start the quick start guide" in home and 'class="card qs-cta" href="/start"' in home
+    assert '<a href="/start"' in home and ">Quick start</span>" in home
