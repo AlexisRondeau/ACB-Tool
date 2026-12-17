@@ -218,7 +218,7 @@ def latest_acbca_documents(store) -> list[Path]:
         sec = n.split(".")[2]
         if sec not in best or d["uploaded_at"] > best[sec]["uploaded_at"]:
             best[sec] = d
-    return [store.root / "documents" / d["stored"] for d in best.values()]
+    return [store.stored_file(d["stored"]) for d in best.values()]
 
 
 @dataclass

@@ -2,6 +2,8 @@
 {% block content %}
 <h1>Settings</h1>
 <p class="sub">Changes are recorded in the change log.</p>
+{% if journal_error %}<div class="hint-box backup-warn" role="alert" style="max-width:720px">Your transactions file can't be
+  read ({{ journal_error }}). <a href="/">See how to fix it</a>, or restore a backup below.</div>{% endif %}
 <form class="card" onsubmit="saveSettings(event)" style="max-width:720px">
   <div class="form-grid" style="grid-template-columns:1fr">
     <label style="flex-direction:row; gap:8px; align-items:flex-start; color:var(--text)"><input type="checkbox" name="designate_47_3" {{ "checked" if s.designate_47_3 }}>

@@ -195,8 +195,24 @@ class Store:
     def documents_for(self, source: str) -> list[dict]:
         return [d for d in self.documents().values() if source in d["links"]]
 
+    def documents_by_source(self) -> dict[str, list[dict]]:
+        """{transaction source: [documents linked to it]}, built in one pass over the document index."""
+        out: dict[str, list[dict]] = {}
+        for d in self.documents().values():
+            for s in d["links"]:
+                out.setdefault(s, []).append(d)
+        return out
+
+    def stored_file(self, stored: str) -> Path:
+        """The file for a document index entry. Only a plain file name inside documents/ is accepted, so an edited
+        or tampered index (e.g. in a backup someone sent you) can't point at a file elsewhere on the computer."""
+        name = str(stored or "")
+        if not name or name != Path(name).name or name.startswith(".") or "\\" in name:
+            raise KeyError(f"unsafe document name {name!r}")
+        return self.root / "documents" / name
+
     def document_path(self, doc_hash: str) -> Path:
-        return self.root / "documents" / self.documents()[doc_hash]["stored"]
+        return self.stored_file(self.documents()[doc_hash]["stored"])
 
     # ---------- imports & review queue ----------
     def imports(self) -> list[dict]:
@@ -432,10 +448,31 @@ class Store:
     # ---------- rows skipped because an opening balance covers them ----------
     NO_ACB_EFFECT = (Kind.DIVIDEND, Kind.WITHHOLDING, Kind.TRANSFER)
 
+    def _stamp(self, *names: str) -> tuple:
+        """Changes whenever one of these data files is written (to know when a remembered result is stale)."""
+        out = []
+        for n in names:
+            try:
+                st = (self.root / n).stat()
+                out.append((st.st_mtime_ns, st.st_size))
+            except FileNotFoundError:
+                out.append(None)
+        return tuple(out)
+
     def skipped_before_opening(self) -> dict[str, list[dict]]:
         """{symbol: [row, ...]} imported rows that were not added because they're dated on or before that
         symbol's opening balance (rows that don't change ACB, like dividends, are left out). Dismissed
-        symbols are excluded."""
+        symbols are excluded. Remembered until the import history or meta.json change: it reads every accepted
+        import's staged file, which is slow once there are many."""
+        stamp = self._stamp("imports.json", "meta.json")
+        cached = getattr(self, "_skipped_cache", None)
+        if cached and cached[0] == stamp:
+            return {k: [dict(r) for r in v] for k, v in cached[1].items()}
+        out = self._skipped_before_opening()
+        self._skipped_cache = (stamp, out)
+        return {k: [dict(r) for r in v] for k, v in out.items()}
+
+    def _skipped_before_opening(self) -> dict[str, list[dict]]:
         dismissed = set(self._read_json("meta.json", {}).get("dismissed_skips", []))
         out: dict[str, list[dict]] = {}
         for imp in self.imports():
@@ -583,6 +620,11 @@ class Store:
         except Exception:
             shutil.rmtree(tmp, ignore_errors=True)
             raise ValueError("This backup could not be unpacked; your current data was not changed.")
+        try:                                                # a backup whose journal can't be read would lock you out
+            journal.read(tmp / "journal.csv")
+        except journal.JournalError as e:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise ValueError(f"This backup's transactions can't be read ({e}); your current data was not changed.")
         safety = self.root / "backup"
         safety.mkdir(exist_ok=True)
         if self.journal_path.exists():

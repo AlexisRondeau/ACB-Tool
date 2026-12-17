@@ -6,6 +6,7 @@ because each row carries a stable `source` id.
 from __future__ import annotations
 
 import csv
+import os
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -16,19 +17,54 @@ COLUMNS = ["date", "kind", "symbol", "qty", "price", "fees", "amount", "currency
            "lot", "sell_to_cover_qty", "dividend_type", "superficial", "source", "note"]
 
 
-def _dec(s) -> Decimal:
-    return Decimal(str(s)) if s not in ("", None) else ZERO
+class JournalError(ValueError):
+    """journal.csv has a row the app can't read (e.g. a typo made while editing it in Excel)."""
+
+    def __init__(self, path: Path, line: int, problem: str, row: dict):
+        super().__init__(f"{Path(path).name} line {line}: {problem}")
+        self.path, self.line, self.problem, self.row = Path(path), line, problem, row
+
+
+def _dec(r: dict, field: str) -> Decimal:
+    s = r.get(field)
+    if s in ("", None):
+        return ZERO
+    try:
+        d = Decimal(str(s).strip())
+    except ArithmeticError:
+        d = None
+    if d is None or not d.is_finite():
+        raise ValueError(f"{field} '{s}' is not a number (use digits and a dot, e.g. 1234.50)")
+    return d
+
+
+def _text(r: dict, field: str) -> str:
+    v = r.get(field)
+    return "" if v is None else str(v)
 
 
 def row_to_txn(r: dict) -> Txn:
+    """One journal row as a transaction. Raises ValueError with a plain explanation of the first problem."""
+    for f in ("date", "kind", "symbol"):
+        if not _text(r, f).strip():
+            raise ValueError(f"missing {f}")
+    try:
+        day = date.fromisoformat(_text(r, "date").strip())
+    except ValueError:
+        raise ValueError(f"date '{r['date']}' is not a valid date (use YYYY-MM-DD, e.g. 2025-03-14)") from None
+    try:
+        kind = Kind(_text(r, "kind").strip().upper())
+    except ValueError:
+        raise ValueError(f"kind '{r['kind']}' is not one of {', '.join(k.value for k in Kind)}") from None
+    fx = _dec(r, "fx") if _text(r, "fx").strip() else None
     return Txn(
-        date=date.fromisoformat(r["date"]), kind=Kind(r["kind"].upper()), symbol=r["symbol"].strip().upper(),
-        qty=_dec(r.get("qty")), price=_dec(r.get("price")), fees=_dec(r.get("fees")), amount=_dec(r.get("amount")),
-        currency=(r.get("currency") or "CAD").upper(), fx=Decimal(r["fx"]) if r.get("fx") else None,
-        account=r.get("account", ""), lot=r.get("lot", ""), sell_to_cover_qty=_dec(r.get("sell_to_cover_qty")),
-        dividend_type=r.get("dividend_type", ""),
-        superficial=str(r.get("superficial", "")).lower() in ("1", "true", "yes"),
-        source=r.get("source", ""), note=r.get("note", ""))
+        date=day, kind=kind, symbol=_text(r, "symbol").strip().upper(),
+        qty=_dec(r, "qty"), price=_dec(r, "price"), fees=_dec(r, "fees"), amount=_dec(r, "amount"),
+        currency=(_text(r, "currency").strip() or "CAD").upper(), fx=fx,
+        account=_text(r, "account"), lot=_text(r, "lot"), sell_to_cover_qty=_dec(r, "sell_to_cover_qty"),
+        dividend_type=_text(r, "dividend_type"),
+        superficial=_text(r, "superficial").lower() in ("1", "true", "yes"),
+        source=_text(r, "source"), note=_text(r, "note"))
 
 
 def txn_to_row(t: Txn) -> dict[str, str]:
@@ -49,8 +85,17 @@ def read(path: Path | str) -> list[Txn]:
     path = Path(path)
     if not path.exists():
         return []
+    out = []
     with path.open(newline="", encoding="utf-8") as f:
-        return [row_to_txn(r) for r in csv.DictReader(f) if r.get("date") and not r["date"].startswith("#")]
+        rows = csv.DictReader(f)
+        for r in rows:
+            if not (r.get("date") or "").strip() or r["date"].startswith("#"):
+                continue
+            try:
+                out.append(row_to_txn(r))
+            except ValueError as e:
+                raise JournalError(path, rows.line_num, str(e), r) from None
+    return out
 
 
 def _fmt(v) -> str:
@@ -66,13 +111,17 @@ def _fmt(v) -> str:
 
 
 def write(path: Path | str, txns: list[Txn]) -> None:
+    """Save safely: write a temporary file next to it, then swap it in, so an interrupted save (tab closed,
+    power cut) leaves the previous journal intact instead of a half-written one."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="", encoding="utf-8") as f:
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(COLUMNS)
         for t in sorted(txns, key=lambda t: (t.date, t.symbol, t.kind.value)):
             w.writerow(list(txn_to_row(t).values()))
+    os.replace(tmp, path)
 
 
 def merge(existing: list[Txn], new: list[Txn]) -> tuple[list[Txn], int]:

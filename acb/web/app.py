@@ -5,14 +5,11 @@ public exchange rates. Uploads are sent as raw bytes (no multipart dependency ne
 """
 from __future__ import annotations
 
+import hashlib
 import json
-import re
 import mimetypes
-
-
-def script_json(obj) -> str:
-    """JSON that is safe to embed in a <script> tag (imported text could contain '</script>')."""
-    return json.dumps(obj, default=str).replace("</", "<\\/").replace("<!--", "<\\!--")
+import re
+from dataclasses import replace as copy_txn
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -26,6 +23,7 @@ from markupsafe import Markup, escape
 
 from .. import drip as drip_plan
 from .. import journal
+from ..journal import JournalError
 from ..engine import fx_date, link_sell_to_cover
 from ..fx import BankOfCanadaFx, FxError
 from ..importers import etrade
@@ -37,6 +35,32 @@ from .store import IMAGE_EXT, YEAR_STATUSES, Store
 
 HERE = Path(__file__).parent
 KINDS = [k.value for k in Kind]
+
+
+def script_json(obj) -> str:
+    """JSON that is safe to embed in a <script> tag (imported text could contain '</script>')."""
+    return json.dumps(obj, default=str).replace("</", "<\\/").replace("<!--", "<\\!--")
+
+
+def number(value, what: str = "Value") -> Decimal | None:
+    """A number typed in a form: "1,234.50", "$979.50" or " 192 " -> Decimal; empty -> None.
+    Raises HTTPException 400 with a plain message for anything else."""
+    text = str(value if value is not None else "").replace(",", "").replace("$", "").strip()
+    if not text:
+        return None
+    try:
+        d = Decimal(text)
+    except ArithmeticError:
+        d = None
+    if d is None or not d.is_finite():
+        raise HTTPException(400, f"{what}: '{value}' isn't a number (e.g. 192 or 979.50).")
+    return d
+
+
+def held_on(ledger, day) -> Decimal:
+    """Shares held at the end of `day`, from a security's ledger."""
+    rows = [x for x in ledger if x.txn.date <= day]
+    return rows[-1].shares_after if rows else Decimal(0)
 
 
 def money(v) -> str:
@@ -92,7 +116,6 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.filters.update(money=money, qty=qty, cad=cad, summary=summary_html)
-    import hashlib
     static_version = hashlib.sha256(b"".join((HERE / "static" / f).read_bytes()
                                              for f in ("app.js", "app.css"))).hexdigest()[:10]
     tpl.env.globals.update(icon=icons.icon, sparkline=icons.sparkline, EVENT_ICONS=icons.EVENT_ICONS, KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser, STATIC_VERSION=static_version,
@@ -131,9 +154,11 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                      transfers: int = 0, ev: str = "", until: str = ""):
         if view != "rows":
             return events_page(request, year, symbol, q, stc, transfers, ev)
-        txns = sorted(store.txns(), key=lambda t: (t.date, t.symbol), reverse=True)
-        # Which sales are sell-to-cover, and of which vest (same matching the calculations use).
-        matched = store.txns()
+        all_txns = store.txns()
+        txns = sorted(all_txns, key=lambda t: (t.date, t.symbol), reverse=True)
+        # Which sales are sell-to-cover, and of which vest (same matching the calculations use; it changes the
+        # transactions it links, so it works on copies).
+        matched = [copy_txn(t) for t in all_txns]
         link_sell_to_cover(matched)
         vest_by_lot = {t.lot: t for t in matched if t.kind == Kind.VEST and t.lot}
         stc_sell = {t.source: vest_by_lot[t.lot].date for t in matched
@@ -141,7 +166,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         if stc:
             stc_vests = {v.source for v in vest_by_lot.values() if v.sell_to_cover_qty}
             txns = [t for t in txns if t.source in stc_sell or t.source in stc_vests]
-        linked = {s: [d for d in store.documents().values() if s in d["links"]] for s in {t.source for t in txns}}
+        by_source = store.documents_by_source()
+        linked = {t.source: by_source.get(t.source, []) for t in txns}
         if year:
             txns = [t for t in txns if t.date.year == year]
         if symbol:
@@ -155,7 +181,6 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         if q:
             ql = q.lower()
             txns = [t for t in txns if ql in (t.note + t.account + t.source).lower()]
-        all_txns = store.txns()
         return page(request, "transactions.html", txns=txns, linked=linked,
                     years=sorted({t.date.year for t in all_txns}, reverse=True),
                     symbols=sorted({t.symbol for t in all_txns}),
@@ -182,10 +207,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             evs = [e for e in evs if ql in (e.title + e.summary + " ".join(e.accounts)
                                             + " ".join(t.note for t in e.children)).lower()]
         evs.reverse()
-        docs = {}
-        for d in store.documents().values():
-            for src in d["links"]:
-                docs.setdefault(src, {})[d["sha256"]] = d
+        docs = {src: {d["sha256"]: d for d in ds} for src, ds in store.documents_by_source().items()}
         return page(request, "events.html", evs=evs, years=all_years,
                     symbols=sorted({t.symbol for t in snap.txns}), evdocs=docs,
                     f={"year": year, "symbol": symbol, "q": q, "stc": stc, "transfers": transfers, "ev": ev_kind},
@@ -255,8 +277,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     def holdings_page(request: Request, symbol: str, broker: str = ""):
         snap = services.snapshot(store, fx)
         try:
-            qty = Decimal(broker.replace(",", "").strip()) if broker.strip() else None
-        except ArithmeticError:
+            qty = number(broker)
+        except HTTPException:
             qty = None
         rec = services.reconcile(snap, symbol.upper(), qty)
         if not rec:
@@ -271,10 +293,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         r = snap.results.get(symbol.upper())
         if not r:
             raise HTTPException(404)
-        docs = {}
-        for d in store.documents().values():
-            for s in d["links"]:
-                docs.setdefault(s, []).append(d)
+        docs = store.documents_by_source()
         settle = bool(store.settings()["fx_settlement"])
         rows = [(x, fx.rate_date(x.txn.currency, fx_date(x.txn, settle)) if x.txn.currency != "CAD" and x.txn.fx is None else None)
                 for x in reversed(r.ledger)]
@@ -292,7 +311,12 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request):
-        txns = store.txns()
+        try:
+            txns = store.txns()
+        except JournalError as e:
+            txns, journal_error = [], e
+        else:
+            journal_error = None
         plans = store.drip()
         payers = sorted({t.symbol for t in txns if t.kind in (Kind.DIVIDEND, Kind.DRIP)} | set(plans))
         drip_rows = []
@@ -305,7 +329,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                               "history": shown if differs and shown != changes else []})
         symbols = sorted({t.symbol for t in txns})
         return page(request, "settings.html", s=store.settings(), locks=store.locks(), drip_rows=drip_rows,
-                    drip_symbols=symbols, today=date.today().isoformat())
+                    drip_symbols=symbols, today=date.today().isoformat(), journal_error=journal_error)
 
     # ---------------- files ----------------
     @app.get("/documents/{doc_hash}")
@@ -348,13 +372,25 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     # ---------------- JSON API ----------------
     async def body(request: Request) -> dict:
         try:
-            return await request.json()
+            b = await request.json()
         except Exception:
             raise HTTPException(400, "Expected JSON")
+        if not isinstance(b, dict):
+            raise HTTPException(400, "Expected a JSON object")
+        return b
+
+    def need(b: dict, name: str, kind=str):
+        """A required field of a request, of the expected type, or a 400 saying which one is missing."""
+        v = b.get(name)
+        if v is None or v == "" or not isinstance(v, kind):
+            raise HTTPException(400, f"Missing or invalid field: {name}")
+        return v
 
     def guard(fn, *a, **k):
         try:
             return fn(*a, **k)
+        except JournalError:
+            raise                                   # its own handler explains which line to fix
         except (KeyError, ValueError, ArithmeticError) as e:
             raise HTTPException(400, str(e))
 
@@ -372,7 +408,10 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/import/{import_id}/accept")
     async def accept(import_id: str, request: Request):
         b = await body(request)
-        rec = guard(store.accept, import_id, b.get("rows", []))
+        rows = b.get("rows", [])
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+            raise HTTPException(400, "Missing or invalid field: rows")
+        rec = guard(store.accept, import_id, rows)
         return {"added": len(rec["added"]), "late_duplicates": rec.get("late_duplicates", 0)}
 
     @app.post("/api/import/{import_id}/discard")
@@ -383,7 +422,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/txns")
     async def add_txn(request: Request):
         b = await body(request)
-        t = guard(store.add, b["row"], b.get("reason", "manual entry"))
+        t = guard(store.add, need(b, "row", dict), b.get("reason", "manual entry"))
         if b.get("doc"):
             guard(store.link, b["doc"], [t.source])
         return {"source": t.source}
@@ -391,7 +430,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.put("/api/txns/{source:path}")
     async def edit_txn(source: str, request: Request):
         b = await body(request)
-        guard(store.update, source, b["row"], b.get("reason", ""))
+        guard(store.update, source, need(b, "row", dict), b.get("reason", ""))
         return {"ok": True}
 
     @app.delete("/api/txns/{source:path}")
@@ -403,7 +442,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/link")
     async def link(request: Request):
         b = await body(request)
-        guard(store.link, b["doc"], b["sources"])
+        guard(store.link, need(b, "doc"), need(b, "sources", list))
         return {"ok": True}
 
     @app.post("/api/years/{year}")
@@ -445,12 +484,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             "after_accounts": sorted({t.account for t in after if t.account}),
         }
         ledger = snap.results["VMW"].ledger if "VMW" in snap.results else []
-
-        def held_on(day):
-            rows = [x for x in ledger if x.txn.date <= day]
-            return rows[-1].shares_after if rows else Decimal(0)
         sources = {t.source for t in snap.txns}
-        dividends = [dict(d, held=held_on(d["record"]), added=etrade.special_dividend_source(d) in sources)
+        dividends = [dict(d, held=held_on(ledger, d["record"]), added=etrade.special_dividend_source(d) in sources)
                      for d in etrade.SPECIAL_DIVIDENDS]
         return page(request, "vmware.html", held=held, done=done, close=etrade.MERGER_CLOSE, no_value=no_value, p=progress,
                     dividends=dividends, has_history=bool(ledger),
@@ -461,14 +496,13 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         """Market value per share for several RSU releases at once: {"values": {source: price}}."""
         b = await body(request)
         done = 0
-        for src, v in (b.get("values") or {}).items():
-            v = str(v or "").replace(",", "").replace("$", "").strip()
-            if not v:
+        values = b.get("values") or {}
+        if not isinstance(values, dict):
+            raise HTTPException(400, "Missing or invalid field: values")
+        for src, v in values.items():
+            price = number(v, "Market value")
+            if price is None:
                 continue
-            try:
-                price = Decimal(v)
-            except ArithmeticError:
-                raise HTTPException(400, f"'{v}' isn't a number.")
             if price <= 0:
                 raise HTTPException(400, "Values must be above 0.")
             t = store.get(src)
@@ -488,8 +522,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         existing = {t.source for t in snap.txns}
         added = 0
         for d in etrade.SPECIAL_DIVIDENDS:
-            rows = [x for x in ledger if x.txn.date <= d["record"]]
-            held = rows[-1].shares_after if rows else Decimal(0)
+            held = held_on(ledger, d["record"])
             src = etrade.special_dividend_source(d)
             if held <= 0 or src in existing:
                 continue
@@ -506,13 +539,12 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/vmware-merger")
     async def vmware_merger(request: Request):
         b = await body(request)
-        try:
-            dec = lambda k: Decimal(str(b.get(k) or "0").replace(",", "").strip() or "0")
-            cash_sh, stock_sh, fmv = dec("cash_shares"), dec("stock_shares"), dec("avgo_fmv")
-            cash = dec("cash") if str(b.get("cash") or "").strip() else None
-            fees, us_tax, open_sh, open_acb = dec("fees"), dec("us_tax"), dec("open_shares"), dec("open_acb")
-        except ArithmeticError:
-            raise HTTPException(400, "Numbers only, please (e.g. 192 or 979.50).")
+        dec = lambda k, what: number(b.get(k), what) or Decimal(0)
+        cash_sh, stock_sh = dec("cash_shares", "Shares paid in cash"), dec("stock_shares", "Shares exchanged")
+        fmv = dec("avgo_fmv", "Broadcom value")
+        cash = number(b.get("cash"), "Cash received")
+        fees, us_tax = dec("fees", "Fees"), dec("us_tax", "US tax")
+        open_sh, open_acb = dec("open_shares", "Opening shares"), dec("open_acb", "Opening ACB")
         if cash_sh < 0 or stock_sh < 0 or cash_sh + stock_sh <= 0 or fmv <= 0:
             raise HTTPException(400, "Enter the VMware shares paid in cash and/or exchanged for Broadcom, and a value above 0.")
         rows = etrade.merger_rows(cash_sh, stock_sh, fmv, fees, us_tax, cash, account="VMware merger")
@@ -600,6 +632,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     async def replace_drip(symbol: str, request: Request):
         b = await body(request)
         changes = b.get("changes") or []
+        if not isinstance(changes, list) or not all(isinstance(c, dict) for c in changes):
+            raise HTTPException(400, "Missing or invalid field: changes")
         for c in changes:
             guard(date.fromisoformat, str(c.get("from", "")))
         store.replace_drip(symbol.upper(), [{"from": c["from"], "on": bool(c.get("on"))} for c in changes])
@@ -608,9 +642,10 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/locks")
     async def set_lock(request: Request):
         b = await body(request)
-        if b.get("until"):
-            guard(date.fromisoformat, b["until"])
-        store.set_lock(b["symbol"].upper(), b.get("until") or None)
+        until = b.get("until") or None
+        if until:
+            guard(date.fromisoformat, str(until))
+        store.set_lock(need(b, "symbol").upper(), until)
         return {"ok": True}
 
     @app.get("/api/txns/{source:path}")
@@ -624,7 +659,18 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     async def http_err(request: Request, exc: HTTPException):
         if request.url.path.startswith("/api/"):
             return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
-        return HTMLResponse(f"<h1>{exc.status_code}</h1><p>{exc.detail}</p><p><a href='/'>Home</a></p>",
+        return HTMLResponse(f"<h1>{exc.status_code}</h1><p>{escape(exc.detail)}</p><p><a href='/'>Home</a></p>",
                             status_code=exc.status_code)
+
+    @app.exception_handler(JournalError)
+    async def journal_err(request: Request, exc: JournalError):
+        """journal.csv has a row the app can't read: say which and how to fix it, instead of a bare error.
+        (422 rather than 500: the data needs fixing, the app is fine.)"""
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"error": f"Your transactions file can't be read: {exc}. Fix that line, or restore "
+                                          "a backup (Settings → Backup)."}, status_code=422)
+        resp = page(request, "journal_error.html", err=exc, row=[(k, v) for k, v in exc.row.items() if k and v])
+        resp.status_code = 422
+        return resp
 
     return app
