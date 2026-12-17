@@ -263,3 +263,17 @@ def test_gains_and_losses_after_confirmations_skips_their_sales(tmp_path, monkey
     new = [r["row"] for r in gl["rows"] if r["status"] == "new"]
     assert [(r["date"], r["symbol"]) for r in new if r["kind"] == "SELL"] == [("2023-11-24", "AVGO")]
     assert any("already imported from trade confirmations" in w for w in gl["warnings"])
+
+
+def test_release_confirmation_says_it_filled_the_price_and_links_itself(tmp_path, monkeypatch):
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+    found, _ = etrade.parse_release(RELEASE, "r.pdf")
+    blank = found[0].__class__(**{**found[0].__dict__, "price": D(0), "note": etrade.RELEASE_FMV_NOTE})
+    st._save([blank])
+    rec = _stage_pdf(st, monkeypatch, RELEASE, "release.pdf")
+    (row,) = rec["rows"]
+    assert row["status"] == "already_imported" and row["why"].startswith("Price filled in")
+    assert st.txns()[0].price == found[0].price and blank.source in st.documents_by_source()
+    again = _stage_pdf(st, monkeypatch, RELEASE, "release-copy.pdf")
+    assert again["rows"][0]["why"].startswith("Already in your transactions, with this price")
