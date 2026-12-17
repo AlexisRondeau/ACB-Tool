@@ -321,8 +321,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         return Response(data, media_type=mt, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.get("/backup.zip")
-    def backup():
-        data = store.backup_zip()
+    def backup(encrypted: int = 0):
+        data = store.backup_zip(encrypted=bool(encrypted))
         name = f"ACB_backup_{date.today():%Y-%m-%d}{'_DEMO' if store.is_demo else ''}.zip"
         return Response(data, media_type="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})

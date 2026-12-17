@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-17",
+    "items": [
+      "Encrypted backups: the backup file is now locked with a passphrase you choose (AES-256), so it's safe in your Downloads folder, a cloud drive or an email. Restoring asks for it. A plain backup is still possible if you really want one.",
+      "Passphrase lock (Settings, in the browser version): your data is stored encrypted in this browser and the app asks for your passphrase each time it opens. There is no way to recover a forgotten passphrase except from a backup, so download an encrypted backup first."
+    ]
+  },
+  {
     "date": "2026-12-16",
     "items": [
       "Version 2.0 — a new look: a side menu (a compact top bar on phones), summary tiles on the dashboard (total ACB, this year's gain and estimated tax, data health), a small trend line per security, and a progress bar on each tax year.",
