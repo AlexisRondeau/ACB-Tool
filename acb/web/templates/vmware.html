@@ -25,10 +25,10 @@
       shares at E*TRADE: VMware (including sell-to-cover at each release) and, after the merger, the Broadcom shares you
       received. My Account → Gains &amp; Losses → pick the year → Download
       Expanded. {% if p.sales %}<span class="muted">Sales found for {{ p.sales|join(", ") }}: add any missing year.</span>{% endif %}</li>
-    <li>{{ (ok if (p.plan and not no_value) else todo)|safe }} <b>Value of each RSU release.</b> The Benefit History doesn't
-      always give it: import the <b>release confirmations</b> (PDF, Documents → Confirmations) or type the values in the
-      table below.
-      {% if no_value %}<span class="muted">{{ no_value|length }} still missing.</span>{% endif %}</li>
+    <li>{{ (ok if (p.plan and not no_value) else todo)|safe }} <b>Value of each RSU release.</b> Benefit History gives it
+      (worked out from each release's taxable gain).
+      {% if no_value %}<span class="muted">{{ no_value|length }} still missing: import their <b>release confirmations</b>
+      (PDF, Documents → Confirmations) or type the values in the table below.</span>{% endif %}</li>
     <li>{{ ok|safe if done else todo|safe }} <b>The merger</b>: import the <b>October–November 2023 statement</b> (PDF,
       Documents → Statements) of your Morgan Stanley at Work account. No statement? Fill in the form at the bottom of this
       page instead.

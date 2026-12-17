@@ -111,3 +111,18 @@ def test_side_menu_shows_steps_left_until_the_guide_is_done(tmp_path):
     assert left("/").group(1) == "6" and left("/settings").group(1) == "6"
     assert c.post("/api/quickstart", json={"brokers": ["other"]}).status_code == 200
     assert left("/transactions").group(1) == "5" and left("/start").group(1) == "5"   # cache follows the change
+
+
+def test_etrade_lists_release_confirmations_only_for_releases_without_a_value(tmp_path):
+    from datetime import date
+    from decimal import Decimal
+    from acb.importers import etrade
+    from acb.models import Kind, Txn
+    from acb.web import quickstart
+    from acb.web.store import Store
+    st = Store(tmp_path / "d")
+    labels = lambda: [f["label"] for f in quickstart.files(st, ["etrade"])[0]["files"]]
+    assert not any("Release confirmation" in l for l in labels())
+    st._save([Txn(date=date(2022, 2, 1), kind=Kind.VEST, symbol="VMW", qty=Decimal(9), currency="USD", source="x",
+                  note=f"E*TRADE RSU release; {etrade.RELEASE_FMV_NOTE} (on the release confirmation)")])
+    assert "Release confirmation (PDF) for the 1 RSU release without a value" in labels()
