@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% from "_howto.html" import howto, file_list %}
+{% from "_ui.html" import status %}
+{% block title %}Quick start · ACB Tracker{% endblock %}
+{% block content %}
+<h1>Quick start</h1>
+<p class="sub">Six steps from your broker files to numbers you can trust. Each one ticks itself off as you go, so you can
+  stop and come back any time.</p>
+
+<div class="qs-progress" aria-label="{{ qs.done }} of {{ qs.total }} steps done">
+  <div class="bar"><span style="width:{{ (100 * qs.done / qs.total)|round|int }}%"></span></div>
+  <b>{{ qs.done }} of {{ qs.total }} done</b>
+</div>
+
+{% if qs.complete %}
+<div class="card qs-done">{{ status("ok", "All set") }}
+  <p style="margin:8px 0 0">Your files are in, your share counts match your broker and you have a backup. From now on: import
+    new files after each vest, sale or dividend, and download a backup afterwards.</p>
+  <p style="margin:8px 0 0"><a href="/">Go to the dashboard →</a></p></div>
+{% endif %}
+
+{% macro step(n, s) %}
+<section class="card qs-step{{ ' done' if s.done }}{{ ' current' if s.key == qs.current }}" id="step-{{ s.key }}">
+  <div class="qs-head"><span class="qs-num">{% if s.done %}{{ icon("check", 16) }}{% else %}{{ n }}{% endif %}</span>
+    <h2>{{ s.title }}</h2>{% if s.done %}<span class="pill ok">Done</span>{% endif %}</div>
+  <div class="qs-body">{{ caller() }}</div>
+</section>
+{% endmacro %}
+
+{% set S = qs.by %}
+
+{% call step(1, S.brokers) %}
+<p class="muted" style="margin-top:0">Every broker or plan that ever held your shares. The next steps show only what you need.</p>
+<form id="qs-brokers" class="qs-brokers">
+  {% for key, b in qs.choices.items() %}<label class="qs-choice"><input type="checkbox" name="broker" value="{{ key }}"
+    {% if key in qs.brokers %}checked{% endif %}> {{ b.label }}</label>{% endfor %}
+  <div><button class="{{ 'primary' if not qs.brokers }}" type="submit">{{ "Save" if qs.brokers else "Continue" }}</button></div>
+</form>
+{% endcall %}
+
+{% call step(2, S.files) %}
+{% if not qs.brokers %}<p class="muted">Choose your brokers first.</p>{% else %}
+<p class="muted" style="margin-top:0">Download everything <b>from your first vest or purchase to today</b>, then drop the files
+  below. Overlapping files are fine: duplicates are skipped.</p>
+{% for b in qs.broker_files %}
+<details class="howto qs-howto"{% if not b.done %} open{% endif %}><summary>{{ status("ok" if b.done else "info", b.label) }}</summary>
+  {{ howto(b.key) }}</details>
+{% endfor %}
+<div class="grid g2" style="margin-top:10px; align-items:start">
+  <div id="dropzone" class="dropzone" data-from="start">
+    <div style="font-size:15px"><b>Drop files here</b> or click to choose</div>
+    <div class="muted" style="margin-top:4px">Each file is kept unchanged as evidence. Nothing is added until you review it.</div>
+    <input type="file" id="fileinput" multiple hidden accept=".csv,.xlsx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic">
+  </div>
+  <div>{{ file_list(qs.broker_files) }}</div>
+</div>
+{% endif %}
+{% endcall %}
+
+{% call step(3, S.review) %}
+{% if qs.pending %}
+<p style="margin-top:0">These files were read and are waiting for you: check the rows, then press <b>Add ticked rows</b>.</p>
+<ul>{% for i in qs.pending %}<li><a href="/import/{{ i.id }}">{{ i.filename }}</a> <span class="muted">· {{ i.proposed }} row(s) proposed</span></li>{% endfor %}</ul>
+{% elif S.review.done %}<p class="muted" style="margin:0">Nothing waiting for review.</p>
+{% else %}<p class="muted" style="margin:0">After you import a file, it waits here for you to check its rows.</p>{% endif %}
+{% endcall %}
+
+{% call step(4, S.check) %}
+<p class="muted" style="margin-top:0">Enter the number of shares your broker shows today. If it matches, your ACB is built on
+  complete history. If not, a file is missing or counted twice.</p>
+{% if qs.checks %}<ul class="filecheck">{% for c in qs.checks %}
+  <li class="{{ 'added' if c.ok else 'missing' }}">{{ icon("check" if c.ok else "alert" if c.stale else "file", 16) }}
+    <span><b>{{ c.symbol }}</b> · {{ c.shares|qty }} shares in the app ·
+    <span class="state">{% if c.ok %}matches your broker ({{ c.on }}){% elif c.stale %}changed since your last check: <a href="/holdings/{{ c.symbol }}">check again</a>{% else %}<a href="/holdings/{{ c.symbol }}">check against your broker</a>{% endif %}</span></span></li>
+{% endfor %}</ul>
+{% else %}<p class="muted" style="margin:0">Once your files are in, each security you hold appears here.</p>{% endif %}
+{% endcall %}
+
+{% call step(5, S.drip) %}
+<p class="muted" style="margin-top:0">If your dividends buy more shares (a dividend reinvestment plan), those shares add to your
+  ACB. Tell the app whether each security does, so it can flag a missing reinvestment.</p>
+{% if qs.drip %}<ul class="filecheck">{% for d in qs.drip %}
+  <li class="{{ 'added' if d.set else 'missing' }}">{{ icon("check" if d.set else "file", 16) }}
+    <span><b>{{ d.symbol }}</b> · <span class="state">{% if d.set %}set{% else %}<a href="/settings#drip">set DRIP on or off</a>{% endif %}</span></span></li>
+{% endfor %}</ul>
+{% elif S.drip.done %}<p class="muted" style="margin:0">None of your securities paid dividends: nothing to set.</p>
+{% else %}<p class="muted" style="margin:0">Securities that pay dividends appear here once your files are in.</p>{% endif %}
+{% endcall %}
+
+{% call step(6, S.backup) %}
+{% if BROWSER %}<p class="muted" style="margin-top:0">Your data lives only in this browser: clearing its data would erase it.
+  A backup file lets you restore everything, here or on another computer.</p>
+{% else %}<p class="muted" style="margin-top:0">A backup file holds all your data in one file, to keep somewhere safe or to move
+  to another computer.</p>{% endif %}
+<p style="margin:0"><a class="btn{{ ' primary' if qs.current == 'backup' }}" href="/backup.zip">{{ icon("save") }}Download encrypted backup</a>
+  {% if qs.last_backup %}<span class="muted">· last one <time class="local-time" datetime="{{ qs.last_backup }}">{{ qs.last_backup[:16].replace("T", " ") }} UTC</time>{% if not S.backup.done %}, before your latest import{% endif %}</span>{% endif %}</p>
+{% endcall %}
+
+{% include "_txn_dialog.html" %}
+{% endblock %}

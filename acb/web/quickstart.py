@@ -1,0 +1,125 @@
+"""Quick start: the steps that set up a person's data, and which of them are already done.
+
+Each step ticks itself off from the data: the files imported (by the format the app detected), imports still waiting
+for review, share counts checked against the broker, a DRIP choice for every security that pays dividends, and a
+backup made after the last import. The brokers chosen are kept in quickstart.json with the data (and in backups).
+"""
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from ..models import Kind
+
+# What to import from each broker. needed=False: only some people have it (e.g. Gains & Losses if they sold).
+BROKERS = {
+    "schwab": {"label": "Schwab", "short": "Schwab", "files": [
+        {"format": "schwab-brokerage", "label": "Brokerage transaction history (CSV)", "needed": True},
+        {"format": "schwab-eac", "label": "Equity Award Center transaction history (CSV)", "needed": True}]},
+    "fidelity": {"label": "Fidelity NetBenefits", "short": "Fidelity", "files": [
+        {"format": "fidelity-netbenefits", "label": "Custom transaction summary (PDF), one per year", "needed": True}]},
+    "etrade": {"label": "E*TRADE / VMware", "short": "E*TRADE / VMware", "files": [
+        {"format": "etrade-benefit-history", "label": "Benefit History (Excel)", "needed": True,
+         "alt": "adjustedcostbase.ca"},
+        {"format": "etrade-gains-losses", "label": "Gains & Losses (Excel), each year you sold", "needed": False},
+        {"format": "etrade-release-confirmation", "label": "RSU release confirmations (PDF)", "needed": False},
+        {"format": "etrade-merger-statement", "label": "Oct–Nov 2023 statement, if you held VMware at the merger",
+         "needed": False}]},
+    "other": {"label": "Other broker, by hand or from an opening balance", "short": "Other", "files": []},
+}
+ORDER = list(BROKERS)
+
+
+def load(store) -> dict:
+    return store._read_json("quickstart.json", {})
+
+
+def save_brokers(store, brokers: list[str]) -> list[str]:
+    data = load(store)
+    before = data.get("brokers", [])
+    after = [b for b in ORDER if b in brokers]
+    data["brokers"] = after
+    store._write_json("quickstart.json", data)
+    if after != before:
+        store.log("quickstart.brokers", before=before, after=after)
+    return after
+
+
+def record_check(store, symbol: str, shares: Decimal) -> None:
+    """The broker's share count matched the app's: remember it, so the step stays ticked until the count changes."""
+    data = load(store)
+    checks = data.setdefault("checks", {})
+    if checks.get(symbol, {}).get("shares") == str(shares):
+        return
+    checks[symbol] = {"shares": str(shares), "on": date.today().isoformat()}
+    store._write_json("quickstart.json", data)
+    store.log("broker.check", symbol=symbol, shares=str(shares), result="match")
+
+
+def _file_state(imports: list[dict], fmt: str, alt: str | None = None) -> dict:
+    mine = [i for i in imports if i.get("format") in (fmt, alt) and i.get("status") in ("accepted", "staged")]
+    added = [i for i in mine if i["status"] == "accepted"]
+    return {"added": len(added), "waiting": len(mine) - len(added),
+            "state": "added" if added else "waiting" if mine else "missing"}
+
+
+def files(store, brokers: list[str] | None = None) -> list[dict]:
+    """For each chosen broker, its files and whether each was imported (added, waiting for review, or missing)."""
+    imports = store.imports()
+    out = []
+    for b in brokers if brokers is not None else load(store).get("brokers", []):
+        spec = BROKERS.get(b)
+        if not spec:
+            continue
+        rows = [dict(f, **_file_state(imports, f["format"], f.get("alt"))) for f in spec["files"]]
+        out.append({"key": b, "label": spec["label"], "files": rows,
+                    "done": all(r["state"] != "missing" for r in rows if r["needed"])})
+    return out
+
+
+def status(store, snap) -> dict:
+    data = load(store)
+    brokers = data.get("brokers", [])
+    has_txns = bool(snap.txns)
+    per_broker = files(store, brokers)
+    if "other" in brokers:                         # nothing to download: done once anything is in the app
+        for b in per_broker:
+            if b["key"] == "other":
+                b["done"] = has_txns
+    pending = store.pending_imports()
+    accepted = [i for i in store.imports() if i.get("status") == "accepted"]
+
+    held = sorted(s for s, r in snap.results.items() if r.shares)
+    checks = data.get("checks", {})
+    check_rows = []
+    for s in held:
+        c = checks.get(s)
+        ok = bool(c) and Decimal(c["shares"]) == snap.results[s].shares
+        check_rows.append({"symbol": s, "shares": snap.results[s].shares, "ok": ok,
+                           "stale": bool(c) and not ok, "on": c["on"] if c else None})
+
+    plans = store.drip()
+    payers = sorted({t.symbol for t in snap.txns if t.kind in (Kind.DIVIDEND, Kind.DRIP)})
+    drip_rows = [{"symbol": s, "set": s in plans} for s in payers]
+
+    last_backup = store.last_backup()
+    backup_ok = bool(last_backup) and store.backup_warning() is None
+
+    steps = [
+        {"key": "brokers", "title": "Choose your brokers", "done": bool(brokers)},
+        {"key": "files", "title": "Download and import your files",
+         "done": bool(brokers) and bool(per_broker) and all(b["done"] for b in per_broker)},
+        {"key": "review", "title": "Review and accept what was read",
+         "done": not pending and (bool(accepted) or has_txns)},
+        {"key": "check", "title": "Check your share count against your broker",
+         "done": has_txns and all(r["ok"] for r in check_rows)},
+        {"key": "drip", "title": "Say whether dividends are reinvested (DRIP)",
+         "done": has_txns and all(r["set"] for r in drip_rows)},
+        {"key": "backup", "title": "Download a backup", "done": has_txns and backup_ok},
+    ]
+    n_done = sum(s["done"] for s in steps)
+    current = next((s["key"] for s in steps if not s["done"]), None)
+    return {"brokers": brokers, "broker_files": per_broker, "pending": pending, "checks": check_rows,
+            "drip": drip_rows, "last_backup": last_backup, "steps": steps, "done": n_done, "total": len(steps),
+            "complete": n_done == len(steps), "current": current, "choices": BROKERS,
+            "by": {s["key"]: s for s in steps}}

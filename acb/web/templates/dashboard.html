@@ -10,9 +10,15 @@
   {% if BROWSER %}<div class="hint-box"><b>Your data stays on this device.</b> Everything runs inside your browser; nothing
     is sent anywhere except a request for public Bank of Canada exchange rates. Download a backup now and then
     (Settings → Backup): clearing your browser data would erase it.</div>{% endif %}
+  <a class="card qs-cta" href="/start">
+    <span class="qs-cta-icon">{{ icon("start", 22) }}</span>
+    <span><b style="font-size:17px">Start the quick start guide</b>
+      <span class="muted">Pick your brokers, and it shows exactly which files to download, where to find them, and what to
+        check after. About 15 minutes; steps tick themselves off.</span></span>
+    <span class="btn primary">Start</span></a>
   <div class="grid g2" style="margin-top:16px">
     <a class="card" href="/import" style="color:inherit; text-decoration:none">
-      <b style="font-size:16px">① Import your broker files</b>
+      <b style="font-size:16px">① Or go straight to Import</b>
       <p class="muted">Schwab (brokerage + Equity Awards) CSVs, AdjustedCostBase.ca exports, PDF statements, or type
         transactions in. Nothing is added until you review it.</p></a>
     {% if BROWSER %}<a class="card" href="#" onclick="acbSetMode('demo'); return false;" style="color:inherit; text-decoration:none">

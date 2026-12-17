@@ -1,9 +1,12 @@
 {% extends "base.html" %}
+{% from "_howto.html" import howto, file_list %}
 {% block content %}
 <h1>Import</h1>
-<p class="sub">Drop broker exports, PDFs or screenshots. Every file is stored unchanged as evidence; nothing is added to your
+<p class="sub">{% if not chosen %}New here? Follow the <a href="/start">Quick start</a>. {% endif %}Drop broker exports, PDFs or screenshots. Every file is stored unchanged as evidence; nothing is added to your
   transactions until you review and accept it.</p>
 
+<div class="import-grid">
+<div>
 <div id="dropzone" class="dropzone">
   <div style="font-size:16px"><b>Drop files here</b> or click to choose</div>
   <div class="muted" style="margin-top:6px">
@@ -11,67 +14,37 @@
     &nbsp;·&nbsp; Images: stored as supporting documents (OCR not enabled)</div>
   <input type="file" id="fileinput" multiple hidden accept=".csv,.xlsx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic">
 </div>
-<details class="card howto" style="margin-top:10px" {% if not coverage %}open{% endif %}><summary><b>How to get your files</b>
-  <span class="muted">· Schwab · Fidelity · E*TRADE</span></summary>
-  <p class="muted" style="margin:8px 0">Get everything <b>from your first vest or purchase to today</b>, from every account that ever
-    held the shares. Files that overlap are fine: duplicates are skipped. Then check the total with
-    <b>Dashboard → Check against your broker</b>.</p>
-  <div class="grid g3">
-    <div><h3>Schwab: two CSV files</h3>
-      <ol>
-        <li>Log in at schwab.com → <b>Accounts</b> → <b>Transaction History</b>.</li>
-        <li>In the account menu, choose your brokerage account (<b>Individual …123</b>).</li>
-        <li>Pick the widest date range (custom range starting before your first vest), then click <b>Export</b> (top right) → CSV.
-          You get <code>Individual_XXX123_Transactions_….csv</code>: your sales, sell-to-cover sales, dividends, transfers.</li>
-        <li>Open the account menu again, choose <b>Equity Award Center</b> (under Other Accounts), same date range,
-          <b>Export</b>. You get <code>EquityAwardsCenter_Transactions_….csv</code>: RSU vests with the shares withheld or sold
-          for tax, ESPP purchases.</li>
-      </ol>
-      <p class="muted">You need both: without the brokerage file sales are missing; without Equity Awards, vests have no cost.</p></div>
-    <div><h3>Fidelity NetBenefits: one PDF per year</h3>
-      <ol>
-        <li>Log in at netbenefits.com → <b>Stock plans</b> → <b>Statements &amp; records</b>.</li>
-        <li>Choose <b>Custom transaction summary</b>.</li>
-        <li>Under <b>Select calendar year</b>, pick a year, then click <b>View transactions</b>.</li>
-        <li>Save it as PDF (Download, or Print → Save as PDF).</li>
-        <li>Repeat for every year you had shares there (e.g. 2023, 2024, 2025, 2026).</li>
-      </ol>
-      <p class="muted">The app reads the sales lot by lot and rebuilds ESPP purchases from them; RSU vests come from your
-        Equity Awards file.</p></div>
-    <div><h3>E*TRADE (VMware plan): Excel files + one statement</h3>
-      <p class="muted">Former VMware employee? The <a href="/vmware">VMware merger page</a> has a 6-step checklist that
-        ticks itself off as you import.</p>
-      <ol>
-        <li>Log in at etrade.com → <b>Stock Plan</b> → <b>My Account</b> → <b>Benefit History</b> → <b>Download</b>
-          (expanded). You get <code>BenefitHistory.xlsx</code>: ESPP purchases and RSU releases.</li>
-        <li><b>My Account</b> → <b>Gains &amp; Losses</b>: pick a year, <b>Download</b> → <b>Download Expanded</b>.
-          Repeat for every year you sold shares. You get <code>G&amp;L_Expanded….xlsx</code>.</li>
-        <li><b>Documents</b> → <b>Confirmations</b>: the <b>release confirmation</b> (PDF) of each RSU release. It gives the
-          market value per share, which is the cost of the shares you received.</li>
-        <li>If you held VMware shares on Nov 22, 2023: <b>Documents</b> → <b>Statements</b>, the
-          <b>October–November 2023</b> statement of your Morgan Stanley at Work account (PDF). It shows which VMware
-          shares were paid in cash and which became Broadcom shares, and the US tax withheld. (The <b>2023 Recap</b>
-          also shows the split, but not the tax.)</li>
-      </ol>
-      <p class="muted">Already tracked VMware on AdjustedCostBase.ca? Its export (one security or the whole portfolio)
-        can be imported instead of the E*TRADE files.</p>
-      <p class="muted">E*TRADE now labels old VMware rows "AVGO": the app imports rows before the merger as VMware.
-        No statement? Use the <a href="/vmware">VMware merger page</a>.</p></div>
-  </div>
-</details>
-{% if coverage %}<div class="card" style="margin-top:10px"><b>Your data so far</b>
-  <table style="margin-top:6px"><tr><th>Account</th><th>From</th><th>To</th><th class="n">Transactions</th></tr>
-  {% for acc, c in coverage %}<tr><td>{{ acc }}</td><td>{{ c[0] }}</td><td>{{ c[1] }}</td><td class="n">{{ c[2] }}</td></tr>{% endfor %}
-  </table><div class="muted" style="font-size:12px; margin-top:4px">If one account starts much later than the other, export
-  its older history too.</div></div>{% endif %}
 <div class="row" style="margin-top:8px"><label class="muted">Default symbol for PDFs without a ticker:
   <input id="defsym" placeholder="XYZ" size="8"></label></div>
+<div class="card" style="margin-top:12px" id="still-missing">
+  {% if chosen %}<b>Your files</b> <span class="muted">· for {{ broker_files|map(attribute="label")|join(", ") }}
+    · <a href="/start">change</a></span>
+  {{ file_list(broker_files) }}
+  {% else %}<b>Not sure which files you need?</b>
+  <p class="muted" style="margin:6px 0 0">Pick your brokers in the <a href="/start">Quick start</a>: this box then lists the
+    files you still need, and ticks them off as you import.</p>{% endif %}
+</div>
+{% if coverage %}<div class="card" style="margin-top:12px"><b>Your data so far</b>
+  <table style="margin-top:6px"><tr><th>Account</th><th>From</th><th>To</th><th class="n">Transactions</th></tr>
+  {% for acc, c in coverage %}<tr><td>{{ acc }}</td><td class="nowrap">{{ c[0] }}</td><td class="nowrap">{{ c[1] }}</td><td class="n">{{ c[2] }}</td></tr>{% endfor %}
+  </table><div class="muted" style="font-size:12px; margin-top:4px">If one account starts much later than the other, export
+  its older history too.</div></div>{% endif %}
+</div>
+<div class="card howto" id="howto">
+  <b>How to get your files</b>
+  <p class="muted" style="margin:4px 0 0">Get everything <b>from your first vest or purchase to today</b>, from every account
+    that ever held the shares. Overlapping files are fine: duplicates are skipped.</p>
+  <div class="tabs" role="tablist" data-tabs="broker">{% for key, b in choices.items() %}
+    <button type="button" role="tab" class="tab" data-tab="{{ key }}" aria-selected="{{ 'true' if key == tab else 'false' }}">{{ b.short }}</button>{% endfor %}</div>
+  {% for key in choices %}<div role="tabpanel" data-panel="{{ key }}"{% if key != tab %} hidden{% endif %}>{{ howto(key) }}</div>{% endfor %}
+</div>
+</div>
 
 <h2>Prefer typing it in?</h2>
 <p><button class="primary" onclick="openTxn()">{{ icon("plus") }}Add a transaction manually</button>
   <span class="muted">with hints for each type (buy, sell, RSU vest, ESPP, dividend, DRIP, split, return of capital…)</span></p>
 
-<h2>Import history</h2>
+<h2 id="history">Import history</h2>
 <div class="tablewrap"><table>
   <tr><th>When</th><th>File</th><th>Detected as</th><th>Status</th><th class="n">Proposed</th><th class="n">Added</th><th>Notes</th></tr>
   {% for i in imports %}<tr>

@@ -39,7 +39,12 @@ async function uploadFiles(files, symbol = "") {
 function initDropzone() {
   const dz = $("#dropzone"); if (!dz) return;
   const input = $("#fileinput");
+  // Files dropped in the Quick start come back to it after review; files dropped on Import go to Transactions.
+  const from = () => {
+    try { if (dz.dataset.from === "start") sessionStorage.setItem("acb-return", "/start"); else sessionStorage.removeItem("acb-return"); } catch (e) {}
+  };
   dz.addEventListener("click", () => input.click());
+  input.addEventListener("change", from); dz.addEventListener("drop", from);
   input.addEventListener("change", () => uploadFiles([...input.files], $("#defsym")?.value || ""));
   ["dragenter", "dragover"].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.add("over"); }));
   ["dragleave", "drop"].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.remove("over"); }));
@@ -182,7 +187,9 @@ function initReview() {
       picked.push(row);
     }
     const j = await api("POST", acbPath().replace("/import/", "/api/import/") + "/accept", { rows: picked });
-    toast(`${j.added} transaction(s) added` + (j.late_duplicates ? ` · ${j.late_duplicates} skipped (added meanwhile by another import)` : "")); setTimeout(() => go("/transactions"), 600);
+    toast(`${j.added} transaction(s) added` + (j.late_duplicates ? ` · ${j.late_duplicates} skipped (added meanwhile by another import)` : ""));
+    let back = null; try { back = sessionStorage.getItem("acb-return"); sessionStorage.removeItem("acb-return"); } catch (e) {}
+    setTimeout(() => go(back || "/transactions"), 600);
   });
 }
 
@@ -405,8 +412,28 @@ function whatsNew() {
   $("#whatsnew-close").addEventListener("click", () => { remember(); el.hidden = true; });
 }
 
+/* ---------------- quick start + import page tabs ---------------- */
+function initQuickstart() {
+  for (const list of $$("[data-tabs]")) {
+    const box = list.parentElement;
+    for (const b of $$("[data-tab]", list)) b.addEventListener("click", () => {
+      for (const o of $$("[data-tab]", list)) o.setAttribute("aria-selected", o === b ? "true" : "false");
+      for (const p of $$("[data-panel]", box)) p.hidden = p.dataset.panel !== b.dataset.tab;
+    });
+  }
+  const f = $("#qs-brokers"); if (!f) return;
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const brokers = $$("input[name=broker]:checked", f).map(i => i.value);
+    if (!brokers.length) return toast("Tick at least one: the brokers or plans that ever held your shares.", true);
+    await api("POST", "/api/quickstart", { brokers });
+    await reloadPage(); toast("Saved: the next steps now show only what you need.");
+    $("#step-files")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
+
 window.acbInit = () => {
-  initDropzone(); initReview(); initCharts(); initSymbolTabs(); localTimes(); versionTag(); whatsNew();
+  initDropzone(); initQuickstart(); initReview(); initCharts(); initSymbolTabs(); localTimes(); versionTag(); whatsNew();
   $("#reset-form")?.addEventListener("submit", acbReset);
   initWhatif();
   const of = $("#opening-form");

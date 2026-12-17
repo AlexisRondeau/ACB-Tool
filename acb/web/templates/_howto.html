@@ -1,0 +1,71 @@
+{# How to download each broker's files. Shown on the Import page (one tab per broker) and in the Quick start guide. #}
+{% macro howto(key) %}
+{% if key == "schwab" %}
+  <h3>Schwab: two CSV files</h3>
+  <ol>
+    <li>Log in at schwab.com → <b>Accounts</b> → <b>Transaction History</b>.</li>
+    <li>In the account menu, choose your brokerage account (<b>Individual …123</b>).</li>
+    <li>Pick the widest date range (custom range starting before your first vest), then click <b>Export</b> (top right) → CSV.
+      You get <code>Individual_XXX123_Transactions_….csv</code>: your sales, sell-to-cover sales, dividends, transfers.</li>
+    <li>Open the account menu again, choose <b>Equity Award Center</b> (under Other Accounts), same date range,
+      <b>Export</b>. You get <code>EquityAwardsCenter_Transactions_….csv</code>: RSU vests with the shares withheld or sold
+      for tax, ESPP purchases.</li>
+  </ol>
+  <p class="muted">You need both: without the brokerage file sales are missing; without Equity Awards, vests have no cost.</p>
+{% elif key == "fidelity" %}
+  <h3>Fidelity NetBenefits: one PDF per year</h3>
+  <ol>
+    <li>Log in at netbenefits.com → <b>Stock plans</b> → <b>Statements &amp; records</b>.</li>
+    <li>Choose <b>Custom transaction summary</b>.</li>
+    <li>Under <b>Select calendar year</b>, pick a year, then click <b>View transactions</b>.</li>
+    <li>Save it as PDF (Download, or Print → Save as PDF).</li>
+    <li>Repeat for every year you had shares there (e.g. 2023, 2024, 2025, 2026).</li>
+  </ol>
+  <p class="muted">The app reads the sales lot by lot and rebuilds ESPP purchases from them; RSU vests come from your
+    Equity Awards file.</p>
+{% elif key == "etrade" %}
+  <h3>E*TRADE (VMware plan): Excel files + PDFs</h3>
+  <p class="muted">Former VMware employee? The <a href="/vmware">VMware merger page</a> has a 6-step checklist that
+    ticks itself off as you import.</p>
+  <ol>
+    <li>Log in at etrade.com → <b>Stock Plan</b> → <b>My Account</b> → <b>Benefit History</b> → <b>Download</b>
+      (expanded). You get <code>BenefitHistory.xlsx</code>: ESPP purchases and RSU releases.</li>
+    <li><b>My Account</b> → <b>Gains &amp; Losses</b>: pick a year, <b>Download</b> → <b>Download Expanded</b>.
+      Repeat for every year you sold shares. You get <code>G&amp;L_Expanded….xlsx</code>.</li>
+    <li><b>Documents</b> → <b>Confirmations</b>: the <b>release confirmation</b> (PDF) of each RSU release. It gives the
+      market value per share, which is the cost of the shares you received.</li>
+    <li>If you held VMware shares on Nov 22, 2023: <b>Documents</b> → <b>Statements</b>, the
+      <b>October–November 2023</b> statement of your Morgan Stanley at Work account (PDF). It shows which VMware
+      shares were paid in cash and which became Broadcom shares, and the US tax withheld. (The <b>2023 Recap</b>
+      also shows the split, but not the tax.)</li>
+  </ol>
+  <p class="muted">Already tracked VMware on AdjustedCostBase.ca? Its export (one security or the whole portfolio)
+    can be imported instead of the E*TRADE files. E*TRADE now labels old VMware rows "AVGO": the app imports rows
+    before the merger as VMware.</p>
+{% else %}
+  <h3>Other brokers, by hand, or from a known ACB</h3>
+  <ul>
+    <li><b>AdjustedCostBase.ca</b>: export one security or the whole portfolio (CSV) and drop it here.</li>
+    <li><b>TD Direct Investing</b> and other text-based PDF statements: drop them here; every row the app proposes
+      must be checked against the statement before you accept it.</li>
+    <li><b>Type it in</b>: <a href="#" onclick="openTxn(); return false;">add a transaction</a>, with hints for each
+      type (buy, sell, RSU vest, ESPP, dividend, DRIP, split, return of capital…).</li>
+    <li><b>Missing older history?</b> <a href="/opening">Start from a known ACB</a> on a date (last year's records,
+      your accountant or AdjustedCostBase.ca), then import from that date on.</li>
+  </ul>
+{% endif %}
+{% endmacro %}
+
+{# The chosen brokers' files and whether each one is in the app yet. #}
+{% macro file_list(broker_files) %}
+<ul class="filecheck">
+{% for b in broker_files %}{% for f in b.files %}
+  <li class="{{ f.state }}">{{ icon("check" if f.state == "added" else "alert" if f.state == "waiting" else "file", 16) }}
+    <span><b>{{ b.label }}</b> · {{ f.label }}{% if not f.needed %} <span class="muted">(if you have it)</span>{% endif %}
+    · <span class="state">{% if f.state == "added" %}added{% if f.added > 1 %} ({{ f.added }} files){% endif %}{% elif f.state == "waiting" %}<a href="/import#history">waiting for review</a>{% else %}not imported yet{% endif %}</span></span></li>
+{% endfor %}{% if b.key == "other" %}
+  <li class="{{ 'added' if b.done else 'missing' }}">{{ icon("check" if b.done else "file", 16) }}
+    <span><b>{{ b.label }}</b> · <span class="state">{{ "transactions in the app" if b.done else "nothing added yet" }}</span></span></li>
+{% endif %}{% endfor %}
+</ul>
+{% endmacro %}
