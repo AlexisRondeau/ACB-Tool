@@ -161,6 +161,9 @@ details summary { cursor: pointer; color: var(--accent); font-size: 13px; margin
 
 footer .support { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; padding: 3px 10px; border-radius: 14px; background: #ffdd00; color: #0b0b0b; font-weight: 600; }
 footer .support:hover { text-decoration: none; filter: brightness(.95); }
+/* the same yellow for "Buy me a coffee" in the side menu (both themes: it's the brand colour) */
+.side-nav a.side-support, .side-nav a.side-support:hover { background: #ffdd00; color: #0b0b0b; font-weight: 600; border-radius: 20px; }
+.side-nav a.side-support:hover { filter: brightness(.95); }
 .tooltip .was { color: var(--muted); font-weight: 400; font-size: 12px; }
 .tooltip .ev-head { font-weight: 600; margin-top: 6px; white-space: normal; }
 .tooltip .ev-detail { color: var(--text-2); white-space: normal; }
