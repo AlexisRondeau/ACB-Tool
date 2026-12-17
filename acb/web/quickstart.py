@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+from ..importers import etrade
 from ..models import Kind
 
 # What to import from each broker. needed=False: only some people have it (e.g. Gains & Losses if they sold).
@@ -22,7 +23,6 @@ BROKERS = {
         {"format": "etrade-benefit-history", "label": "Benefit History (Excel)", "needed": True,
          "alt": "adjustedcostbase.ca"},
         {"format": "etrade-gains-losses", "label": "Gains & Losses (Excel), each year you sold", "needed": False},
-        {"format": "etrade-release-confirmation", "label": "RSU release confirmations (PDF), optional: exact release values", "needed": False},
         {"format": "etrade-trade-confirmation", "label": "Trade confirmations (PDF), for each sale's fees", "needed": False},
         {"format": "etrade-merger-statement", "label": "Oct–Nov 2023 statement, if you held VMware at the merger",
          "needed": False}]},
@@ -72,7 +72,15 @@ def files(store, brokers: list[str] | None = None) -> list[dict]:
         spec = BROKERS.get(b)
         if not spec:
             continue
-        rows = [dict(f, **_file_state(imports, f["format"], f.get("alt"))) for f in spec["files"]]
+        spec_files = list(spec["files"])
+        if b == "etrade":
+            # Benefit History values releases itself; a release confirmation is listed only for a release left without one
+            n = sum(1 for t in store.txns() if t.kind == Kind.VEST and etrade.RELEASE_FMV_NOTE in (t.note or ""))
+            if n:
+                spec_files.insert(1, {"format": "etrade-release-confirmation", "needed": False,
+                                      "label": f"Release confirmation (PDF) for the {n} RSU release{'s' if n != 1 else ''} "
+                                               "without a value"})
+        rows = [dict(f, **_file_state(imports, f["format"], f.get("alt"))) for f in spec_files]
         out.append({"key": b, "label": spec["label"], "files": rows,
                     "done": all(r["state"] != "missing" for r in rows if r["needed"])})
     return out
