@@ -10,6 +10,7 @@ flagged by `is_provisional`, and the real rate replaces it automatically once pu
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -133,4 +134,6 @@ class BankOfCanadaFx(FxProvider):
             if key in obs and obs[key].get("v"):
                 series[obs["d"]] = obs[key]["v"]
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-        self.cache_path.write_text(json.dumps(self._cache, indent=1, sort_keys=True))
+        tmp = self.cache_path.with_name(self.cache_path.name + ".tmp")   # swap in whole: never a half-written cache
+        tmp.write_text(json.dumps(self._cache, indent=1, sort_keys=True))
+        os.replace(tmp, self.cache_path)

@@ -67,11 +67,7 @@ def _sheet(wb, title, headers, rows, money_cols=(), widths=None):
 
 
 def _docs_by_source(store: Store) -> dict[str, list[str]]:
-    out = {}
-    for d in store.documents().values():
-        for s in d["links"]:
-            out.setdefault(s, []).append(d["name"])
-    return out
+    return {s: [d["name"] for d in ds] for s, ds in store.documents_by_source().items()}
 
 
 def excel(store: Store, fx, year: int) -> bytes:
@@ -257,7 +253,7 @@ def package(store: Store, fx, year: int) -> bytes:
         index = []
         for d in store.documents().values():
             if set(d["links"]) & year_sources or not d["links"]:
-                z.write(store.root / "documents" / d["stored"], f"documents/{d['stored']}")
+                z.write(store.stored_file(d["stored"]), f"documents/{d['stored']}")
                 index.append(f"{d['stored']}\tsha256={d['sha256']}\tuploaded={d['uploaded_at']}\tlinks={len(d['links'])}")
         z.writestr("documents/INDEX.txt", "\n".join(index) + "\n")
         z.writestr("README.txt", ("DEMO PACKAGE: FICTIONAL DATA\n\n" if store.is_demo else "") + (

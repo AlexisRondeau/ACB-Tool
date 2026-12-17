@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "_ui.html" import status %}
+{% block title %}Transactions file needs a fix · ACB Tracker{% endblock %}
+{% block content %}
+<h1>Your transactions file needs a fix</h1>
+<p class="sub">One row of your transactions (<code>journal.csv</code>) can't be read, so the app can't calculate anything
+  until it's fixed. Nothing has been lost or changed.</p>
+
+<div class="card" style="max-width:820px; border-color:var(--error)">
+  {{ status("error", "Line " ~ err.line) }} <b>{{ err.problem }}</b>
+  {% if row %}<div class="tablewrap" style="margin-top:10px"><table>
+    <tr>{% for k, v in row %}<th>{{ k }}</th>{% endfor %}</tr>
+    <tr>{% for k, v in row %}<td>{{ v }}</td>{% endfor %}</tr>
+  </table></div>{% endif %}
+</div>
+
+<h2>How to fix it</h2>
+{% if BROWSER %}
+<ol style="max-width:820px">
+  <li><b>Restore a backup</b> from before the change: <a href="/settings#backup">Settings → Backup → Restore</a>.</li>
+  <li>Or fix the file: in <a href="/settings#backup">Settings</a>, download a backup, open <code>journal.csv</code> from
+    the zip in Excel, correct line {{ err.line }}, put it back in the zip and restore it.</li>
+</ol>
+{% else %}
+<ol style="max-width:820px">
+  <li>Open <code>{{ err.path }}</code> in Excel or a text editor, correct line {{ err.line }} and save it as CSV.
+    Then <a href="/">reload this page</a>.</li>
+  <li>Or <b>restore a backup</b> from before the change: <a href="/settings#backup">Settings → Backup → Restore</a>.
+    Your current data is kept as a copy in the <code>backup</code> folder first.</li>
+</ol>
+{% endif %}
+<p class="muted" style="max-width:820px">Dates are written YYYY-MM-DD (e.g. 2025-03-14), numbers with a dot and no currency
+  sign (1234.50), and <i>kind</i> is one of {{ KINDS|join(", ") }}. The <a href="/history">change log</a> shows
+  recent changes made in the app.</p>
+{% endblock %}
