@@ -29,6 +29,8 @@
     {{ nav("/settings", "Settings", "settings") }}
     {% if FEEDBACK_URL %}<a href="{{ FEEDBACK_URL }}" target="_blank" rel="noopener noreferrer"
        title="Ideas, problems, questions: opens a short form (please don't include amounts or personal details)">{{ icon("chat", 18) }}<span class="lbl">Feedback</span></a>{% endif %}
+    <a href="https://buymeacoffee.com/alexisrondeau" target="_blank" rel="noopener noreferrer"
+       title="Find this useful? Buy me a coffee (opens in a new tab)">{{ icon("coffee", 18) }}<span class="lbl">Buy me a coffee</span></a>
     <div class="privacy-note"><b>{{ icon("lock", 14) }}{% if BROWSER %}Stored in this browser{% else %}Stored on this computer{% endif %}</b>
       {% if BROWSER %}Never uploaded. Keep a backup.{% else %}In your data folder, never uploaded.{% endif %}</div>
   </nav>
