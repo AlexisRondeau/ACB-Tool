@@ -4,7 +4,7 @@ CRA accepts the Bank of Canada rate for the transaction day. On weekends/holiday
 (no published rate) we use the most recent prior business day's rate.
 
 Before 2017 the Bank published a noon rate instead of today's single daily rate. Those legacy noon rates
-(May 2007 to December 2016, main currencies) are built into the app (acb/data/boc_noon_rates.csv), so older
+(May 2007 to December 2016, main currencies) are built into the app (acb/reference/boc_noon_rates.csv), so older
 transactions need no download and no typed rate.
 
 The Bank publishes each business day's rate around 16:30 Eastern. A transaction dated today (or a settlement
@@ -24,7 +24,7 @@ from pathlib import Path
 
 VALET_URL = "https://www.bankofcanada.ca/valet/observations/FX{cur}CAD/json?start_date={start}&end_date={end}"
 FIRST_DAILY_SERIES_DATE = date(2017, 1, 3)  # earlier days use the legacy noon rates built into the app
-LEGACY_FILE = Path(__file__).parent / "data" / "boc_noon_rates.csv"
+LEGACY_FILE = Path(__file__).parent / "reference" / "boc_noon_rates.csv"
 LEGACY_START = date(2007, 5, 1)             # first day of the legacy noon rates the Bank still publishes
 _legacy: dict[str, dict[str, str]] | None = None
 
