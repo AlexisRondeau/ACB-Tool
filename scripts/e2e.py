@@ -13,6 +13,7 @@ Exits non-zero on the first failure; screenshots go to --out (default: e2e-outpu
 import argparse
 import functools
 import http.server
+import re
 import os
 import shutil
 import socket
@@ -271,6 +272,15 @@ def browser_edition(p) -> None:
         pg.click("text=Start the quick start guide")
         pg.wait_for_selector(".qs-progress", timeout=60_000)
         check("0 of 7 done" in pg.inner_text(".qs-progress"), "erase all: quick start begins again at step 1")
+
+        idx = site / "index.html"                 # a newer version published while the tab is open
+        idx.write_text(re.sub(r'ACB_VERSION = "[0-9a-f]+"', 'ACB_VERSION = "abcdef1234"', idx.read_text()))
+        pg.evaluate("acbCheckVersion(true)")
+        pg.wait_for_selector("#update-banner", timeout=30_000)
+        pg.click("#update-banner button")
+        pg.wait_for_function("window.ACB_VERSION === 'abcdef1234'", timeout=300_000)
+        pg.wait_for_selector(".sidebar", timeout=300_000)
+        check(not pg.is_visible("#update-banner"), "a newer version: banner, Reload loads it")
 
         check(not outside, "no request to any outside site" + (f": {outside}" if outside else ""))
         check(not errors, "no browser errors or blocked content" + (f": {errors}" if errors else ""))

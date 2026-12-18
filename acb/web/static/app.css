@@ -131,6 +131,11 @@ dialog .body { padding: 16px; max-height: 70vh; overflow: auto; } dialog .foot {
 .upload-progress { text-align: left; max-width: 560px; margin: 0 auto; }
 .upload-progress .up-title { font-weight: 600; overflow-wrap: anywhere; }
 .upload-progress .up-read .up-title { color: var(--ok, #1a7f4b); }
+.upload-progress .up-newer { color: var(--info); font-weight: 600; }
+.update-banner { position: sticky; top: 0; z-index: 50; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  justify-content: center; padding: 8px 14px; background: var(--info-bg); color: var(--info); border-bottom: 1px solid var(--info);
+  font-size: 14px; }
+.update-banner .muted { font-size: 12px; }
 .dropzone.results { cursor: default; border-color: var(--warn, #b7791f); background: var(--surface); }
 .upload-results .up-item + .up-item { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
 .upload-results .up-file { font-size: 12px; overflow-wrap: anywhere; }

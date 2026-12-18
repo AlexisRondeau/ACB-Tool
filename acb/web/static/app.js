@@ -67,7 +67,7 @@ function uploadPanel(i, n, name, done = false) {
 function uploadPanelClose() { const dz = $("#dropzone"); if (!dz) return; dz.classList.remove("busy"); $(".upload-progress", dz)?.remove(); }
 
 // Files that brought no transactions: say why in the upload box, with what can be done about each one.
-function uploadResults(problems, waiting) {
+function uploadResults(problems, waiting, newer = null) {
   const dz = $("#dropzone"); if (!dz) return;
   const from = dz.dataset.from || "import";
   uploadPanelClose();
@@ -91,6 +91,11 @@ function uploadResults(problems, waiting) {
       '<button type="button" class="small" data-act="hand"></button><button type="button" class="small" data-act="remove">Remove it</button>' +
       '<button type="button" class="small primary" data-act="keep">Keep as a document</button></div>';
     $(".up-title", it).textContent = j.title; $(".up-file", it).textContent = j.filename; $(".up-msg", it).textContent = j.message;
+    if (newer && ["unrecognised", "empty"].includes(j.kind)) {
+      const h = document.createElement("p"); h.className = "up-msg up-newer";
+      h.textContent = "A newer version of the app is available and may read this file: reload (button at the top) and drop it again.";
+      $(".up-msg", it).after(h);
+    }
     $("[data-act=hand]", it).textContent = "Add transactions by hand";
     $("[data-act=hand]", it).addEventListener("click", () => go(j.url + "?from=" + from));
     $("[data-act=remove]", it).addEventListener("click", async () => {
@@ -108,6 +113,7 @@ function uploadResults(problems, waiting) {
 async function uploadFiles(files, symbol = "") {
   if (!files.length) return;
   if (uploading) return toast(WAIT, true);
+  window.acbCheckVersion?.();                  // quietly: shows the reload banner if a newer version was published
   uploadBusy(true);
   let last = null, failed = 0;
   const done = [];
@@ -128,7 +134,10 @@ async function uploadFiles(files, symbol = "") {
   }
   if (!last) { uploadPanelClose(); const i = $("#fileinput"); if (i) i.value = ""; return; }   // nothing arrived: stay, keep the error
   const problems = done.filter((j) => j.kind && j.kind !== "rows"), waiting = done.length - problems.length;
-  if (problems.length) return uploadResults(problems, waiting);
+  if (problems.length) {                     // a file the app can't read: maybe a newer version can (tab left open)
+    const newer = window.acbCheckVersion ? await window.acbCheckVersion(true) : null;
+    return uploadResults(problems, waiting, newer);
+  }
   // one file: straight to its review, which returns here; several: stay, the list here links each review
   if (files.length === 1) go(last.url + "?from=" + ($("#dropzone")?.dataset.from || "import")); else reloadPage();
 }

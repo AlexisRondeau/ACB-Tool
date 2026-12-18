@@ -249,9 +249,41 @@ async function render(url, { scroll = true } = {}) {
     old.replaceWith(s);
   }
   window.acbInit();
+  if (newerVersion) showUpdateBanner();
   if (scroll) window.scrollTo(0, 0);
   if (r.status >= 500) toast("Something went wrong on this page.", true);
 }
+
+// ---------- a newer version published while this tab is open ----------
+// The app's code is loaded once per visit: a tab left open keeps the version it started with. Check quietly (when
+// the tab comes back into view, and when files are dropped) whether the site now serves another version.
+let newerVersion = null, lastVersionCheck = 0;
+async function checkVersion(force = false) {
+  if (newerVersion || !acb) return newerVersion;
+  if (!force && Date.now() - lastVersionCheck < 5 * 60_000) return null;
+  lastVersionCheck = Date.now();
+  try {
+    const html = await (await realFetch(`index.html?check=${Date.now()}`, { cache: "no-store" })).text();
+    const m = html.match(/ACB_VERSION = "([0-9a-f]{6,})"/);
+    if (m && m[1] !== window.ACB_VERSION) { newerVersion = m[1]; showUpdateBanner(); }
+  } catch (e) { /* offline: try again later */ }
+  return newerVersion;
+}
+function showUpdateBanner() {
+  if (document.getElementById("update-banner")) return;
+  const b = document.createElement("div");
+  b.id = "update-banner"; b.className = "update-banner"; b.setAttribute("role", "status");
+  b.innerHTML = '<span>A new version of ACB Tracker is available.</span> <button type="button" class="small primary">Reload</button>' +
+                '<span class="muted">Your data stays in this browser.</span>';
+  b.querySelector("button").addEventListener("click", async () => {
+    if (window.acbBusy) return toast("Wait for the upload to finish: leaving now would stop it.", true);
+    await syncChain;                                   // the last save is written before reloading
+    location.reload();
+  });
+  document.body.prepend(b);
+}
+window.acbCheckVersion = checkVersion;
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkVersion(); });
 
 window.acbGo = (url) => {
   if (url === null) return render(currentUrl(), { scroll: false });   // reload the current page
