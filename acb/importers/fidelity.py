@@ -7,7 +7,7 @@ gain and the stock source (SP = ESPP, RS = RSU...). From it we take:
   Canadian ACB uses the fair market value on the purchase date, which the summary doesn't show:
   the app fills it from an RSU vest of the same security within a few days (same market price),
   otherwise the user enters it.
-RSU lots are not added: the vests come from the equity plan export (e.g. Schwab Equity Awards).
+RSU lots are not added: the vests come from the RSU distribution confirmations or another equity plan export.
 Dividends and US withholding in the summary are reported as totals only (mostly cash-fund pennies).
 
 The "Year-end investment report" PDF lists each ESPP purchase of the year with the market value on the purchase
@@ -15,6 +15,9 @@ date and the full number of shares bought (parse_year_end), and the RSU units di
 - it fills the market value of ESPP purchases rebuilt from sale lots, and adds the shares not sold yet
   (match_year_end); its purchases are then complete, so later summaries don't rebuild them again;
 - the RSU units are only compared with the vests in the app (no date or market value per vest in it).
+
+An "RSU distribution confirmation" PDF (one per vest) gives the distribution date, the shares distributed, the
+shares netted to cover the tax and the fair market value: one VEST of the net shares (parse_rsu_confirmation).
 """
 from __future__ import annotations
 
@@ -184,6 +187,69 @@ def rsu_check(rsu: list[dict], existing: list[Txn]) -> list[str]:
     return out
 
 
+RSU_CONF = "Fidelity RSU distribution confirmation"
+RSU_PREFIX = "fidelity:rsu:"
+_RSU_START = re.compile(r"([\d,]+) SHARES WERE DISTRIBUTED")
+_RSU_NETTED = re.compile(r"([\d,]+) SHARES WERE NETTED")
+_RSU_SYMBOL = re.compile(r"SYMBOL: ?([A-Z][A-Z.]{0,6})\b")
+_RSU_DIST = re.compile(r"Date of Distribution: ?([A-Z]{3}/\d{2}/\d{4})")
+_RSU_GRANT = re.compile(r"Grant ID: ?([A-Z0-9]+)")
+_RSU_FMV = re.compile(r"Fair Market Value: ?\$([\d,]+\.\d+)")
+
+
+def detect_rsu_confirmation(text: str) -> bool:
+    flat = " ".join(text.split())
+    return ("FIDELITY STOCK PLAN SERVICES" in flat and "TRANSACTION CONFIRMATION" in flat
+            and bool(_RSU_START.search(flat)) and "Grant Type: RSU" in flat)
+
+
+def parse_rsu_confirmation(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
+    """One VEST per distribution: the net shares deposited, at the fair market value of the distribution.
+
+    Fidelity nets shares at that same value to cover the tax (net share withholding), so the withheld shares are
+    never received: only the net shares are acquired, as for Schwab's net withholding."""
+    flat = " ".join(text.split())
+    starts = [m.start() for m in _RSU_START.finditer(flat)] + [len(flat)]
+    txns, warnings = [], []
+    for a, b in zip(starts, starts[1:]):
+        block = flat[a:b]
+        got = [r.search(block) for r in (_RSU_START, _RSU_SYMBOL, _RSU_DIST, _RSU_FMV)]
+        if not all(got):
+            warnings.append(f"{filename}: an RSU distribution couldn't be read in full (shares, symbol, date or "
+                            "market value missing): add it by hand from the confirmation.")
+            continue
+        shares, sym, day, fmv = (_m(got[0].group(1)), got[1].group(1), datetime.strptime(got[2].group(1).title(),
+                                 "%b/%d/%Y").date(), _m(got[3].group(1)))
+        netted = _m(m.group(1)) if (m := _RSU_NETTED.search(block)) else Decimal(0)
+        grant = m.group(1) if (m := _RSU_GRANT.search(block)) else ""
+        net = shares - netted
+        f = splits.factor(sym, day)
+        note = (f"{RSU_CONF}{', grant ' + grant if grant else ''}: {shares.normalize():f} distributed, "
+                f"{netted.normalize():f} netted for tax at the market value, {net.normalize():f} received")
+        if f != 1:
+            note += f" | split-adjusted x{f.normalize():f}"
+        key = hashlib.sha1(f"{grant}|{sym}|{day}|{shares}|{fmv}".encode()).hexdigest()[:12]
+        txns.append(Txn(date=day, kind=Kind.VEST, symbol=sym, qty=net * f, price=fmv / f, currency="USD",
+                        account="Fidelity Stock Plan", lot=f"{grant}@{day.isoformat()}" if grant else "",
+                        source=f"{RSU_PREFIX}{key}", note=note))
+    return txns, warnings
+
+
+def already_vested(found: list[Txn], existing: list[Txn], days: int = 3) -> list[Txn]:
+    """Vests of `found` already in the app from another source (typed by hand, another export): same security,
+    a date within a few days (distribution vs trade date) and the same shares, net or before withholding."""
+    out = []
+    for t in found:
+        distributed = t.qty + _m(m.group(1)) * splits.factor(t.symbol, t.date) if (
+            m := re.search(r"([\d,.]+) netted", t.note)) else t.qty
+        for x in existing:
+            if (x.kind == Kind.VEST and x.symbol == t.symbol and x.source != t.source
+                    and abs((x.date - t.date).days) <= days and x.qty in (t.qty, distributed)):
+                out.append(t)
+                break
+    return out
+
+
 def _d(s: str) -> date:
     return datetime.strptime(s, "%b-%d-%Y").date()
 
@@ -232,8 +298,8 @@ def parse_text(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
     warnings = []
     if txns:
         warnings.append(f"{filename}: {len(sales)} sale(s) and {len(espp)} ESPP purchase(s) read from the Fidelity "
-                        f"summary. {rs_lots} RSU lot(s) sold aren't added as purchases: their vests come from your "
-                        "equity plan export (Schwab Equity Awards).")
+                        f"summary. {rs_lots} RSU lot(s) sold aren't added as purchases: their vests come from the "
+                        "Fidelity RSU distribution confirmations (one PDF per vest) or another equity plan export.")
     if espp:
         warnings.append("ESPP purchases are rebuilt from the shares sold through Fidelity. If some of those shares "
                         "were moved elsewhere instead, raise the quantity. Their cost must be the fair market value "
