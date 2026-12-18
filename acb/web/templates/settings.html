@@ -98,7 +98,8 @@
   {% if demo %}<p style="margin:0">This is the demo. Your own data isn't affected by anything you do here.</p>
   {% else %}
   <p style="margin-top:0">Erase <b>all</b> transactions, documents, imports, settings and the change log, e.g. to start from
-    scratch or before leaving a shared computer. {% if BROWSER %}Nothing is kept in this browser afterwards.{% else %}A copy
+    scratch or before leaving a shared computer. {% if BROWSER %}Nothing is kept in this browser afterwards: the passphrase lock is turned off and
+    Quick start begins again at step 1.{% else %}A copy
     is kept in the <code>backup/</code> folder of your data.{% endif %}</p>
   <p class="muted" style="font-size:12px">Want to keep your work? <a href="/backup.zip">Download a backup</a> first; you can restore it later on any computer.</p>
   <form id="reset-form" class="row">

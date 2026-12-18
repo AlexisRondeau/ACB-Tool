@@ -161,6 +161,13 @@ window.acbVault = {
     await vaultSwitch(key, { salt: acbCrypto.b64(salt), iterations: acbCrypto.ITERATIONS, check });
   }),
   disable: () => queue(() => vaultSwitch(null, {})),
+  // Erase all (Settings > Start over), once the Python side has deleted the data: also delete this browser's stored
+  // copy, encrypted or not, so the passphrase lock is off too and the next start is a first visit. Reload after it.
+  wipe: () => queue(async () => {
+    if (vault.db) { vault.db.close(); vault.db = null; }
+    vault.meta = null; vault.key = null; vault.stamps = new Map();
+    await dropIdbfs(); await deleteDb(VAULT_DB);
+  }),
 };
 
 // Unlock screen (index.html): resolves once the right passphrase is entered.
