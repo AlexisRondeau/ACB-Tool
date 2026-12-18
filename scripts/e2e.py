@@ -65,6 +65,10 @@ def watch_errors(page, errors: list) -> None:
     page.on("console", lambda m: TRAIL.append(f"console {m.type}: {m.text[:300]}"))
     page.on("framenavigated", lambda fr: TRAIL.append(f"navigated: {fr.url}") if fr == page.main_frame else None)
     page.on("load", lambda _: TRAIL.append("load event"))
+    page.on("request", lambda r: TRAIL.append(f"request {r.method} {r.url[-60:]}"))
+    page.on("requestfinished", lambda r: TRAIL.append(f"finished {r.url[-60:]}"))
+    page.on("requestfailed", lambda r: TRAIL.append(f"failed {r.url[-60:]}: {r.failure}"))
+    page.on("dialog", lambda d: TRAIL.append(f"dialog {d.type}: {d.message[:80]}"))
     page.on("pageerror", lambda e: errors.append(f"page error: {e}"))
     page.on("console", lambda m: errors.append(f"console: {m.text}")
             if m.type == "error" or "Content Security Policy" in m.text else None)
@@ -362,6 +366,6 @@ if __name__ == "__main__":
             print(f"  ✗ FAILED: {e}", flush=True)
             sys.exit(1)
         except Exception:
-            print("  ✗ stopped. Last page events:\n    " + "\n    ".join(TRAIL[-40:]), flush=True)
+            print("  ✗ stopped. Last page events:\n    " + "\n    ".join(TRAIL[-70:]), flush=True)
             raise
     print("All end-to-end checks passed.")
