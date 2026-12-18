@@ -275,3 +275,35 @@ def test_47_3_other_trade_on_the_vest_day_designated_with_a_caution():
 def test_47_3_clean_case_unchanged():
     d = run(_stc(), opt=DESIG).dispositions[0]
     assert d.designated_47_3 and not d.warnings and d.acb == 45 * D(400)
+
+
+def test_superficial_loss_window_counts_shares_across_a_split_in_the_sale_units():
+    # 100 shares sold at a loss on Jul 10; a 10-for-1 split on Jul 15; 10 new shares bought on Jul 20 and still held.
+    # In the sale's units those 10 shares are 1 old share: S=100, P=100+1, B=1 -> 1% of the loss is denied, not 10%.
+    r = run([T("2024-07-01", Kind.BUY, 100, 10), T("2024-07-10", Kind.SELL, 100, 5),
+             T("2024-07-15", Kind.SPLIT, 10), T("2024-07-20", Kind.BUY, 10, D("0.5"))])
+    d = r.dispositions[0]
+    assert d.raw_gain == D("-500") and d.denied_loss == D("5")
+    # and the other way: bought before a split inside the window, sold after it (sale in post-split units)
+    r = run([T("2024-06-20", Kind.BUY, 10, 100), T("2024-07-15", Kind.SPLIT, 10),
+             T("2024-07-20", Kind.SELL, 50, 5), T("2030-01-01", Kind.SELL, 50, 5)])
+    d = r.dispositions[0]
+    # S=50, P=10 old shares = 100 new, B=50 still held on Aug 19 -> the whole loss is denied
+    assert d.raw_gain == D("-250") and d.denied_loss == D("250")
+
+
+def test_a_missing_rate_leaves_out_only_its_own_security():
+    from acb.fx import FxError
+
+    class NoOldRates(FixedFx):
+        def rate(self, currency, d):
+            if currency != "CAD" and d.year < 2017:
+                raise FxError(f"No Bank of Canada daily rate before 2017 ({d})")
+            return super().rate(currency, d)
+    txns = [T("2015-03-02", Kind.BUY, 5, 10, sym="OLD", cur="USD"), T("2024-03-01", Kind.BUY, 10, 20, cur="USD")]
+    with pytest.raises(FxError):
+        compute(txns, NoOldRates("1.35"), OPT)
+    errors = []
+    res = compute(txns, NoOldRates("1.35"), OPT, errors=errors)
+    assert list(res) == ["XYZ"] and res["XYZ"].acb == D("270")
+    assert len(errors) == 1 and errors[0].txn is txns[0]

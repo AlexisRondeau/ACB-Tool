@@ -29,6 +29,28 @@ TYPES = [  # (keyword at the start of the row, kind, numbers expected: qty, [pri
     ("Achat", Kind.BUY, 4), ("Bought", Kind.BUY, 4), ("Buy", Kind.BUY, 4),
     ("Vente", Kind.SELL, 4), ("Sold", Kind.SELL, 4), ("Sell", Kind.SELL, 4),
 ]
+# Statement period end: "au 31 janvier 2026", "to 31 January 2026" or "to January 31, 2026" (any letter case).
+_WORD = r"([A-Za-zÀ-ÿ]+)"
+PERIOD_END = re.compile(rf"(?:\bau|\bto|:)\s*(?:(\d{{1,2}})\s+{_WORD}\.?,?\s+(\d{{4}})|{_WORD}\.?\s+(\d{{1,2}}),?\s+(\d{{4}}))")
+
+
+def month_of(word: str) -> int | None:
+    """Month number of a French or English month name, full or short ("janvier", "January", "janv.", "Jan")."""
+    w = word.lower().rstrip(".").replace("aout", "août").replace("fev", "fév").replace("dec", "déc")
+    return next((MONTHS[k] for k in sorted(MONTHS, key=len, reverse=True) if w.startswith(k)), None)
+
+
+def period_end(flat: str) -> tuple[int, int] | None:
+    """(year, month) the statement ends: rows in a later month belong to the year before (a January statement
+    listing late-December trades)."""
+    for m in PERIOD_END.finditer(flat):
+        word, year = (m.group(2), m.group(3)) if m.group(1) else (m.group(4), m.group(6))
+        month = month_of(word)
+        if month:
+            return int(year), month
+    return None
+
+
 HOLDING = re.compile(r"([A-Z][A-Z0-9&.,'/ -]{2,}?)\s*\(\s*([A-Z][A-Z0-9.]{0,6})\s*\)")
 
 
@@ -73,9 +95,8 @@ def _numbers(body: str, n: int) -> tuple[str, list[Decimal]] | None:
 
 def parse_text(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
     flat = re.sub(r"\s+", " ", text)
-    end = re.search(r"(?:au|to|:)\s*(\d{1,2}) ([a-zéû]+)\.? (\d{4})", flat) or re.search(r"(\d{4})", flat)
-    year = int(end.group(3)) if end and end.lastindex == 3 else date.today().year
-    end_month = MONTHS.get(end.group(2)[:4].lower().rstrip("."), 12) if end and end.lastindex == 3 else 12
+    end = period_end(flat)
+    year, end_month = end or (date.today().year, 12)
     usd = "dollar américain" in flat or "U.S. dollar" in flat or "US dollar" in flat
     acct = re.search(r"(?:Numéro de compte|Account number)\s*:\s*(\w+)", flat)
     account = f"TD Direct Investing …{acct.group(1)[-3:]}" if acct else "TD Direct Investing"
@@ -130,4 +151,6 @@ def parse_text(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
                         + (" …" if len(skipped) > 8 else ""))
     if not section:
         warnings.append(f"{filename}: the activity table wasn't found in this TD statement.")
+    elif not end and txns:
+        warnings.append(f"The statement period wasn't found, so the rows are dated in {year}: check the dates.")
     return txns, warnings

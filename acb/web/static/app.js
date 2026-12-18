@@ -478,7 +478,7 @@ function initQuickstart() {
   }
   for (const b of $$("[data-qs-skip]")) b.addEventListener("click", async () => {
     const skip = b.dataset.qsSkip === "1";
-    await api("POST", "/api/quickstart", { skip_check: skip });
+    await api("POST", "/api/quickstart", { [b.dataset.qsStep === "lock" ? "skip_lock" : "skip_check"]: skip });
     await reloadPage(); toast(skip ? "Step skipped: you can undo it at any time." : "Skip undone.");
   });
   const f = $("#qs-brokers"); if (!f) return;

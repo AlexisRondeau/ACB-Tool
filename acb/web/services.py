@@ -4,12 +4,13 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from datetime import date, timedelta
 from decimal import Decimal
 
 from .. import drip as drip_plan
 from ..engine import Options, SecurityResult, compute, fx_date, link_sell_to_cover
-from ..fx import BankOfCanadaFx, FxError
+from ..fx import FIRST_DAILY_SERIES_DATE, BankOfCanadaFx, FxError
 from ..importers import etrade, fidelity, splits
 from ..income import summarize as income_summary
 from ..models import Kind, Txn
@@ -27,13 +28,13 @@ class Snapshot:
     errors: list[str] = field(default_factory=list)
     designation_effect: list[dict] = field(default_factory=list)   # per tax year, gains without vs with s.47(3)
     provisional: list[tuple[Txn, date]] = field(default_factory=list)  # converted at an estimated rate (not published yet)
+    rate_errors: list[tuple[Txn | None, str]] = field(default_factory=list)  # (transaction, why): its security is left out
 
 
 def snapshot(store: Store, fx: BankOfCanadaFx) -> Snapshot:
     s = store.settings()
     txns = store.txns()
     fallbacks = link_sell_to_cover(txns)
-    errors = []
     for cur in {t.currency for t in txns if t.fx is None} - {"CAD"}:
         dates = [t.date for t in txns if t.currency == cur and t.fx is None]
         try:
@@ -42,19 +43,14 @@ def snapshot(store: Store, fx: BankOfCanadaFx) -> Snapshot:
             pass    # offline: the saved rates still work, and a rate that's really missing stops `compute` below
     opt = Options(superficial_loss=bool(s["superficial_loss"]), designate_47_3=bool(s["designate_47_3"]),
                   fx_settlement=bool(s["fx_settlement"]))
-    try:
-        results = compute(txns, fx, opt)
-    except FxError as e:
-        errors.append(str(e))
-        results = {}
+    failed: list[FxError] = []
+    results = compute(txns, fx, opt, errors=failed)     # a missing rate leaves out only its own security
+    rate_errors = [(getattr(e, "txn", None), str(e)) for e in failed]
     effect = []
     if results and not opt.designate_47_3 and not s.get("hide_47_3_hint"):
         vest_lots = {t.lot for t in txns if t.kind == Kind.VEST and t.lot}
         if any(t.kind == Kind.SELL and t.lot in vest_lots for t in txns):
-            try:
-                alt = compute(txns, fx, replace(opt, designate_47_3=True))
-            except FxError:
-                alt = {}
+            alt = compute(txns, fx, replace(opt, designate_47_3=True), errors=[])
 
             def by_year(res):
                 out = defaultdict(lambda: ZERO)
@@ -65,7 +61,36 @@ def snapshot(store: Store, fx: BankOfCanadaFx) -> Snapshot:
             now, then = by_year(results), by_year(alt)
             effect = [{"year": y, "now": now[y], "designated": then[y]}
                       for y in sorted(set(now) | set(then), reverse=True) if alt and abs(now[y] - then[y]) >= 1]
-    return Snapshot(txns, results, fallbacks, s, errors, effect, provisional_rates(txns, fx, opt.fx_settlement))
+    return Snapshot(txns, results, fallbacks, s, [m for _, m in rate_errors], effect,
+                    provisional_rates(txns, fx, opt.fx_settlement), rate_errors)
+
+
+def rate_problems(snap: Snapshot, year: int | None = None) -> list[dict]:
+    """One item per security that can't be calculated for want of an exchange rate, pointing at the transaction to
+    fix. year: only securities with a transaction that year (for that year's checklist)."""
+    out = []
+    for t, msg in snap.rate_errors:
+        if t is None:
+            out.append({"title": "Exchange rates unavailable", "detail": msg + " Check your internet connection, or "
+                        "enter the rate in the transaction's FX field.",
+                        "actions": [{"label": "View transactions", "href": "/transactions?view=rows"}]})
+            continue
+        if year is not None and not any(x.symbol == t.symbol and x.date.year == year for x in snap.txns):
+            continue
+        early = t.date < FIRST_DAILY_SERIES_DATE
+        what = ACQUIRE_NAMES.get(t.kind) or {Kind.SELL: "sale", Kind.ROC: "return of capital",
+                                             Kind.RCGD: "reinvested capital gain"}.get(t.kind, t.kind.value.lower())
+        why = (f"The Bank of Canada publishes daily rates from 2017 only, so this {t.currency} transaction needs its "
+               f"exchange rate typed in: the {t.currency}/CAD rate of {t.date}, from your broker's confirmation or "
+               "the Bank of Canada's noon rate for that day." if early else
+               f"{msg} Check your internet connection and refresh the rates, or type the rate in the transaction's "
+               "FX field.")
+        out.append({"title": f"{t.symbol}: no exchange rate for the {what} on {t.date}",
+                    "detail": why + f" Until then {t.symbol}'s holdings and gains can't be calculated; your other "
+                              "securities aren't affected.",
+                    "actions": [{"label": "Fix this transaction", "edit": t.source, "primary": True}]
+                               + ([] if early else [{"label": "Refresh rates", "post": "/api/fx/refresh"}])})
+    return out
 
 
 NO_MONEY = (Kind.TRANSFER, Kind.SPLIT)   # share movements only: no amount to convert, so no rate needed
@@ -222,6 +247,32 @@ _DATA_FILES = ("journal.csv", "imports.json", "quickstart.json", "drip.json", "m
                "fx_cache.json")     # saved only when new rates arrive: a rate error or estimate clears with it
 
 
+class PageData:
+    """Data-folder reads that the health check and the year checklists of one page share, each done at most once
+    (the dashboard builds up to six checklists)."""
+
+    def __init__(self, store: Store, snap: Snapshot):
+        self.store, self.snap = store, snap
+
+    @cached_property
+    def imports(self) -> list[dict]:
+        return self.store.imports()
+
+    @cached_property
+    def pending(self) -> list[dict]:
+        return [r for r in self.imports if r["status"] == "staged"]
+
+    @cached_property
+    def drip(self) -> dict[str, dict]:
+        """{symbol: DRIP mismatches over the whole history}"""
+        return {sym: drip_plan.mismatches(self.snap.txns, sym, changes, date.today())
+                for sym, changes in sorted(self.store.drip().items())}
+
+    @cached_property
+    def linked(self) -> set[str]:
+        return {src for doc in self.store.documents().values() for src in doc["links"]}
+
+
 def issue_badge(store: Store, snap_fn, items: list[dict] | None = None) -> dict:
     """Dashboard issue counts, remembered until a data file changes (or the day does: some checks depend on today),
     so pages other than the dashboard don't recompute the health check for the badge. items: the dashboard's own
@@ -236,16 +287,16 @@ def issue_badge(store: Store, snap_fn, items: list[dict] | None = None) -> dict:
     return counts
 
 
-def health(store: Store, snap: Snapshot) -> list[dict]:
+def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[dict]:
     """Whole-history data problems, each with a way to fix it. Empty list = healthy."""
+    data = data or PageData(store, snap)
     out = []
 
     def add(level, title, detail, actions=()):
         out.append({"level": level, "title": title, "detail": detail, "actions": list(actions)})
 
-    for e in dict.fromkeys(snap.errors):     # the same download error can be reported twice
-        add("error", "Exchange rates unavailable", e + " Check your internet connection, or enter the rate in the "
-            "transaction's FX field.", [{"label": "View transactions", "href": "/transactions?view=rows"}])
+    for p in rate_problems(snap):
+        add("error", p["title"], p["detail"], p["actions"])
     for sym, r in snap.results.items():
         if r.missing_shares:
             add("error", f"{sym}: {r.missing_shares.normalize():f} share(s) sold that were never bought",
@@ -318,9 +369,7 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
                 "statement covering the merger, or record it on the VMware merger page.",
                 [{"label": "Record the merger", "href": "/vmware", "primary": True},
                  {"label": "Import files", "href": "/import"}])
-    plans = store.drip()
-    for sym, changes in sorted(plans.items()):
-        found = drip_plan.mismatches(snap.txns, sym, changes, date.today())
+    for sym, found in data.drip.items():
         miss, extra = found["missing"], found["unexpected"]
         if miss:
             days = ", ".join(str(t.date) for t in miss[:5]) + (f" and {len(miss) - 5} more" if len(miss) > 5 else "")
@@ -364,7 +413,7 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
     if snap.provisional:
         add("warn", f"{len(snap.provisional)} transaction(s) use an estimated exchange rate",
             provisional_detail(snap.provisional), [{"label": "View transactions", "href": "/transactions?view=rows"}])
-    pend = store.pending_imports()
+    pend = data.pending
     if pend:
         add("warn", f"{len(pend)} import(s) waiting for review", ", ".join(p["filename"] for p in pend),
             [{"label": "Review imports", "href": "/import"}])
@@ -381,20 +430,21 @@ def borrowed_detail(items: list[tuple[Txn, date]]) -> str:
         f" and {len(items) - 5} more" if len(items) > 5 else "") + "."
 
 
-def checklist(store: Store, snap: Snapshot, year: int) -> list[dict]:
+def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = None) -> list[dict]:
     """Items to resolve before the year goes to the accountant. level: error | warn | info | ok."""
+    data = data or PageData(store, snap)
     items = []
 
     def add(level, title, detail="", link="", actions=()):
         items.append({"level": level, "title": title, "detail": detail, "link": link, "actions": list(actions)})
 
-    for e in dict.fromkeys(snap.errors):     # the same download error can be reported twice
-        add("error", "Exchange rates unavailable", e)
+    for p in rate_problems(snap, year):
+        add("error", p["title"], p["detail"], actions=p["actions"])
     prov = [(t, d) for t, d in snap.provisional if t.date.year == year]
     if prov:
         add("warn", f"{len(prov)} transaction(s) use an estimated exchange rate", provisional_detail(prov),
             "/transactions?year=%d&view=rows" % year)
-    pend = store.pending_imports()
+    pend = data.pending
     if pend:
         add("warn", f"{len(pend)} import(s) waiting for review", ", ".join(p["filename"] for p in pend), "/import")
     disp = dispositions(snap, year)
@@ -439,8 +489,7 @@ def checklist(store: Store, snap: Snapshot, year: int) -> list[dict]:
     if denied:
         add("info", f"{len(denied)} superficial loss(es) denied this year",
             f"Total {sum((d.denied_loss for _, d in denied), ZERO):,.2f} CAD added to the ACB of the shares kept.")
-    for sym, changes in sorted(store.drip().items()):
-        found = drip_plan.mismatches(snap.txns, sym, changes, date.today())
+    for sym, found in data.drip.items():
         miss = [t for t in found["missing"] if t.date.year == year]
         extra = [t for t in found["unexpected"] if t.date.year == year]
         if miss:
@@ -449,7 +498,7 @@ def checklist(store: Store, snap: Snapshot, year: int) -> list[dict]:
         if extra:
             add("warn", f"{sym}: {len(extra)} reinvested dividend(s) while DRIP was off",
                 "Record when DRIP was turned back on.", "/settings#drip")
-    linked = {src for doc in store.documents().values() for src in doc["links"]}
+    linked = data.linked
     year_txns = [t for t in snap.txns if t.date.year == year and t.kind not in (Kind.TRANSFER,)]
     undocumented = [t for t in year_txns if t.source not in linked]
     if undocumented:

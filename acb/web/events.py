@@ -189,11 +189,16 @@ def events(snap) -> list[Event]:
 
 
 # ---------------------------------------------------------------- AdjustedCostBase.ca comparison
-def _acbca_rows(path: Path) -> tuple[str, list[dict]]:
+def _acbca_rows(path: Path) -> tuple[str, str, list[dict]] | None:
+    """(name, ticker, rows) of a one-security AdjustedCostBase.ca export; None for another layout (a whole-portfolio
+    export has no running share balance or ACB to compare with)."""
     with path.open(newline="", encoding="utf-8-sig") as f:
         rows = list(csv.reader(f))
-    name = next((r[1] for r in rows if r[:1] == ["Name"]), path.stem)
-    start = next(i for i, r in enumerate(rows) if r[:2] == ["Date", "Transaction"])
+    name = next((r[1] for r in rows if r[:1] == ["Name"] and len(r) > 1), path.stem)
+    ticker = next((r[1] for r in rows if r[:1] == ["Ticker"] and len(r) > 1), "").strip().upper()
+    start = next((i for i, r in enumerate(rows) if r[:2] == ["Date", "Transaction"]), None)
+    if start is None or "Share Balance" not in rows[start]:
+        return None
     hdr = rows[start]
     out = []
     for raw in rows[start + 1:]:
@@ -205,7 +210,33 @@ def _acbca_rows(path: Path) -> tuple[str, list[dict]]:
                     "type": r["Transaction"], "shares": r["Shares"], "amount": num("Amount"),
                     "gain": r.get("Capital Gain (Loss)", ""), "balance": num("Share Balance"),
                     "acb": num("New ACB"), "memo": r.get("Memo", "")})
-    return name, out
+    return name, ticker, out
+
+
+def _word(needle: str, text: str) -> bool:
+    return bool(needle) and re.search(rf"(?<![A-Z0-9]){re.escape(needle.upper())}(?![A-Z0-9])", text.upper()) is not None
+
+
+def acbca_securities(files: list[Path], symbols) -> dict[str, dict[str, list[dict]]]:
+    """{symbol: {AdjustedCostBase.ca security name: rows}}. A security belongs to a symbol by its ticker; one with
+    another ticker (e.g. a separate "sell-to-cover" security) belongs to the symbol, or to the name of a security
+    with that ticker, that its name or ticker contains as a word."""
+    secs = [s for s in (_acbca_rows(p) for p in files) if s]
+    symbols = sorted(symbols, key=len, reverse=True)           # the longest match wins (AVGO before AV)
+    out: dict[str, dict[str, list[dict]]] = {}
+    main_names = {}
+    for name, ticker, rows in secs:
+        if ticker in symbols:
+            out.setdefault(ticker, {})[name] = rows
+            main_names[name] = ticker
+    for name, ticker, rows in secs:
+        if ticker in symbols:
+            continue
+        sym = next((s for s in symbols if _word(s, ticker) or _word(s, name)), None) or next(
+            (s for n, s in sorted(main_names.items(), key=lambda kv: -len(kv[0])) if _word(n, name)), None)
+        if sym:
+            out.setdefault(sym, {})[name] = rows
+    return out
 
 
 def latest_acbca_documents(store) -> list[Path]:
@@ -244,10 +275,8 @@ class CompareRow:
 def compare(snap, evs: list[Event], files: list[Path], symbol: str = "") -> list[CompareRow]:
     if not symbol:
         symbol = max(snap.results, key=lambda k: snap.results[k].shares, default="")
-    theirs_by_sec = {}
-    for p in files:
-        name, rows = _acbca_rows(p)
-        theirs_by_sec[name] = rows
+    # only the AdjustedCostBase.ca securities of this symbol: adding up other stocks' shares would be meaningless
+    theirs_by_sec = acbca_securities(files, {t.symbol for t in snap.txns}).get(symbol, {})
     their_by_day = defaultdict(list)
     for rows in theirs_by_sec.values():
         for r in rows:

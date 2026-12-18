@@ -151,3 +151,22 @@ def test_step_4_can_be_skipped_and_asks_again_for_a_new_security(tmp_path):
     assert not s["done"] and s["asks_again"] and "A new security appeared" in " ".join(c.get("/start").text.split())
     c.post("/api/quickstart", json={"skip_check": False})               # undo
     assert not check()["skipped"]
+
+
+def test_browser_edition_suggests_the_passphrase_lock_as_an_optional_step(tmp_path):
+    server = TestClient(create_app(tmp_path / "srv", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    assert "Protect your data" not in server.get("/start").text           # the local server has its own password
+    app = create_app(tmp_path / "web", fx=FixedFx("1.35"), browser=True)
+    off = TestClient(app, headers={"x-acb-lock": "off"})
+    html = off.get("/start").text
+    assert "Protect your data with a passphrase (optional)" in html and "Seven steps" in html
+    assert 'href="/settings#lock"' in html and 'data-qs-step="lock"' in html
+    left = lambda h: int(h.split('class="badge qs-left"')[1].split(">")[1].split("<")[0])
+    before = left(html)
+    assert off.post("/api/quickstart", json={"skip_lock": True}).json() == {"ok": True}
+    html = off.get("/start").text
+    assert "Skipped on" in html and left(html) == before - 1
+    off.post("/api/quickstart", json={"skip_lock": False})
+    on = TestClient(app, headers={"x-acb-lock": "on"})
+    html = on.get("/start").text
+    assert "Your data in this browser is encrypted" in html and left(html) == before - 1

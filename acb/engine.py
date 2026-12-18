@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 
-from .fx import FxProvider
+from .fx import FxError, FxProvider
 from .models import ZERO, Disposition, Kind, LedgerRow, Txn
 
 EPS = Decimal("0.000001")
@@ -123,12 +123,23 @@ def _withheld_at_fmv(vest: Txn) -> bool:
     return bool(m) and Decimal(m.group(1).replace(",", "")) == vest.price
 
 
-def compute(txns: list[Txn], fx: FxProvider, options: Options | None = None) -> dict[str, SecurityResult]:
+def compute(txns: list[Txn], fx: FxProvider, options: Options | None = None,
+            errors: list[FxError] | None = None) -> dict[str, SecurityResult]:
+    """ACB of every security. A missing exchange rate raises FxError (its .txn is the transaction that needs it);
+    with an `errors` list, the error is added to it instead and only that security is left out of the result."""
     options = options or Options()
     by_symbol: dict[str, list[Txn]] = defaultdict(list)
     for t in txns:
         by_symbol[t.symbol].append(t)
-    return {sym: _compute_symbol(sym, ts, fx, options) for sym, ts in sorted(by_symbol.items())}
+    out = {}
+    for sym, ts in sorted(by_symbol.items()):
+        try:
+            out[sym] = _compute_symbol(sym, ts, fx, options)
+        except FxError as e:
+            if errors is None:
+                raise
+            errors.append(e)
+    return out
 
 
 def _share_delta(t: Txn, before: Decimal) -> Decimal:
@@ -160,8 +171,21 @@ def _compute_symbol(symbol: str, txns: list[Txn], fx: FxProvider, opt: Options) 
             held = qty
         return max(held, ZERO)
 
-    def acquired_between(start: date, end: date) -> Decimal:
-        return sum((t.qty for t in txns if t.acquires_shares and start <= t.date <= end), ZERO)
+    splits = [t for t in txns if t.kind == Kind.SPLIT and t.qty > 0]
+
+    def in_units_of(day: date, qty: Decimal, other: date) -> Decimal:
+        """QTY shares counted on OTHER, in the share units of DAY: a split in between changes the count (a split is
+        applied before the day's trades, so a trade on the split day is already in the new units)."""
+        for s in splits:
+            if other < s.date <= day:
+                qty *= s.qty
+            elif day < s.date <= other:
+                qty /= s.qty
+        return qty
+
+    def acquired_between(start: date, end: date, day: date) -> Decimal:
+        return sum((in_units_of(day, t.qty, t.date) for t in txns if t.acquires_shares and start <= t.date <= end),
+                   ZERO)
 
     # s.47(3) and s.7(1.31): a sell-to-cover sale can be designated if it is within 30 days of its vest and
     # no other identical share was acquired or disposed of in between. Dates have no times, so trades on the
@@ -208,7 +232,11 @@ def _compute_symbol(symbol: str, txns: list[Txn], fx: FxProvider, opt: Options) 
     for t in txns:
         if t.kind in (Kind.DIVIDEND, Kind.WITHHOLDING, Kind.TRANSFER):
             continue
-        rate = t.fx if t.fx is not None else fx.rate(t.currency, fx_date(t, opt.fx_settlement))
+        try:
+            rate = t.fx if t.fx is not None else fx.rate(t.currency, fx_date(t, opt.fx_settlement))
+        except FxError as e:
+            e.txn = t                       # so the message can point at the transaction to fix
+            raise
 
         if t.kind == Kind.OPENING:
             # Total ACB in Amount; if only an ACB per share was entered (Price), use shares x price.
@@ -280,7 +308,8 @@ def _compute_symbol(symbol: str, txns: list[Txn], fx: FxProvider, opt: Options) 
             elif raw < 0 and opt.superficial_loss and CASH_IN_LIEU not in (t.note or ""):
                 # (cash paid for a fraction of a share in a merger isn't a sale you chose: never superficial)
                 start, end = t.date - WINDOW, t.date + WINDOW
-                s_, p_, b_ = t.qty, acquired_between(start, end), held_at(end)
+                # S, P and B in the same share units as the sale, even if a split falls inside the window
+                s_, p_, b_ = t.qty, acquired_between(start, end, t.date), in_units_of(t.date, held_at(end), end)
                 frac = min(s_, p_, b_) / s_ if s_ else ZERO
                 if frac > 0:
                     denied = -raw * frac
