@@ -30,6 +30,8 @@ BROKERS = {
         {"format": "etrade-trade-confirmation", "label": "Trade confirmations (PDF), for each sale's fees", "needed": False},
         {"format": "etrade-merger-statement", "label": "Oct–Nov 2023 statement, if you held VMware at the merger",
          "needed": False}]},
+    "questrade": {"label": "Questrade", "short": "Questrade", "files": [
+        {"format": "questrade-activities", "label": "Account activities (Excel), non-registered accounts", "needed": True}]},
     "other": {"label": "Other broker, by hand or from an opening balance", "short": "Other", "files": []},
 }
 ORDER = list(BROKERS)
