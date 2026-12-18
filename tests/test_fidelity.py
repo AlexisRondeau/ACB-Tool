@@ -161,3 +161,60 @@ def test_year_end_first_then_summary_does_not_rebuild_the_purchase(tmp_path, mon
         rec = st.stage(name, b"%PDF-1.4 " + name.encode(), "")
         st.accept(rec["id"], [r["row"] for r in rec["rows"] if r["include"]])
     assert [(t.qty, t.price) for t in st.txns() if t.kind == Kind.ESPP] == [(D(56), D(160))]
+
+
+def _rsu_conf(shares="200", netted="80", symbol="ACME", day="JUN/14/2024", fmv="$50.00000", grant="TEST0001"):
+    """Made-up Fidelity RSU distribution confirmation, laid out as the PDF text comes out (one value per line)."""
+    return f"""{shares} SHARES WERE DISTRIBUTED
+{netted} SHARES WERE NETTED TO COVER YOUR TAX
+WITHHOLDING
+SECURITY DESCRIPTION
+SYMBOL: {symbol}
+EXAMPLE CORP COM
+DISTRIBUTION DETAILS:
+Date of Grant:
+JUN/14/2023
+Date of Distribution:
+{day}
+Grant ID:
+{grant}
+Grant Type:
+RSU
+Fair Market Value:
+{fmv}
+PLEASE RETAIN THIS STATEMENT FOR YOUR RECORDS
+TRANSACTION CONFIRMATION
+JANE SAMPLE
+FIDELITY STOCK PLAN SERVICES, LLC
+"""
+
+
+def test_rsu_confirmation_adds_the_net_shares_at_the_market_value():
+    text = _rsu_conf()
+    assert fidelity.detect_rsu_confirmation(text) and not fidelity.detect(text) and not fidelity.detect_year_end(text)
+    (t,), warnings = fidelity.parse_rsu_confirmation(text, "conf.pdf")
+    assert (t.kind, t.date, t.symbol, t.qty, t.price, t.lot) == (Kind.VEST, date(2024, 6, 14), "ACME", D(120), D(50),
+                                                                 "TEST0001@2024-06-14")
+    assert "200 distributed, 80 netted for tax" in t.note and warnings == []
+    (again,), _ = fidelity.parse_rsu_confirmation(text, "copy.pdf")
+    assert again.source == t.source                              # the same vest keeps its id on re-import
+
+
+def test_rsu_confirmation_before_a_split_and_several_in_one_pdf():
+    text = _rsu_conf("10", "4", "AVGO", "DEC/15/2023", "$900.00000", "G1") + _rsu_conf(grant="G2")
+    old, new = fidelity.parse_rsu_confirmation(text, "both.pdf")[0]
+    assert (old.qty, old.price) == (D(60), D(90)) and "split-adjusted x10" in old.note
+    assert (new.qty, new.symbol) == (D(120), "ACME")
+
+
+def test_rsu_vest_already_in_the_app_is_not_added_twice(tmp_path, monkeypatch):
+    from acb.web import store as store_mod
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+    st.add({"date": "2024-06-13", "kind": "VEST", "symbol": "ACME", "qty": "200", "price": "50", "currency": "USD"})
+    monkeypatch.setattr(store_mod.pdf_text, "extract_text", lambda path: _rsu_conf() + _rsu_conf(day="DEC/13/2024"))
+    rec = st.stage("confs.pdf", b"%PDF-1.4 confs", "")
+    assert rec["format"] == "fidelity-rsu-confirmation" and rec["outcome"]["kind"] == "rows"
+    june, dec = sorted(rec["rows"], key=lambda r: r["row"]["date"])
+    assert june["status"] == "already_imported" and not june["include"] and "isn't added again" in june["why"]
+    assert dec["status"] == "new" and dec["include"]

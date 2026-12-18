@@ -60,12 +60,14 @@ FORMAT_LABELS = {
     "etrade-gains-losses": "E*TRADE Gains & Losses", "etrade-release-confirmation": "E*TRADE release confirmation",
     "etrade-trade-confirmation": "E*TRADE trade confirmation", "etrade-merger-statement": "E*TRADE statement",
     "td-statement": "TD Direct Investing statement", "fidelity-netbenefits": "Fidelity custom transaction summary",
-    "fidelity-year-end": "Fidelity year-end report"}
+    "fidelity-year-end": "Fidelity year-end report",
+    "fidelity-rsu-confirmation": "Fidelity RSU distribution confirmation"}
 SUPPORTED = {
     ".csv": "CSV files the app reads: Schwab brokerage and Equity Awards transaction history, and AdjustedCostBase.ca "
             "exports.",
     ".xlsx": "Excel files the app reads: E*TRADE Benefit History and Gains & Losses (the expanded downloads).",
-    ".pdf": "PDFs the app reads: Fidelity custom transaction summary and year-end report, E*TRADE release and trade "
+    ".pdf": "PDFs the app reads: Fidelity custom transaction summary, year-end report and RSU distribution confirmations, "
+            "E*TRADE release and trade "
             "confirmations and the VMware merger statement, TD Direct Investing statements.",
 }
 
@@ -301,6 +303,7 @@ class Store:
         existing = self.txns()            # the journal as it is now, read once
         updates: list[tuple[str, dict, str]] = []   # rows already in the journal that this file fills in
         proof: list[str] = []             # rows already in the journal that this file is linked to as proof
+        vested: dict[str, str] = {}       # Fidelity vests already in the journal from another source: why skipped
         unreadable = ""
         try:
             if ext == ".csv":
@@ -394,6 +397,13 @@ class Store:
                 elif td.detect(text):
                     fmt = "td-statement"
                     txns, warnings = td.parse_text(text, _safe_name(filename))
+                elif fidelity.detect_rsu_confirmation(text):
+                    fmt = "fidelity-rsu-confirmation"
+                    txns, warnings = fidelity.parse_rsu_confirmation(text, _safe_name(filename))
+                    have = {x.source for x in existing}
+                    for t in fidelity.already_vested([t for t in txns if t.source not in have], existing):
+                        vested[t.source] = ("This vest is already in your transactions (added by hand or from another "
+                                            "export: same date within a few days, same shares), so it isn't added again.")
                 elif fidelity.detect_year_end(text):
                     fmt = "fidelity-year-end"
                     found, warnings, rsu = fidelity.parse_year_end(text, _safe_name(filename))
@@ -444,6 +454,8 @@ class Store:
         for r, t in zip(rows, txns):
             if t.source in explain and r["status"] == "already_imported":
                 r["why"] = explain[t.source]
+            if t.source in vested and r["status"] in ("new", "possible_duplicate"):
+                r.update(status="already_imported", why=vested[t.source], include=False)
         outcome = upload_outcome(fmt, ext, bool(rows or updates or proof), unreadable, warnings)
         rec = {"id": uuid.uuid4().hex[:10], "filename": _safe_name(filename), "doc": doc_hash, "format": fmt,
                "created": _now(), "status": "staged" if outcome["kind"] == "rows" else "stored",
