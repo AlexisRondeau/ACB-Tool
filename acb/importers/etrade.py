@@ -358,10 +358,13 @@ def parse_trade_confirmation(text: str, filename: str = "") -> tuple[list[Txn], 
     return txns, warnings
 
 
-def match_confirmations(found: list[Txn], existing: list[Txn]) -> list[tuple[Txn, list[Txn]]]:
+def match_confirmations(found: list[Txn], existing: list[Txn], prefix: str = CONF_PREFIX,
+                        account: str | None = None) -> list[tuple[Txn, list[Txn]]]:
     """Sales already imported from Gains & Losses that these confirmations describe: (existing sale, its trades).
-    Gains & Losses adds up the trades of one day, so the trades of a day are matched together first, then one by one."""
-    pool = [x for x in existing if x.kind == Kind.SELL and not x.source.startswith(CONF_PREFIX)]
+    Gains & Losses adds up the trades of one day, so the trades of a day are matched together first, then one by one.
+    `account` limits the match to sales of that account (another broker's sale is never completed by mistake)."""
+    pool = [x for x in existing if x.kind == Kind.SELL and not x.source.startswith(prefix)
+            and (account is None or x.account == account)]
     used: set[int] = set()
     out = []
     groups: dict[tuple, list[Txn]] = {}
@@ -380,11 +383,11 @@ def match_confirmations(found: list[Txn], existing: list[Txn]) -> list[tuple[Txn
     return out
 
 
-def covered_by_confirmations(sales: list[Txn], existing: list[Txn]) -> list[Txn]:
+def covered_by_confirmations(sales: list[Txn], existing: list[Txn], prefix: str = CONF_PREFIX) -> list[Txn]:
     """Gains & Losses sales whose trades are already in from confirmations (same stock, day and total shares)."""
     conf: dict[tuple, Decimal] = {}
     for x in existing:
-        if x.kind == Kind.SELL and x.source.startswith(CONF_PREFIX):
+        if x.kind == Kind.SELL and x.source.startswith(prefix):
             conf[(x.symbol, x.date)] = conf.get((x.symbol, x.date), Decimal(0)) + x.qty
     return [t for t in sales if t.kind == Kind.SELL and conf.get((t.symbol, t.date)) == t.qty]
 

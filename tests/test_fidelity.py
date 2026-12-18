@@ -224,3 +224,73 @@ def test_year_end_rsu_check_counts_confirmed_vests_before_withholding():
     (vest,), _ = fidelity.parse_rsu_confirmation(_rsu_conf(), "conf.pdf")       # 200 distributed, 120 received
     (msg,) = fidelity.rsu_check([{"company": "EXAMPLE", "symbol": "ACME", "year": 2024, "units": D(200)}], [vest])
     assert "Your transactions have 200 ACME shares" in msg
+
+
+def _sale_conf(qty="30", price="150.2000", fees="0.10", day="AUG/20/2024", symbol="AVGO"):
+    """Made-up Fidelity trade confirmation of a sale, laid out as the PDF text comes out."""
+    gross = D(qty) * D(price)
+    return f"""YOU SOLD {qty} AT {price}
+SECURITY DESCRIPTION
+SYMBOL: {symbol}
+EXAMPLE CORP COM
+${gross:,.2f}
+${D(fees):,.2f}
+-${gross - D(fees):,.2f}
+DETAILS:
+Sale Date:
+{day}
+Proceeds Available:
+{day}
+Plan Type: COMPANY STOCK PLAN
+Total Fees
+EXPLANATION OF PROCEEDS
+FIDELITY STOCK PLAN SERVICES, LLC
+Sale Proceeds
+Net Cash Proceeds
+"""
+
+
+def test_sale_confirmation_gives_price_and_fees():
+    text = _sale_conf() + _sale_conf("20", "149.8000", "0.05")
+    assert fidelity.detect_sale_confirmation(text) and not fidelity.detect_rsu_confirmation(text)
+    assert not fidelity.detect_sale_confirmation(_rsu_conf()) and not fidelity.detect(text)
+    txns, warnings = fidelity.parse_sale_confirmation(text, "s.pdf")
+    assert [(t.kind, t.date, t.qty, t.price, t.fees) for t in txns] == [
+        (Kind.SELL, date(2024, 8, 20), D(30), D("150.2"), D("0.10")), (Kind.SELL, date(2024, 8, 20), D(20), D("149.8"), D("0.05"))]
+    assert warnings == [] and len({t.source for t in txns}) == 2
+
+
+def _stage(st, monkeypatch, text, name):
+    from acb.web import store as store_mod
+    monkeypatch.setattr(store_mod.pdf_text, "extract_text", lambda path: text)
+    rec = st.stage(name, b"%PDF-1.4 " + name.encode(), "")
+    st.accept(rec["id"], [r["row"] for r in rec["rows"] if r["include"]])
+    return rec
+
+
+def test_sale_confirmations_complete_the_summary_sale_in_either_order(tmp_path, monkeypatch):
+    from acb.web.store import Store
+    st = Store(tmp_path / "a")                                     # summary first, then the confirmations of Aug 20
+    _stage(st, monkeypatch, LINES, "summary.pdf")
+    rec = _stage(st, monkeypatch, _sale_conf() + _sale_conf("20", "149.8000", "0.05"), "confs.pdf")
+    assert rec["format"] == "fidelity-trade-confirmation" and not [r for r in rec["rows"] if r["status"] == "new"]
+    (sale,) = [t for t in st.txns() if t.kind == Kind.SELL and t.date == date(2024, 8, 20)]
+    assert (sale.qty, sale.price, sale.fees) == (D(50), D("150.04"), D("0.15"))
+    assert {d["name"] for d in st.documents_for(sale.source)} >= {"confs.pdf"}
+
+    st = Store(tmp_path / "b")                                     # a confirmation first, then the summary
+    _stage(st, monkeypatch, _sale_conf("25", "160.1000", "0.07", "APR/09/2025"), "conf.pdf")
+    rec = _stage(st, monkeypatch, LINES, "summary.pdf")
+    assert any("1 sale(s) skipped: already imported from Fidelity trade confirmations" in w for w in rec["warnings"])
+    sells = sorted((t.date, t.qty, t.fees) for t in st.txns() if t.kind == Kind.SELL)
+    assert sells == [(date(2024, 8, 20), D(50), D(0)), (date(2025, 4, 9), D(25), D("0.07"))]
+
+
+def test_sale_confirmation_never_completes_another_brokers_sale(tmp_path, monkeypatch):
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+    st.add({"date": "2024-08-20", "kind": "SELL", "symbol": "AVGO", "qty": "30", "price": "150", "currency": "USD",
+            "account": "Schwab brokerage"})
+    rec = _stage(st, monkeypatch, _sale_conf(), "conf.pdf")
+    schwab = next(t for t in st.txns() if t.account == "Schwab brokerage")
+    assert schwab.fees == 0 and len(rec["rows"]) == 1 and rec["rows"][0]["status"] == "possible_duplicate"
