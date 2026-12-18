@@ -121,3 +121,43 @@ def test_dashboard_notice_and_fix_button(tmp_path):
     assert "counted twice" in page and "/api/fix-duplicates" in page
     assert c.post("/api/fix-duplicates", json={}).json() == {"ok": True, "fixed": 1}
     assert "counted twice" not in c.get("/").text
+
+
+BRK = Path(__file__).parent / "fixtures" / "Individual_XXX999_Transactions_20260101-000000.csv"
+
+
+def _schwab_store(tmp_path, files):
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+    for f in files:
+        _accept(st, st.stage(f.name, f.read_bytes(), ""))
+    return st
+
+
+def test_deposits_fold_into_the_vest_and_have_no_exchange_rate(tmp_path):
+    from fastapi.testclient import TestClient
+    from acb.fx import FixedFx
+    from acb.web.app import create_app
+    _schwab_store(tmp_path, [EAC, BRK])
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    rows = c.get("/transactions?view=rows").text
+    assert "Shares deposited from Equity Award Center" not in rows and "→ 10 deposited to" in rows
+    assert "Shares deposited from Equity Award Center" in c.get("/transactions?view=rows&kind=TRANSFER").text
+    evs = c.get("/transactions").text
+    assert "10 deposited to" in evs
+    from acb.web import services
+    from acb.fx import FixedFx as F
+    snap = services.snapshot(__import__("acb.web.store", fromlist=["Store"]).Store(tmp_path / "data"), F("1.35"))
+    dep = next(t for t in snap.txns if t.kind == Kind.TRANSFER)
+    assert services.rate_info(dep, F("1.35"), snap) is None
+
+
+def test_schwab_checks_missing_file_and_vest_without_deposit(tmp_path):
+    from acb.web.services import schwab_checks
+    st = _schwab_store(tmp_path / "a", [BRK])
+    assert [c[1] for c in schwab_checks(st.txns())] == ["Schwab Equity Awards file missing"]
+    st = _schwab_store(tmp_path / "b", [EAC])
+    assert [c[1] for c in schwab_checks(st.txns())] == ["Schwab Individual account file missing"]
+    st = _schwab_store(tmp_path / "c", [EAC, BRK])
+    (check,) = schwab_checks(st.txns())        # June: 10 deposited for a sell-to-cover vest (ok); Sept: nothing
+    assert check[1].startswith("1 Schwab vest(s)") and "Sep 15, 2025: 4 shares received, nothing deposited" in check[2]
