@@ -702,8 +702,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/reset")
     async def reset(request: Request):
         b = await body(request)
-        if str(b.get("confirm", "")).strip().upper() != "ERASE":
-            raise HTTPException(400, "Type ERASE to confirm")
+        if str(b.get("confirm", "")).strip() != "ERASE":
+            raise HTTPException(400, "Type ERASE in capitals to confirm")
         guard(store.erase, not browser)
         return {"ok": True}
 

@@ -277,6 +277,8 @@ def test_opening_balance_per_share_health_check_and_reset(client):
     assert "Data health check" in home and "has no cost" in home and f'data-edit-txn="{zero}"' in home
     assert 'class="vtag"' in home
     assert c.post("/api/reset", json={"confirm": "nope"}).status_code == 400
+    assert c.post("/api/reset", json={"confirm": "erase"}).status_code == 400           # capitals only
+    assert c.post("/api/reset", json={"confirm": "Erase"}).status_code == 400
     assert c.post("/api/reset", json={"confirm": "ERASE"}).status_code == 200
     assert "Welcome to ACB Tracker" in c.get("/").text
     assert list((data / "backup").glob("before-erase-*.zip"))         # server edition keeps a copy

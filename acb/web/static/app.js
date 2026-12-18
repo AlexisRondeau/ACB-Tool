@@ -575,7 +575,7 @@ document.addEventListener("DOMContentLoaded", () => window.acbInit());
 async function acbReset(ev) {
   ev.preventDefault();
   const word = ev.target.elements.confirm.value.trim();
-  if (word.toUpperCase() !== "ERASE") return toast("Type ERASE in the box to confirm", true);
+  if (word !== "ERASE") return toast("Type ERASE in capitals in the box to confirm", true);
   if (!confirm("Erase all your data now? This can't be undone without a backup.")) return;
   await api("POST", "/api/reset", { confirm: word });
   try {                                     // what this page remembers: dashboard tab, privacy toggle, notes seen
