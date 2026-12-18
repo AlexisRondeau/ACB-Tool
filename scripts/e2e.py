@@ -139,6 +139,11 @@ def browser_edition(p) -> None:
         check(pg.url.endswith("#/start") and "2 of 7 done" in pg.inner_text(".qs-progress"),
               "quick start: back to the guide after review, the file is ticked off")
         pg.screenshot(path=str(OUT / "browser-2b-quickstart.png"), full_page=True)
+        pg.set_input_files("#fileinput", str(FIXTURE.with_name("Individual_XXX999_Transactions_20260101-000000.csv")))
+        pg.wait_for_selector("#accept-btn", timeout=60_000)
+        pg.click("#accept-btn")
+        pg.wait_for_selector(".qs-progress", timeout=60_000)
+        check(pg.url.endswith("#/start"), "quick start: a second file also comes back to the guide after review")
         pg.click(".sidebar >> text=Transactions")
         pg.wait_for_selector("text=One line per real event", timeout=60_000)
         events = pg.locator("tr.ev-row").count()
@@ -156,7 +161,7 @@ def browser_edition(p) -> None:
         pg.once("dialog", lambda dlg: dlg.accept())
         pg.click("#discard-btn")
         pg.wait_for_selector("#dropzone", timeout=30_000)
-        step("an import with no rows can be discarded")
+        check(pg.url.endswith("#/import"), "an import with no rows can be discarded, back on the Import page")
 
         pg.evaluate("acbGo('/transactions?view=rows')")
         pg.wait_for_selector("td >> text=Edit")

@@ -191,7 +191,7 @@
 <div class="tablewrap"><table>
   <tr><th>When</th><th>File</th><th>Type</th><th>Status</th><th class="n">Added</th></tr>
   {% for i in imports %}<tr><td>{{ i.created[:16].replace("T", " ") }}</td>
-    <td>{% if i.status == "staged" %}<a href="/import/{{ i.id }}">{{ i.filename }}</a>{% else %}<a href="/documents/{{ i.doc }}" target="_blank">{{ i.filename }}</a>{% endif %}</td>
+    <td>{% if i.status == "staged" %}<a href="/import/{{ i.id }}?from=dashboard">{{ i.filename }}</a>{% else %}<a href="/documents/{{ i.doc }}" target="_blank">{{ i.filename }}</a>{% endif %}</td>
     <td>{{ i.format }}</td><td>{% if i.status == "staged" %}{{ status("warn", "Waiting for review") }}{% else %}{{ i.status }}{% endif %}</td>
     <td class="n">{{ i.added|length }}</td></tr>
   {% else %}<tr><td colspan="5" class="muted">Nothing imported yet. <a href="/import">Import a file</a>.</td></tr>{% endfor %}

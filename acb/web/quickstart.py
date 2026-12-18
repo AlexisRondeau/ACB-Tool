@@ -18,7 +18,9 @@ BROKERS = {
         {"format": "schwab-brokerage", "label": "Brokerage transaction history (CSV)", "needed": True},
         {"format": "schwab-eac", "label": "Equity Award Center transaction history (CSV)", "needed": True}]},
     "fidelity": {"label": "Fidelity NetBenefits", "short": "Fidelity", "files": [
-        {"format": "fidelity-netbenefits", "label": "Custom transaction summary (PDF), one per year", "needed": True}]},
+        {"format": "fidelity-netbenefits", "label": "Custom transaction summary (PDF), one per year", "needed": True},
+        {"format": "fidelity-year-end", "label": "Year-end investment report (PDF), each year you bought ESPP shares",
+         "needed": False}]},
     "etrade": {"label": "E*TRADE / VMware", "short": "E*TRADE / VMware", "files": [
         {"format": "etrade-benefit-history", "label": "Benefit History (Excel)", "needed": True,
          "alt": "adjustedcostbase.ca"},

@@ -404,9 +404,11 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
     if borrowed:
         add("warn", f"{len(borrowed)} ESPP purchase(s) use the market value of a nearby RSU vest",
             borrowed_detail(borrowed) + " The Fidelity summary doesn't give the market value on the purchase date, "
-            "so the vest's was used. These shares cost their market value on the purchase date: compare with your "
-            "ESPP purchase confirmation and fix any that differ.",
-            [{"label": "Fix this transaction", "edit": borrowed[0][0].source, "primary": True},
+            "so the vest's was used. These shares cost their market value on the purchase date: import the Fidelity "
+            "year-end report of each of those years, which fills in the exact value (and adds the shares not sold "
+            "yet), or compare with your ESPP purchase confirmation and fix any that differ.",
+            [{"label": "Import year-end report", "href": "/import?broker=fidelity", "primary": True},
+             {"label": "Fix this transaction", "edit": borrowed[0][0].source},
              {"label": "The values are right", "post": "/api/espp-values/confirm",
               "confirm": f"Mark the market value of these {len(borrowed)} ESPP purchase(s) as checked?"},
              {"label": "View ESPP purchases", "href": "/transactions?view=rows&kind=ESPP"}])
@@ -483,7 +485,8 @@ def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = N
     borrowed = [(t, v) for t, v in borrowed_espp(snap.txns) if t.date.year == year]
     if borrowed:
         add("warn", f"{len(borrowed)} ESPP purchase(s) use the market value of a nearby RSU vest",
-            borrowed_detail(borrowed) + " Compare with your ESPP purchase confirmation (Dashboard: confirm or fix).",
+            borrowed_detail(borrowed) + f" Import the Fidelity year-end report of {year}: it fills in the exact "
+            "value. Or compare with your ESPP purchase confirmation (Dashboard: confirm or fix).",
             "/transactions?year=%d&kind=ESPP&view=rows" % year)
     denied = [(s, d) for s, d in disp if d.denied_loss]
     if denied:

@@ -53,7 +53,7 @@ def test_guide_ticks_steps_off_as_the_data_comes_in(client):
     # Schwab's two files: waiting for review, then added. Fidelity still missing, so the files step stays open.
     iid = import_accept(c, EAC)
     page = c.get("/start").text
-    assert "waiting for review" in page and f'href="/import/{iid}"' in page
+    assert "waiting for review" in page and f'href="/import/{iid}?from=start"' in page
     accept(c, data, iid)
     accept(c, data, import_accept(c, BRK))
     s = steps(data)

@@ -349,9 +349,22 @@ class Store:
             elif td.detect(text):
                 fmt = "td-statement"
                 txns, warnings = td.parse_text(text, _safe_name(filename))
+            elif fidelity.detect_year_end(text):
+                fmt = "fidelity-year-end"
+                found, warnings, rsu = fidelity.parse_year_end(text, _safe_name(filename))
+                ups, txns, confirmed, notes = fidelity.match_year_end(found, existing)
+                updates += ups
+                proof += confirmed
+                warnings += notes + fidelity.rsu_check(rsu, existing)
             elif fidelity.detect(text):
                 fmt = "fidelity-netbenefits"
                 txns, warnings = fidelity.parse_text(text, _safe_name(filename))
+                done = {id(t) for t in fidelity.covered_by_year_end(txns, existing)}
+                if done:
+                    txns = [t for t in txns if id(t) not in done]
+                    warnings.append(f"{len(done)} ESPP purchase(s) in these sales are already complete from your "
+                                    "Fidelity year-end report (all shares bought, with their market value), so they "
+                                    "aren't rebuilt from the sales again.")
                 warnings += fidelity.fill_espp_fmv(txns, existing)
             else:
                 txns = pdf_text.propose(text, default_symbol)

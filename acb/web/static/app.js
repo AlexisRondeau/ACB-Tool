@@ -4,6 +4,10 @@ const $ = (s, el = document) => el.querySelector(s);
 // (where pages are rendered in-browser and the address lives in location.hash).
 const inBrowserEdition = () => !!window.ACB_BROWSER;
 function acbPath() { return inBrowserEdition() ? (location.hash.slice(1) || "/").split("?")[0] : location.pathname; }
+function acbQuery() { return new URLSearchParams(inBrowserEdition() ? (location.hash.split("?")[1] || "") : location.search); }
+// Where a review returns once accepted or discarded: the page the file was uploaded from (?from=...).
+const RETURN_TO = { start: "/start", import: "/import", dashboard: "/" };
+function reviewBack() { return RETURN_TO[acbQuery().get("from")] || "/import"; }
 function go(url) { if (inBrowserEdition()) window.acbGo(url); else location.href = url; }
 function reloadPage() { if (inBrowserEdition()) return window.acbGo(null); location.reload(); }
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -83,17 +87,13 @@ async function uploadFiles(files, symbol = "") {
     uploadBusy(false);
   }
   if (!last) { uploadPanelClose(); const i = $("#fileinput"); if (i) i.value = ""; return; }   // nothing arrived: stay, keep the error
-  if (files.length === 1) go(last.url); else reloadPage();
+  // one file: straight to its review, which returns here; several: stay, the list here links each review
+  if (files.length === 1) go(last.url + "?from=" + ($("#dropzone")?.dataset.from || "import")); else reloadPage();
 }
 function initDropzone() {
   const dz = $("#dropzone"); if (!dz) return;
   const input = $("#fileinput");
-  // Files dropped in the Quick start come back to it after review; files dropped on Import go to Transactions.
-  const from = () => {
-    try { if (dz.dataset.from === "start") sessionStorage.setItem("acb-return", "/start"); else sessionStorage.removeItem("acb-return"); } catch (e) {}
-  };
   dz.addEventListener("click", () => { if (uploading) return toast(WAIT, true); input.click(); });
-  input.addEventListener("change", from); dz.addEventListener("drop", (ev) => { if (!uploading) from(ev); });
   input.addEventListener("change", () => uploadFiles([...input.files], $("#defsym")?.value || ""));
   ["dragenter", "dragover"].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.add("over"); }));
   ["dragleave", "drop"].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.remove("over"); }));
@@ -199,7 +199,7 @@ function initReview() {
   // Discard works whether or not any rows could be read (e.g. a PDF with nothing recognised).
   $("#discard-btn")?.addEventListener("click", async () => {
     if (!confirm("Discard this import? The file stays stored as a document.")) return;
-    await api("POST", acbPath().replace("/import/", "/api/import/") + "/discard"); go("/import");
+    await api("POST", acbPath().replace("/import/", "/api/import/") + "/discard"); go(reviewBack());
   });
   const tbl = $("#review-table"); if (!tbl) return;
   const rows = JSON.parse($("#rows-json").textContent);
@@ -237,8 +237,7 @@ function initReview() {
     }
     const j = await api("POST", acbPath().replace("/import/", "/api/import/") + "/accept", { rows: picked });
     toast(`${j.added} transaction(s) added` + (j.late_duplicates ? ` · ${j.late_duplicates} skipped (added meanwhile by another import)` : ""));
-    let back = null; try { back = sessionStorage.getItem("acb-return"); sessionStorage.removeItem("acb-return"); } catch (e) {}
-    setTimeout(() => go(back || "/transactions"), 600);
+    setTimeout(() => go(reviewBack()), 600);
   });
 }
 
