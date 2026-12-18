@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from acb.fx import FixedFx
+from acb.models import Kind
 from acb.web.app import create_app
 
 FIX = Path(__file__).parent / "fixtures"
@@ -670,8 +671,9 @@ def test_compare_adds_up_only_the_chosen_securitys_exports(client, tmp_path):
     html = c.get("/compare").text
     assert "Comparing <b>ACME</b>" in html and "<b>Widget</b>" not in html
     import re
-    newest = re.findall(r'<td class="n">([\d.,]+) / ([\d.,]+)</td>', html)[0]
-    assert newest == ("20", "10")                  # Acme 10 + its sell-to-cover twin 10; Widget's 13 not added
+    today = re.search(r'<td>AdjustedCostBase.ca</td><td class="n">([\d.,]+)</td>.*?<td>This app</td><td class="n">([\d.,]+)</td>',
+                      html, re.S).groups()
+    assert today == ("20", "10")                   # Acme 10 + its sell-to-cover twin 10; Widget's 13 not added
     assert "No stored AdjustedCostBase.ca export matches <b>ZZZ</b>" in c.get("/compare?symbol=ZZZ").text
 
 
@@ -807,3 +809,61 @@ def test_exchange_rate_on_transactions_page_and_excel(client):
     sale = sales[1]
     assert sale[sh.index("Currency")] == "USD" and float(sale[sh.index("FX rate (to CAD)")]) == 1.40
     assert sale[sh.index("Rate source")] == "your override"
+
+
+
+def _recon_store(tmp_path, rows):
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+    for r in rows:
+        st.add({"symbol": "ACME", "currency": "USD", **r}, "test")
+    f = tmp_path / "AdjustedCostBase.ca.Acme.2026-01-01.csv"
+    f.write_text((FIX / "AdjustedCostBase.ca.Acme.2026-01-01.csv").read_text())
+    return st, [f]
+
+
+def test_reconcile_pairs_rows_and_explains_differences(tmp_path):
+    from acb.web import events, services
+    st, files = _recon_store(tmp_path, [
+        # their Buy of 2 on Jan 10 at US$375 (rate 0.75 -> 1.3333): the app has the vest 2 days earlier, 3 vested and
+        # 1 sold to cover, at the same price but another rate
+        {"date": "2024-01-08", "kind": "VEST", "qty": "3", "price": "375", "lot": "G1"},
+        {"date": "2024-01-08", "kind": "SELL", "qty": "1", "price": "375", "lot": "G1"},
+        {"date": "2024-07-15", "kind": "SPLIT", "qty": "10"},
+        {"date": "2023-05-01", "kind": "BUY", "qty": "5", "price": "100"},          # before their history
+        {"date": "2025-02-01", "kind": "BUY", "qty": "7", "price": "100"},          # not in theirs
+    ])                                                                               # their Aug 1 sale: not in the app
+    snap = services.snapshot(st, FixedFx("1.35"))
+    rc = events.reconcile(snap, files, "ACME")
+    by = {(p.status, p.date.isoformat()): p for p in rc.pairs}
+    vest = by[("differs", "2024-01-08")]
+    assert [t.kind for t in vest.ours] == [Kind.VEST] and [t.qty for t in vest.stc] == [D(1)]
+    why = " ".join(vest.reasons)
+    assert "Dated 2 days apart" in why and "full vest (3 shares) and the 1 sold to cover" in why
+    assert "Exchange rate: AdjustedCostBase.ca 1.3333, app 1.3500" in why and "Price per share" not in why
+    assert ("match", "2024-07-15") in by                                             # "Split (10-for-1)" ↔ SPLIT 10
+    assert "Not in the app" in " ".join(by[("theirs_only", "2024-08-01")].reasons)
+    assert "Before the AdjustedCostBase.ca history starts" in " ".join(by[("info", "2023-05-01")].reasons)
+    assert "Not in AdjustedCostBase.ca" in " ".join(by[("ours_only", "2025-02-01")].reasons)
+    assert rc.count("theirs_only") == 1 and rc.count("ours_only") == 1
+
+
+def test_reconcile_prefers_the_pairing_that_matches_every_grant(tmp_path):
+    """Two grants the same day, 22 and 25 kept: the app's gross 25 (22 kept + 3 sold to cover) must not take the
+    AdjustedCostBase.ca row of 25, or the 22 is left unmatched."""
+    from acb.web import events, services
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+    for r in ({"date": "2025-09-15", "kind": "VEST", "qty": "25", "price": "500", "lot": "A"},
+              {"date": "2025-09-15", "kind": "SELL", "qty": "3", "price": "500", "lot": "A"},
+              {"date": "2025-09-15", "kind": "VEST", "qty": "28", "price": "500", "lot": "B"},
+              {"date": "2025-09-15", "kind": "SELL", "qty": "3", "price": "500", "lot": "B"}):
+        st.add({"symbol": "ACME", "currency": "USD", "fx": "1.35", **r}, "test")
+    head = (FIX / "AdjustedCostBase.ca.Acme.2026-01-01.csv").read_text().split('"2024-Jan-10"')[0]
+    f = tmp_path / "AdjustedCostBase.ca.Acme.2026-01-01.csv"
+    f.write_text(head + '"2025-Sep-15","Buy","14850.00","22","675.00","","","22","14850.00","14850.00","675.00","",'
+                 '"Yes","0.7407","11000.00",,\n"2025-Sep-15","Buy","16875.00","25","675.00","","","47","16875.00",'
+                 '"31725.00","675.00","","Yes","0.7407","12500.00",,\n')
+    rc = events.reconcile(services.snapshot(st, FixedFx("1.35")), [f], "ACME")
+    assert [p.status for p in rc.pairs] == ["match", "match"]
+    assert sorted((p.their_qty, p.ours[0].qty) for p in rc.pairs) == [(D(22), D(25)), (D(25), D(28))]
