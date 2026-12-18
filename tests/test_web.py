@@ -526,3 +526,15 @@ def test_47_3_note_cites_both_sections_and_checklist_flags_blocked_sales(client)
     assert "1 sell-to-cover sale(s) can&#39;t use the s.47(3) designation" in year or \
            "1 sell-to-cover sale(s) can't use the s.47(3) designation" in year
     assert "s.47(3) not possible" in year and "1 sale(s) use the s.47(3) / s.7(1.31) designation" in year
+
+
+def test_dashboard_menu_item_counts_issues_to_fix(client):
+    import re
+    c, data = client
+    badge = lambda url: re.search(r'<span class="badge issues (\w+)"\s+title="([^"]+)"', c.get(url).text)
+    assert badge("/") is None and badge("/settings") is None                      # nothing to fix
+    c.post("/api/txns", json={"row": {"date": "2025-01-10", "kind": "BUY", "symbol": "AAA", "qty": "10", "price": "0",
+                                      "currency": "CAD"}})                        # shares with no cost: an error
+    for url in ("/", "/transactions", "/start", "/settings"):
+        m = badge(url)
+        assert m and m.group(1) == "error" and m.group(2).startswith("1 error"), url

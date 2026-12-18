@@ -125,12 +125,22 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
 
     def page(request: Request, name: str, **ctx):
         ctx.setdefault("pending", len(store.pending_imports()))
-        if "qs_left" not in ctx and name != "journal_error.html":
+        if name != "journal_error.html":
+            memo = {}
+
+            def snap_fn():       # one snapshot per page at most, and none when the badges are remembered
+                if ctx.get("snap") is not None:
+                    return ctx["snap"]
+                if "snap" not in memo:
+                    memo["snap"] = services.snapshot(store, fx)
+                return memo["snap"]
             try:
-                ctx["qs_left"], ctx["qs_total"] = quickstart.steps_left(
-                    store, lambda: ctx.get("snap") or services.snapshot(store, fx))
+                if "qs_left" not in ctx:
+                    ctx["qs_left"], ctx["qs_total"] = quickstart.steps_left(store, snap_fn)
+                if "issues" not in ctx:
+                    ctx["issues"] = services.issue_badge(store, snap_fn)
             except JournalError:
-                pass    # the page itself says what's wrong with the journal; the menu badge can wait
+                pass    # the page itself says what's wrong with the journal; the menu badges can wait
         ctx.setdefault("demo", store.is_demo)
         if name in ("dashboard.html", "transactions.html", "events.html"):
             ctx.setdefault("bw", store.backup_warning())
@@ -149,7 +159,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                                "status": ystat.get(str(y), {}).get("status", "Not started"),
                                "issues": [i for i in items if i["level"] in ("error", "warn")]})
         return page(request, "dashboard.html", snap=snap, gains=services.gains_by_year(snap),
-                    has_data=bool(snap.txns), health=services.health(store, snap),
+                    has_data=bool(snap.txns), health=(h := services.health(store, snap)), issues=services.issue_counts(h),
                     series=script_json(services.series(snap)), year_cards=year_cards,
                     imports=list(reversed(store.imports()))[:8], settings=snap.settings,
                     usd=services.usd_view(snap, fx), this_year=date.today().year, YEAR_STATUSES=YEAR_STATUSES,
