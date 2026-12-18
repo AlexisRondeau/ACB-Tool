@@ -23,6 +23,7 @@ from markupsafe import Markup, escape
 
 from .. import drip as drip_plan
 from .. import journal
+from .. import dedupe, deposits
 from ..journal import JournalError
 from ..engine import fx_date, link_sell_to_cover
 from ..fx import BankOfCanadaFx, FxError
@@ -243,6 +244,19 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             txns = [t for t in txns if t.date.isoformat() <= until]
         if undocumented:
             txns = [t for t in txns if not linked.get(t.source)]
+        deposited = {}                      # Schwab deposits to Individual: shown under their vest or ESPP purchase
+        vest_deps, espp_deps = deposits.match(all_txns)
+        for src, dep in espp_deps.items():
+            deposited[src] = [dep]
+        for (sym, d), deps in vest_deps.items():
+            day = [t for t in all_txns if t.kind == Kind.VEST and t.symbol == sym and t.date == d]
+            for dep in deps:
+                v = next((v for v in day if dedupe.received(v) == dep.qty and v.source not in deposited), day[0])
+                deposited.setdefault(v.source, []).append(dep)
+        if kind != "TRANSFER":
+            folded = {dep.source for ds in deposited.values() for dep in ds}
+            txns = [t for t in txns if t.source not in folded]
+        deposited = {k: deposits.deposited_text(v) for k, v in deposited.items()}
         if q:
             ql = q.lower()
             txns = [t for t in txns if ql in " ".join((t.symbol, t.kind.value, t.note, t.account, t.source)).lower()]
@@ -250,7 +264,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                     years=sorted({t.date.year for t in all_txns}, reverse=True),
                     symbols=sorted({t.symbol for t in all_txns}),
                     f={"year": year, "symbol": symbol, "kind": kind, "undocumented": undocumented, "q": q, "stc": stc},
-                    stc_sell=stc_sell,
+                    stc_sell=stc_sell, deposited=deposited,
                     docs=sorted(store.documents().values(), key=lambda d: d["uploaded_at"], reverse=True))
 
     def events_page(request, year, symbol, q, stc, transfers, ev_kind):

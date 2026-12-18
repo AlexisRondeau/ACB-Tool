@@ -25,7 +25,7 @@
     {% if t.kind.value == "VEST" and t.sell_to_cover_qty %}<div><span class="pill gray">{{ t.sell_to_cover_qty|qty }} sold to cover</span></div>{% endif %}</td>
     <td>{{ t.symbol }}</td><td class="n">{{ t.qty|qty if t.qty else "" }}</td><td class="n">{{ t.price|money if t.price else "" }}</td>
     <td class="n">{{ t.fees|money if t.fees else "" }}</td><td class="n">{{ t.amount|money if t.amount else "" }}</td>
-    <td>{{ t.currency }}</td><td>{{ t.account }}</td><td style="max-width:340px; font-size:12px">{{ t.note }}</td>
+    <td>{{ t.currency }}</td><td>{{ t.account }}</td><td style="max-width:340px; font-size:12px">{{ t.note }}{% if deposited[t.source] %}<div class="muted">→ {{ deposited[t.source] }}</div>{% endif %}</td>
     <td>{% for d in linked.get(t.source, []) %}<a href="/documents/{{ d.sha256 }}" target="_blank" title="{{ d.name }}" class="doc-link">{{ icon("file", 15, d.name) }}</a>{% else %}<span class="muted">—</span>{% endfor %}</td>
     <td><button class="small" onclick="openTxn({{ t.source|tojson|forceescape }})">Edit</button></td></tr>
   {% else %}<tr><td colspan="12" class="muted">No transactions match.</td></tr>{% endfor %}

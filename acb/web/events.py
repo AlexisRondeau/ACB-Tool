@@ -17,6 +17,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+from .. import deposits as deposits_mod
 from ..models import Kind, Txn
 
 ZERO = Decimal(0)
@@ -78,6 +79,7 @@ def events(snap) -> list[Event]:
         out.append(e)
         return e
 
+    vest_deps, espp_deps = deposits_mod.match(txns)
     by_lot = defaultdict(list)
     for t in txns:
         if t.kind == Kind.SELL and t.lot:
@@ -90,8 +92,7 @@ def events(snap) -> list[Event]:
             vest_days[(t.symbol, t.date)].append(t)
     for (sym, d), vests in sorted(vest_days.items(), key=lambda kv: kv[0][1]):
         sells = [s for v in vests for s in by_lot.get(v.lot, [])] if any(v.lot for v in vests) else []
-        deposits = [t for t in txns if t.kind == Kind.TRANSFER and t.symbol == sym and t.source not in used
-                    and d <= t.date <= d + timedelta(days=5) and "Equity Award" in t.note]
+        deposits = vest_deps.get((sym, d), [])
         vested = sum((v.qty for v in vests), ZERO)
         withheld = sum((Decimal(m.group(1)) for v in vests for m in [re.search(r"(\d+(?:\.\d+)?) (?:sh )?withheld", v.note)] if m),
                        ZERO)
@@ -110,6 +111,8 @@ def events(snap) -> list[Event]:
             parts.append(f"{_q(sold)} sold to cover on {min(s.date for s in sells):%b} {min(s.date for s in sells).day}"
                          + (f" at {_usd(px[0])}" if len(px) == 1 else ""))
         parts.append(f"{_q(vested - sold)} kept")
+        if deposits:
+            parts.append(deposits_mod.deposited_text(deposits))
         e = ev("vest", "RSU vest", " · ".join(parts), vests + sells + deposits, stc=bool(sells))
         e.notes = list(dict.fromkeys(e.notes))
 
@@ -117,7 +120,10 @@ def events(snap) -> list[Event]:
     for t in txns:
         if t.kind == Kind.ESPP and t.source not in used:
             paid = f" (paid {_usd(t.amount / t.qty)}/share)" if t.amount and t.qty else ""
-            ev("espp", "ESPP purchase", f"{_q(t.qty)} shares at market value {_usd(t.price, t.currency)}{paid}", [t])
+            dep = espp_deps.get(t.source)
+            moved = f" · {deposits_mod.deposited_text([dep])}" if dep else ""
+            ev("espp", "ESPP purchase", f"{_q(t.qty)} shares at market value {_usd(t.price, t.currency)}{paid}{moved}",
+               [t] + ([dep] if dep else []))
 
     # 3) dividends: gross + withholding (+ DRIP) per day and account
     div = defaultdict(list)

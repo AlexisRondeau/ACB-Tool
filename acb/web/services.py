@@ -8,7 +8,7 @@ from functools import cached_property
 from datetime import date, timedelta
 from decimal import Decimal
 
-from .. import dedupe
+from .. import dedupe, deposits
 from .. import drip as drip_plan
 from ..engine import Options, SecurityResult, compute, fx_date, link_sell_to_cover
 from ..fx import FIRST_DAILY_SERIES_DATE, BankOfCanadaFx, FxError
@@ -39,7 +39,7 @@ def rate_info(t: Txn, fx, snap: Snapshot) -> dict | None:
     """The exchange rate that converts this transaction to CAD: rate, the day it was published, and where it came
     from (Bank of Canada daily rate, its legacy noon rate before 2017, your override, or an estimate while the day's
     rate isn't published yet). None for CAD rows, or if no rate is known."""
-    if t.currency == "CAD":
+    if t.currency == "CAD" or t.kind in NO_MONEY:       # a transfer or split moves shares, not money
         return None
     if t.fx is not None:
         return {"rate": t.fx, "date": None, "source": "your override"}
@@ -347,6 +347,8 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
             [{"label": "Fix: remove the duplicates", "post": "/api/fix-duplicates", "primary": True,
               "confirm": f"Fix these {len(dup)} duplicate(s)? Each change is kept in the change log."},
              {"label": "View transactions", "href": "/transactions?view=rows"}])
+    for level, title, detail, actions in schwab_checks(snap.txns):
+        add(level, title, detail, actions)
     for sym, r in snap.results.items():
         if r.missing_shares:
             add("error", f"{sym}: {r.missing_shares.normalize():f} share(s) sold that were never bought",
@@ -488,6 +490,37 @@ def duplicates(txns: list[Txn]) -> list[str]:
         q = sum((c.qty for c in confs), Decimal(0))
         out.append(f"{s.symbol} sale on {s.date}: the Fidelity summary's {_q(s.qty)} shares and trade confirmation(s) "
                    f"for {_q(q)} of them are both counted.")
+    return out
+
+
+def schwab_checks(txns: list[Txn]) -> list[tuple]:
+    """Schwab needs two files (Equity Awards: the cost of vested and ESPP shares; Individual: your sales and
+    dividends), and each vest's shares should arrive in the Individual account."""
+    out = []
+    eac = any(t.source.startswith(deposits.EAC_PREFIX) for t in txns)
+    brk = any(t.source.startswith(deposits.BROKERAGE_PREFIX) for t in txns)
+    imp = [{"label": "Import Schwab files", "href": "/import?broker=schwab", "primary": True}]
+    if brk and not eac and any(deposits.is_deposit(t) for t in txns):
+        out.append(("warn", "Schwab Equity Awards file missing",
+                    "Your Schwab Individual account received shares from Equity Awards, but the Equity Awards file isn't "
+                    "imported. It holds what those shares cost (market value at vest, ESPP purchase price): without it "
+                    "they aren't counted, and their cost is unknown when you sell them.", imp))
+    if eac and not brk:
+        out.append(("warn", "Schwab Individual account file missing",
+                    "Your Schwab Equity Awards file is imported, but not the Individual (brokerage) account file. Vested "
+                    "and ESPP shares go to that account and are sold from there: without it your Schwab sales and "
+                    "dividends are missing.", imp))
+    bad = deposits.unmatched_vests(txns)
+    if bad:
+        lines = [f"{sym} vest of {d:%b} {d.day}, {d.year}: {_q(got)} shares received, "
+                 + (f"{_q(dep)} deposited." if dep else "nothing deposited.") for sym, d, got, dep in bad[:5]]
+        more = f" And {len(bad) - 5} more." if len(bad) > 5 else ""
+        out.append(("warn", f"{len(bad)} Schwab vest(s) don't match what arrived in your Individual account",
+                    " ".join(lines) + more + " Each vest's shares should be deposited to your Individual account within "
+                    "a few days. A vest with nothing deposited may be Schwab's copy of a vest that happened at another "
+                    "broker, or the Individual file may not cover that date; different shares may mean sold-to-cover "
+                    "shares are missing.",
+                    [{"label": "View Schwab vests", "href": "/transactions?view=rows&kind=VEST"}]))
     return out
 
 
