@@ -564,8 +564,15 @@ async function acbReset(ev) {
   if (word.toUpperCase() !== "ERASE") return toast("Type ERASE in the box to confirm", true);
   if (!confirm("Erase all your data now? This can't be undone without a backup.")) return;
   await api("POST", "/api/reset", { confirm: word });
-  try { localStorage.removeItem("acb-seen-notes"); } catch (e) {}
-  toast("All data erased"); setTimeout(() => go("/"), 600);
+  try {                                     // what this page remembers: dashboard tab, privacy toggle, notes seen
+    for (const s of [localStorage, sessionStorage]) for (const k of Object.keys(s)) if (k.startsWith("acb-")) s.removeItem(k);
+  } catch (e) {}
+  toast("All data erased");
+  if (window.acbVault && window.acbVault.wipe) {    // browser edition: passphrase lock off, start again as a first visit
+    await window.acbVault.wipe();
+    location.hash = "#/"; location.reload(); return;
+  }
+  setTimeout(() => go("/"), 600);
 }
 // Buttons that open the edit dialog for one transaction (e.g. from the health check).
 document.addEventListener("click", (ev) => {

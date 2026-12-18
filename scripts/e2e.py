@@ -253,6 +253,21 @@ def browser_edition(p) -> None:
         pg.wait_for_selector(".sidebar", timeout=300_000)
         step("passphrase lock off: opens without asking")
 
+        pg.click("#lock-on")                   # erase everything with the lock on: a true fresh start
+        pg.fill(".pass-dialog [name=pass]", "e2e lock passphrase")
+        pg.fill(".pass-dialog [name=pass2]", "e2e lock passphrase")
+        pg.check(".pass-dialog [name=ack]")
+        pg.click(".pass-dialog .ok")
+        pg.wait_for_selector("#lock-off", timeout=120_000)
+        pg.once("dialog", lambda dlg: dlg.accept())
+        pg.fill("#reset-form [name=confirm]", "ERASE")
+        pg.click("#reset-form button")
+        pg.wait_for_selector("text=Welcome to ACB Tracker", timeout=300_000)
+        check(not pg.is_visible("#unlock:not([hidden])"), "erase all: no passphrase asked afterwards")
+        pg.click("text=Start the quick start guide")
+        pg.wait_for_selector(".qs-progress", timeout=60_000)
+        check("0 of 7 done" in pg.inner_text(".qs-progress"), "erase all: quick start begins again at step 1")
+
         check(not outside, "no request to any outside site" + (f": {outside}" if outside else ""))
         check(not errors, "no browser errors or blocked content" + (f": {errors}" if errors else ""))
     finally:
