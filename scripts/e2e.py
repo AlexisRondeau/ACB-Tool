@@ -58,7 +58,13 @@ def launch(p):
                              args=["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"])
 
 
+TRAIL: list[str] = []                                       # recent page events, printed if a step times out
+
+
 def watch_errors(page, errors: list) -> None:
+    page.on("console", lambda m: TRAIL.append(f"console {m.type}: {m.text[:300]}"))
+    page.on("framenavigated", lambda fr: TRAIL.append(f"navigated: {fr.url}") if fr == page.main_frame else None)
+    page.on("load", lambda _: TRAIL.append("load event"))
     page.on("pageerror", lambda e: errors.append(f"page error: {e}"))
     page.on("console", lambda m: errors.append(f"console: {m.text}")
             if m.type == "error" or "Content Security Policy" in m.text else None)
@@ -355,4 +361,7 @@ if __name__ == "__main__":
         except AssertionError as e:
             print(f"  ✗ FAILED: {e}", flush=True)
             sys.exit(1)
+        except Exception:
+            print("  ✗ stopped. Last page events:\n    " + "\n    ".join(TRAIL[-40:]), flush=True)
+            raise
     print("All end-to-end checks passed.")
