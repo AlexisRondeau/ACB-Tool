@@ -84,7 +84,7 @@ def package_zip() -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted((ROOT / "acb").rglob("*")):
-            if p.is_file() and "__pycache__" not in p.parts and p.suffix in (".py", ".html", ".css", ".js", ".json") \
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix in (".py", ".html", ".css", ".js", ".json", ".csv") \
                     and p.name != "_build.json":
                 info = zipfile.ZipInfo(str(p.relative_to(ROOT)), date_time=(2020, 1, 1, 0, 0, 0))  # reproducible
                 info.compress_type = zipfile.ZIP_DEFLATED

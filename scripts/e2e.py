@@ -156,12 +156,15 @@ def browser_edition(p) -> None:
         pg.evaluate("acbGo('/import')")
         pg.wait_for_selector("#dropzone")
         pg.set_input_files("#fileinput", files=[{"name": "notes.txt", "mimeType": "text/plain", "buffer": b"nothing here"}])
-        pg.wait_for_selector("#discard-btn", timeout=60_000)
-        check(pg.locator("#accept-btn").count() == 0, "a file with no readable rows offers no 'Add' button")
-        pg.once("dialog", lambda dlg: dlg.accept())
-        pg.click("#discard-btn")
-        pg.wait_for_selector("#dropzone", timeout=30_000)
-        check(pg.url.endswith("#/import"), "an import with no rows can be discarded, back on the Import page")
+        pg.wait_for_selector(".upload-results", timeout=60_000)
+        check("This kind of file can't be imported" in pg.inner_text(".upload-results") and pg.url.endswith("#/import")
+              and pg.locator("#accept-btn").count() == 0,
+              "a file that can't be imported: the upload box says why, no empty review")
+        pg.screenshot(path=str(OUT / "browser-2c-upload-message.png"))
+        pg.click(".upload-results >> text=Remove it")
+        pg.wait_for_selector(".upload-results", state="detached", timeout=30_000)
+        check(pg.url.endswith("#/import") and "notes.txt" not in pg.inner_text("body"),
+              "Remove it: the file is gone, still on the Import page")
 
         pg.evaluate("acbGo('/transactions?view=rows')")
         pg.wait_for_selector("td >> text=Edit")
