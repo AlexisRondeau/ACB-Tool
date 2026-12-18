@@ -346,3 +346,43 @@ def test_release_values_fill_in_and_the_confirmation_wins(tmp_path, monkeypatch)
     rec = _stage_pdf(st, monkeypatch, exact, "release.pdf")
     assert rec["rows"][0]["why"].startswith("Price confirmed")
     assert st.txns()[0].price == D("128.475") and "from the release confirmation" in st.txns()[0].note
+
+
+def _conf_ms(trade_date, settle, qty, price, commission, fee, side="Sold", sym="AVGO"):
+    principal = (D(qty) * D(price.replace(",", ""))).quantize(D("0.01"))
+    net = principal - D(commission) - D(fee) if side == "Sold" else principal + D(commission) + D(fee)
+    return (f"1 of 2 Your Account Number: 000-XXX000-000 Account Type - Cash TEST ACCOUNT E*TRADE from Morgan Stanley "
+            f"This transaction is confirmed in accordance with the information provided on the Conditions and Disclosures "
+            f"page. Trade Date Settlement Date Quantity Price Settlement Amount {trade_date} {settle} {qty} {price} "
+            f"Transaction Type: {side} Description: EXAMPLE INC Symbol / CUSIP / ISIN: {sym} / 000000000 / US0000000000 "
+            f"Principal ${principal:,.2f} Commission ${commission} Supplemental Transaction Fee ${fee} "
+            f"Net Amount ${net:,.2f} Unsolicited trade Morgan Stanley Smith Barney LLC acted as agent. 2 of 2\n")
+
+
+# Made-up confirmations in E*TRADE's newer (Morgan Stanley) layout: one PDF holding two trades.
+CONFIRMATIONS_MS = (_conf_ms("12/11/2023", "12/13/2023", "2", "1,000.10", "9.95", "0.03")
+                    + _conf_ms("12/11/2023", "12/13/2023", "1", "1,000.10", "0.00", "0.01"))
+
+
+def test_newer_trade_confirmation_layout_reads_price_and_fees():
+    assert etrade.detect_trade_confirmation(CONFIRMATIONS_MS) and not etrade.detect_release(CONFIRMATIONS_MS)
+    txns, warnings = etrade.parse_trade_confirmation(CONFIRMATIONS_MS, "c.pdf")
+    assert warnings == ["c.pdf: 2 trade(s) read."]
+    a, b = txns
+    assert (a.date, a.kind, a.symbol, a.qty, a.price, a.fees, a.account) == (
+        date(2023, 12, 11), Kind.SELL, "AVGO", D(20), D("100.010"), D("9.98"), etrade.ACCOUNT)   # before the split
+    assert "commission US$9.95, supplemental transaction fee US$0.03" in a.note and "settled 2023-12-13" in a.note
+    (buy,), _ = etrade.parse_trade_confirmation(_conf_ms("03/04/2025", "03/05/2025", "5", "180.00", "0.00", "0.01",
+                                                         side="Bought"), "b.pdf")
+    assert (buy.kind, buy.qty, buy.price, buy.fees) == (Kind.BUY, D(5), D("180.00"), D("0.01"))
+
+
+def test_newer_trade_confirmation_fills_fees_of_gains_and_losses_sale(tmp_path, monkeypatch):
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+    gl, _ = etrade.parse_gains_losses(_gl(tmp_path))
+    st._save(gl)
+    rec = _stage_pdf(st, monkeypatch, CONFIRMATIONS_MS)
+    assert rec["format"] == "etrade-trade-confirmation" and not [r for r in rec["rows"] if r["status"] == "new"]
+    a = next(t for t in st.txns() if t.kind == Kind.SELL and t.date == date(2023, 12, 11))
+    assert (a.qty, a.price, a.fees) == (D(30), D("100.010000"), D("9.99"))
