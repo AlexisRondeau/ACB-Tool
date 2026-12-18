@@ -25,6 +25,16 @@ MONEY = r"\$([\d,]+\.\d{2})"
 LOT = re.compile(rf"({D})\s*({D})\s*([\d,]+\.\d+)\s*{MONEY}\s*{MONEY}\s*([+-])\s*{MONEY}\s*USD\s*([A-Z]{{2,3}})")
 SYMBOL = re.compile(r"\b([A-Z][A-Z.]{0,5}):\s*[A-Z]")
 ESPP_FMV_NOTE = "FMV not in the Fidelity summary"
+CHECK_FMV = "check it against your purchase confirmation"
+CONFIRMED_FMV = "confirmed against the purchase confirmation"
+BORROWED = re.compile(r"FMV US\$([\d.]+) taken from the RSU vest of (\d{4}-\d{2}-\d{2}): " + re.escape(CHECK_FMV))
+
+
+def borrowed_fmv(t: Txn) -> date | None:
+    """The vest date, if this ESPP purchase still uses the market value borrowed from that vest (not confirmed
+    against the purchase confirmation, and not changed since)."""
+    m = BORROWED.search(t.note or "") if t.kind == Kind.ESPP else None
+    return date.fromisoformat(m.group(2)) if m and Decimal(m.group(1)) == t.price else None
 
 
 def detect(text: str) -> bool:
@@ -103,8 +113,7 @@ def fill_espp_fmv(txns: list[Txn], existing: list[Txn], days: int = 4) -> list[s
         if near:
             v = near[0]
             t.price = v.price
-            t.note = t.note.replace(ESPP_FMV_NOTE, f"FMV US${v.price} taken from the RSU vest of {v.date}: check "
-                                                   "it against your purchase confirmation")
+            t.note = t.note.replace(ESPP_FMV_NOTE, f"FMV US${v.price} taken from the RSU vest of {v.date}: {CHECK_FMV}")
         else:
             notes.append(f"ESPP purchase of {t.qty.normalize():f} {t.symbol} on {t.date}: enter the fair market "
                          "value per share on the purchase date in Price (it's on your purchase confirmation).")

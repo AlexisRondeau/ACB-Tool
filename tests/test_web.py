@@ -2,6 +2,7 @@
 import io
 import json
 import zipfile
+from decimal import Decimal as D
 from pathlib import Path
 
 import pytest
@@ -538,3 +539,72 @@ def test_dashboard_menu_item_counts_issues_to_fix(client):
     for url in ("/", "/transactions", "/start", "/settings"):
         m = badge(url)
         assert m and m.group(1) == "error" and m.group(2).startswith("1 error"), url
+
+
+def test_typos_in_a_typed_transaction_are_refused(client):
+    from acb.web.store import Store
+    c, data = client
+    sale = {"date": "2025-03-14", "kind": "SELL", "symbol": "ACMX", "qty": "-5", "price": "10", "currency": "USD"}
+    r = c.post("/api/txns", json={"row": sale})
+    assert r.status_code == 400 and "without a minus sign" in r.json()["error"]
+    assert c.post("/api/txns", json={"row": {**sale, "kind": "SPLIT", "qty": "0"}}).status_code == 400
+    assert c.post("/api/txns", json={"row": {**sale, "kind": "BUY", "qty": "5", "fx": "0"}}).status_code == 400
+    assert c.post("/api/txns", json={"row": {**sale, "kind": "BUY", "qty": "5", "fees": "-1"}}).status_code == 400
+    src = c.post("/api/txns", json={"row": {**sale, "kind": "BUY", "qty": "5"}}).json()["source"]
+    assert c.put(f"/api/txns/{src}", json={"row": {"qty": "0"}}).status_code == 400
+    assert c.put(f"/api/txns/{src}", json={"row": {"qty": "6"}}).status_code == 200
+    # a row saved before (e.g. imported) with an odd value can still be edited for something else
+    odd = Store(data).add({"date": "2025-02-01", "kind": "VEST", "symbol": "ACMX", "qty": "0", "price": "9"}).source
+    assert c.put(f"/api/txns/{odd}", json={"row": {"note": "all shares withheld"}}).status_code == 200
+
+
+def test_tax_rates_accept_percent_and_refuse_nonsense(client):
+    from acb.web.store import Store
+    c, data = client
+    form = {"marginal_rate": "53.31", "inclusion_rate": "50%", "province": "QC"}
+    assert c.post("/api/settings", json=form).status_code == 200
+    s = Store(data).settings()
+    assert (s["marginal_rate"], s["inclusion_rate"]) == ("0.5331", "0.5")
+    assert c.post("/api/settings", json={**form, "marginal_rate": "0,4997"}).status_code == 200
+    assert Store(data).settings()["marginal_rate"] == "0.4997"
+    r = c.post("/api/settings", json={**form, "marginal_rate": "153"})
+    assert r.status_code == 400 and "between 0% and 100%" in r.json()["error"]
+    assert 'value="49.97%"' in c.get("/settings").text
+    assert not list(data.glob("*.tmp"))                          # saved whole, no leftover copy
+    (data / "settings.toml").write_text('marginal_rate = "53.31"\n')   # saved by an older version
+    assert Store(data).settings()["marginal_rate"] == "0.5331"
+
+
+def test_pages_and_the_audit_package_calculate_once(client, monkeypatch):
+    from acb.web import services
+    c, data = client
+    for d, q in (("2025-01-10", "10"), ("2025-06-10", "5")):
+        c.post("/api/txns", json={"row": {"date": d, "kind": "BUY", "symbol": "ACMX", "qty": q, "price": "20",
+                                          "currency": "USD"}})
+    c.post("/api/txns", json={"row": {"date": "2025-09-10", "kind": "SELL", "symbol": "ACMX", "qty": "4",
+                                      "price": "30", "currency": "USD"}})
+    real, calls = services.snapshot, []
+    monkeypatch.setattr(services, "snapshot", lambda *a: calls.append(1) or real(*a))
+    for url in ("/", "/transactions", "/start", "/years/2025", "/ledger/ACMX"):
+        calls.clear()
+        assert c.get(url).status_code == 200
+        assert len(calls) == 1, url                 # the menu badges reuse the page's own calculation
+    calls.clear()
+    assert c.get("/export/2025.zip").status_code == 200
+    assert len(calls) == 1                          # Excel, summary and zip from one calculation
+
+
+def test_several_edits_save_the_journal_once(client, monkeypatch):
+    from acb import journal
+    from acb.web.store import Store
+    _, data = client
+    st = Store(data)
+    srcs = [st.add({"date": f"2025-0{m}-01", "kind": "VEST", "symbol": "ACMX", "qty": "5"}).source for m in (1, 2, 3)]
+    real, writes = journal.write, []
+    monkeypatch.setattr(journal, "write", lambda *a: writes.append(1) or real(*a))
+    st.update_many([(s, {"price": "12.5"}, "filled from a file") for s in srcs])
+    assert len(writes) == 1 and all(t.price == D("12.5") for t in st.txns())
+    assert sum(a["action"] == "txn.update" for a in st.audit()) == 3
+    with pytest.raises(KeyError):
+        st.update_many([(srcs[0], {"price": "99"}, "x"), ("nope", {"price": "1"}, "x")])
+    assert st.get(srcs[0]).price == D("12.5")       # all or nothing

@@ -106,6 +106,15 @@ class Store:
         p = self.root / "settings.toml"
         if p.exists():
             s.update(tomllib.loads(p.read_text()))
+        for k in ("marginal_rate", "inclusion_rate"):     # saved as 53.31 before rates were checked: 53.31 %
+            try:
+                v = Decimal(str(s[k]))
+                if 1 < v <= 100:
+                    s[k] = f"{(v / 100).normalize():f}"
+                elif not 0 <= v <= 1:
+                    s[k] = DEFAULT_SETTINGS[k]
+            except ArithmeticError:
+                s[k] = DEFAULT_SETTINGS[k]
         return s
 
     def save_settings(self, new: dict) -> None:
@@ -114,7 +123,10 @@ class Store:
         lines = ["# Personal defaults (private). Edited from the web app."]
         for k, v in merged.items():
             lines.append(f"{k} = {str(v).lower() if isinstance(v, bool) else json.dumps(str(v))}")
-        (self.root / "settings.toml").write_text("\n".join(lines) + "\n")
+        p = self.root / "settings.toml"
+        tmp = p.with_name(p.name + ".tmp")          # swap in whole: a crash mid-save can't leave it half-written
+        tmp.write_text("\n".join(lines) + "\n")
+        tmp.replace(p)
         changed = {k: [old.get(k), merged[k]] for k in merged if old.get(k) != merged[k]}
         if changed:
             self.log("settings.update", changed=changed)
@@ -144,16 +156,30 @@ class Store:
         return t
 
     def update(self, source: str, row: dict, reason: str = "") -> Txn:
+        return self.update_many([(source, row, reason)])[0]
+
+    def update_many(self, changes: list[tuple[str, dict, str]]) -> list[Txn]:
+        """Several edits (source, changed fields, reason) in one go: the journal is read and saved once, each edit
+        is in the change log. Nothing is saved if one source is unknown (KeyError) or a value is wrong."""
+        if not changes:
+            return []
         txns = self.txns()
-        for i, t in enumerate(txns):
-            if t.source == source:
-                new = journal.row_to_txn({**journal.txn_to_row(t), **row, "source": source})
-                txns[i] = new
-                self._save(txns)
-                self.log("txn.update", source=source, before=journal.txn_to_row(t),
-                         after=journal.txn_to_row(new), reason=reason)
-                return new
-        raise KeyError(source)
+        at = {t.source: i for i, t in enumerate(txns)}
+        done, entries = [], []
+        for source, row, reason in changes:
+            if source not in at:
+                raise KeyError(source)
+            old = txns[at[source]]
+            new = journal.row_to_txn({**journal.txn_to_row(old), **row, "source": source})
+            txns[at[source]] = new
+            done.append(new)
+            entries.append({"action": "txn.update", "source": source, "before": journal.txn_to_row(old),
+                            "after": journal.txn_to_row(new), "reason": reason})
+        self._save(txns)
+        with (self.root / "audit.jsonl").open("a", encoding="utf-8") as f:
+            for e in entries:
+                f.write(json.dumps({"at": _now(), **e}, default=str) + "\n")
+        return done
 
     def delete(self, source: str, reason: str = "") -> None:
         txns = self.txns()
@@ -229,6 +255,9 @@ class Store:
         ext = path.suffix.lower()
         fmt, txns, warnings, text = None, [], [], ""
         explain: dict[str, str] = {}      # source -> why, for rows this file filled in rather than added
+        existing = self.txns()            # the journal as it is now, read once
+        updates: list[tuple[str, dict, str]] = []   # rows already in the journal that this file fills in
+        proof: list[str] = []             # rows already in the journal that this file is linked to as proof
         if ext == ".csv":
             fmt = "adjustedcostbase.ca" if acbca.detect(path) else schwab.detect(path)
             if fmt:
@@ -241,12 +270,12 @@ class Store:
             if fmt:
                 txns, warnings = etrade.parse_xlsx(path)
                 if fmt == "etrade-benefit-history":
-                    for x, value in etrade.fill_release_values(txns, self.txns(), exact=False):
-                        self.update(x.source, {"price": str(value), "note": x.note.replace(
+                    for x, value in etrade.fill_release_values(txns, existing, exact=False):
+                        updates.append((x.source, {"price": str(value), "note": x.note.replace(
                             f"{etrade.RELEASE_FMV_NOTE} (on the release confirmation)",
                             f"market value US${value.normalize():f}/sh {etrade.GAIN_FMV_NOTE} (taxable gain / shares "
                             "vested; a release confirmation gives the exact value)")},
-                            reason=f"value from the taxable gain in {_safe_name(filename)}")
+                            f"value from the taxable gain in {_safe_name(filename)}"))
                         explain[x.source] = (f"Price filled in: this release was already in your transactions without "
                                              f"a price. It now has US${value.normalize():f}/sh, worked out from the "
                                              "taxable gain in this file. Nothing else to add.")
@@ -254,7 +283,7 @@ class Store:
                         warnings.append(f"Price per share filled in for {len(explain)} release(s) that were already in "
                                         "your transactions without one.")
                 if fmt == "etrade-gains-losses":
-                    covered = {id(t) for t in etrade.covered_by_confirmations(txns, self.txns())}
+                    covered = {id(t) for t in etrade.covered_by_confirmations(txns, existing)}
                     if covered:
                         txns = [t for t in txns if id(t) not in covered]
                         warnings.append(f"{len(covered)} sale(s) skipped: already imported from trade confirmations "
@@ -272,12 +301,12 @@ class Store:
             elif etrade.detect_release(text):
                 fmt = "etrade-release-confirmation"
                 txns, warnings = etrade.parse_release(text, _safe_name(filename))
-                filled = etrade.fill_release_values(txns, self.txns())
+                filled = etrade.fill_release_values(txns, existing)
                 for x, value in filled:
                     note = (f"E*TRADE RSU release, grant {x.lot.split('@')[0]}: {x.qty.normalize():f} net shares; market "
                             f"value US${value.normalize():f}/sh from the release confirmation")
-                    self.update(x.source, {"price": str(value), "note": note},
-                                reason=f"value from release confirmation {_safe_name(filename)}")
+                    updates.append((x.source, {"price": str(value), "note": note},
+                                    f"value from release confirmation {_safe_name(filename)}"))
                     explain[x.source] = (
                         (f"Price filled in: this release was already in your transactions without a price. It now has "
                          if not x.price else
@@ -285,10 +314,10 @@ class Store:
                          "History; it now has the exact ")
                         + f"US${value.normalize():f}/sh from this confirmation, which is linked to it as proof. "
                           "Nothing else to add.")
-                have = {x.source for x in self.txns()}
+                have = {x.source for x in existing}
                 for t in txns:
                     if t.source in have:
-                        self.link(doc_hash, [t.source])
+                        proof.append(t.source)
                         explain.setdefault(t.source, "Already in your transactions, with this price per share. "
                                                      "This confirmation is linked to it as proof.")
                 if filled:
@@ -298,17 +327,17 @@ class Store:
             elif etrade.detect_trade_confirmation(text):
                 fmt = "etrade-trade-confirmation"
                 txns, warnings = etrade.parse_trade_confirmation(text, _safe_name(filename))
-                matched = etrade.match_confirmations(txns, self.txns())
+                matched = etrade.match_confirmations(txns, existing)
                 for x, confs in matched:
                     qty = sum((c.qty for c in confs), Decimal(0))
                     fees = sum((c.fees for c in confs), Decimal(0))
                     price = (sum((c.qty * c.price for c in confs), Decimal(0)) / qty).quantize(Decimal("0.000001"))
                     if (x.fees, x.price) != (fees, price):
-                        self.update(x.source, {"price": str(price), "fees": str(fees),
-                                               "note": (x.note + " | " if x.note else "") + "price and commission/fees "
-                                               "from the trade confirmation"},
-                                    reason=f"commission and fees from trade confirmation {_safe_name(filename)}")
-                    self.link(doc_hash, [x.source])
+                        updates.append((x.source, {"price": str(price), "fees": str(fees),
+                                                   "note": (x.note + " | " if x.note else "") + "price and "
+                                                   "commission/fees from the trade confirmation"},
+                                        f"commission and fees from trade confirmation {_safe_name(filename)}"))
+                    proof.append(x.source)
                 done = {id(c) for _, confs in matched for c in confs}
                 txns = [t for t in txns if id(t) not in done]
                 if matched:
@@ -323,7 +352,7 @@ class Store:
             elif fidelity.detect(text):
                 fmt = "fidelity-netbenefits"
                 txns, warnings = fidelity.parse_text(text, _safe_name(filename))
-                warnings += fidelity.fill_espp_fmv(txns, self.txns())
+                warnings += fidelity.fill_espp_fmv(txns, existing)
             else:
                 txns = pdf_text.propose(text, default_symbol)
                 if txns:
@@ -342,7 +371,12 @@ class Store:
             warnings.append(f"Unsupported file type {ext}; the file is stored as evidence only.")
             fmt = "other"
 
-        rows = self._mark_other_securities(self.classify(txns), txns)
+        if updates:
+            self.update_many(updates)
+            existing = self.txns()
+        if proof:
+            self.link(doc_hash, proof)
+        rows = self._mark_other_securities(self.classify(txns, existing), txns, existing)
         for r, t in zip(rows, txns):
             if t.source in explain and r["status"] == "already_imported":
                 r["why"] = explain[t.source]
@@ -440,9 +474,10 @@ class Store:
         self._write_json(f"staging/{import_id}.json", rec)
         return rec
 
-    def _mark_other_securities(self, rows: list[dict], txns: list[Txn]) -> list[dict]:
+    def _mark_other_securities(self, rows: list[dict], txns: list[Txn], existing: list[Txn] | None = None) -> list[dict]:
         """Income from a security you don't track (no shares in your journal or in this file): unticked by default."""
-        held = {t.symbol for t in self.txns()} | {t.symbol for t in txns if t.acquires_shares}
+        held = {t.symbol for t in (self.txns() if existing is None else existing)} | {t.symbol for t in txns
+                                                                                    if t.acquires_shares}
         for r, t in zip(rows, txns):
             if r["status"] == "new" and t.kind in (Kind.DIVIDEND, Kind.WITHHOLDING) and t.symbol not in held:
                 r.update(status="other_security", include=False,
