@@ -1,6 +1,7 @@
 """End-to-end tests of the local web app on made-up data (no network: fixed FX)."""
 import io
 import json
+import re
 import zipfile
 from decimal import Decimal as D
 from pathlib import Path
@@ -742,3 +743,32 @@ def test_upload_says_why_a_file_brought_nothing_and_can_remove_it(client, monkey
     assert len(json.loads((data / "documents.json").read_text())) == len(docs_before) - 1
     # a file with rows still opens its review
     assert up(EAC.name, EAC.read_bytes())["kind"] == "rows"
+
+
+def test_transaction_filters_with_blank_values_and_type_chips(client):
+    c, _ = client
+    for row in ({"date": "2024-01-02", "kind": "BUY", "symbol": "ACME", "qty": "10", "price": "5"},
+                {"date": "2025-03-04", "kind": "SELL", "symbol": "ACME", "qty": "4", "price": "6"},
+                {"date": "2025-05-06", "kind": "BUY", "symbol": "OTHR", "qty": "1", "price": "9"}):
+        assert c.post("/api/txns", json={"row": dict(currency="USD", **row)}).status_code == 200
+    count = lambda url: int(re.search(r"(\d+) events?", c.get(url).text).group(1))
+    assert count("/transactions") == 3
+    assert count("/transactions?year=&symbol=&q=&stc=&transfers=&ev=") == 3       # blank values: not set
+    assert count("/transactions?year=2025&stc=") == 2 and count("/transactions?symbol=ACME&year=") == 2
+    assert count("/transactions?q=OTHR") == 1
+    html = c.get("/transactions?year=2025&symbol=ACME").text
+    chips = [h.replace("&amp;", "&") for h in re.findall(r'class="chip[^"]*" href="([^"]+)"', html)]
+    assert chips and all("=&" not in h and not h.endswith("=") for h in chips)       # only the filters that are set
+    sell = next(h for h in chips if "ev=sale" in h)
+    assert count(sell) == 1 and "year=2025" in sell and "symbol=ACME" in sell
+
+
+def test_transaction_search_finds_symbol_and_amounts(client):
+    c, _ = client
+    c.post("/api/txns", json={"row": {"date": "2024-12-26", "kind": "SELL", "symbol": "ACME", "qty": "40", "price": "240",
+                                      "fees": "0.27", "currency": "USD"}})
+    c.post("/api/txns", json={"row": {"date": "2024-01-02", "kind": "BUY", "symbol": "ACME", "qty": "100", "price": "50",
+                                      "currency": "USD"}})
+    count = lambda q: int(re.search(r"(\d+) events?", c.get("/transactions", params={"q": q}).text).group(1))
+    assert count("acme") == 2 and count("9,600") == 1 and count("$9600.00") == 1 and count("0.27") == 1
+    assert count("5,000") == 1 and count("zzz") == 0

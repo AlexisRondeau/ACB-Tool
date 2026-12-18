@@ -5,7 +5,7 @@
 {% set COMMON = [("vest", "RSU vests"), ("espp", "ESPP"), ("sale", "Sales"), ("buy", "Purchases"), ("dividend", "Dividends"), ("drip", "DRIP")] %}
 {% set RARE = [("transfer","Transfers"),("opening","Opening balances"),("split","Splits"),("roc","Return of capital"),("rcgd","Reinvested distributions")] %}
 {% set TONE = {"vest": "info", "espp": "ok", "buy": "ok", "drip": "ok", "sale": "error", "dividend": "violet"} %}
-{% macro chip(k, label) %}{% set qs = {"year": f.year or "", "symbol": f.symbol, "q": f.q, "stc": f.stc or "", "transfers": f.transfers or "", "ev": k} %}<a class="chip{{ ' on' if (f.ev or '') == k }}" href="/transactions?{{ qs|urlencode }}"{% if (f.ev or '') == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endmacro %}
+{% macro chip(k, label) %}{% set qs = {"year": f.year, "symbol": f.symbol, "q": f.q, "stc": f.stc, "transfers": f.transfers, "ev": k}|dictsort|selectattr(1)|list %}<a class="chip{{ ' on' if (f.ev or '') == k }}" href="/transactions?{{ qs|urlencode }}"{% if (f.ev or '') == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endmacro %}
 <div class="page-head">
   <div><h1>Transactions</h1>
     <p class="sub">{{ evs|length }} event{{ "s" if evs|length != 1 }} · one line per real event, click a line to see the broker rows behind it ·

@@ -433,6 +433,26 @@ def borrowed_detail(items: list[tuple[Txn, date]]) -> str:
         f" and {len(items) - 5} more" if len(items) > 5 else "") + "."
 
 
+def event_matches(e, q: str) -> bool:
+    """Transactions search: the symbol, title, summary, accounts and notes, or an amount (shares, price, amount, fees,
+    total, ACB change, gain) typed with or without "$" and thousands separators."""
+    ql = q.strip().lower()
+    text = " ".join([e.symbol, e.title, e.summary, *e.accounts, *e.notes, *(t.note for t in e.children),
+                     *(t.account for t in e.children)]).lower()
+    if ql in text:
+        return True
+    num = ql.replace("$", "").replace(",", "").replace("us", "").replace("c", "").strip()
+    try:
+        want = Decimal(num)
+    except ArithmeticError:
+        return False
+    values = [e.shares_delta, e.acb_delta, e.gain or Decimal(0)]
+    for t in e.children:
+        values += [t.qty, t.price, t.amount, t.fees, t.qty * t.price]
+    places = -want.as_tuple().exponent if want.as_tuple().exponent < 0 else 0
+    return any(v and abs(v).quantize(Decimal(1).scaleb(-places)) == abs(want) for v in values)
+
+
 def vmware_check(snap: Snapshot) -> dict | None:
     """Do the VMware shares add up at the merger? Shares held just before it, shares the merger paid out (cash or
     Broadcom), the difference, where the shares came from per account, and the usual causes of a gap."""
