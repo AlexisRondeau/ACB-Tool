@@ -27,7 +27,7 @@ from ..journal import JournalError
 from ..engine import fx_date, link_sell_to_cover
 from ..fx import BankOfCanadaFx, FxError
 from ..importers import etrade, fidelity
-from ..models import Kind, Txn
+from ..models import ZERO, Kind, Txn
 from . import events as events_mod
 from .. import version
 from . import export, icons, quickstart, security, services
@@ -148,6 +148,10 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                            APP=version.info(), WHATS_NEW=version.whats_new(),
                            FEEDBACK_URL=version.feedback_url(version.info().get("version", "")))
 
+    def lock_state(request: Request) -> str | None:
+        """Browser edition: whether its passphrase lock is on (only the page knows; it says so with each request)."""
+        return ("on" if request.headers.get("x-acb-lock") == "on" else "off") if browser else None
+
     def page(request: Request, name: str, **ctx):
         ctx.setdefault("pending", len(store.pending_imports()))
         if name != "journal_error.html":
@@ -161,7 +165,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                 return memo["snap"]
             try:
                 if "qs_left" not in ctx:
-                    ctx["qs_left"], ctx["qs_total"] = quickstart.steps_left(store, snap_fn)
+                    ctx["qs_left"], ctx["qs_total"] = quickstart.steps_left(store, snap_fn, lock_state(request))
                 if "issues" not in ctx:
                     ctx["issues"] = services.issue_badge(store, snap_fn)
             except JournalError:
@@ -177,17 +181,18 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         snap = services.snapshot(store, fx)
         years = services.years_in(snap)
         ystat = store.years()
+        data = services.PageData(store, snap)       # files read once for the health check and every year card
         year_cards = []
         for y in years[:6]:
-            items = services.checklist(store, snap, y)
+            items = services.checklist(store, snap, y, data)
             year_cards.append({"year": y, "level": services.year_level(items),
                                "status": ystat.get(str(y), {}).get("status", "Not started"),
                                "issues": [i for i in items if i["level"] in ("error", "warn")]})
         return page(request, "dashboard.html", snap=snap, gains=services.gains_by_year(snap),
-                    has_data=bool(snap.txns), health=(h := services.health(store, snap)),
+                    has_data=bool(snap.txns), health=(h := services.health(store, snap, data)),
                     issues=services.issue_badge(store, lambda: snap, items=h),
                     series=script_json(services.series(snap)), year_cards=year_cards,
-                    imports=list(reversed(store.imports()))[:8], settings=snap.settings,
+                    imports=list(reversed(data.imports))[:8], pending=len(data.pending), settings=snap.settings,
                     usd=services.usd_view(snap, fx), this_year=date.today().year, YEAR_STATUSES=YEAR_STATUSES,
                     daily={sym: services.daily_ledger(snap, sym) for sym, r in snap.results.items() if r.shares})
 
@@ -260,22 +265,29 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     def compare_page(request: Request, symbol: str = "", only: int = 0):
         snap = services.snapshot(store, fx)
         files = events_mod.latest_acbca_documents(store)
-        symbol = symbol.upper() or max(snap.results, key=lambda k: snap.results[k].shares, default="")
-        rows = events_mod.compare(snap, events_mod.events(snap), files, symbol) if files else []
+        secs = events_mod.acbca_securities(files, {t.symbol for t in snap.txns})
+        held = lambda k: snap.results[k].shares if k in snap.results else ZERO
+        symbol = symbol.upper() or max(secs, key=held, default="") or max(snap.results, key=held, default="")
+        rows = events_mod.compare(snap, events_mod.events(snap), files, symbol) if symbol in secs else []
         if only:
             rows = [r for r in rows if r.flag in ("shares", "acb")]
-        return page(request, "compare.html", snap=snap, rows=list(reversed(rows)), files=[p.name.split("-", 1)[1] for p in files],
-                    symbol=symbol.upper(), only=only)
+        used = set(secs.get(symbol, {}))
+        return page(request, "compare.html", snap=snap, rows=list(reversed(rows)), symbol=symbol, only=only,
+                    symbols=sorted(secs), files=[p.name.split("-", 1)[1] for p in files],
+                    used=sorted(used))
 
     @app.get("/start", response_class=HTMLResponse)
     def start_page(request: Request):
         snap = services.snapshot(store, fx)
-        qs = quickstart.status(store, snap)
+        qs = quickstart.status(store, snap, lock_state(request))
         return page(request, "start.html", snap=snap, qs=qs, qs_left=qs["total"] - qs["done"], qs_total=qs["total"])
 
     @app.post("/api/quickstart")
     async def save_quickstart(request: Request):
         b = await body(request)
+        if "skip_lock" in b and browser:
+            quickstart.skip_lock(store, bool(b["skip_lock"]))
+            return {"ok": True}
         if "skip_check" in b:
             snap = services.snapshot(store, fx)
             quickstart.skip_check(store, bool(b["skip_check"]), [s for s, r in snap.results.items() if r.shares])

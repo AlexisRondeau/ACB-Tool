@@ -8,7 +8,18 @@
 
 {% if not files %}
 <div class="card">No AdjustedCostBase.ca export is stored yet. Export each security from the site (CSV) and drop the files on the <a href="/import">Import</a> page; then discard the import if you only want to compare.</div>
+{% elif not symbols %}
+<div class="card">None of the stored AdjustedCostBase.ca exports matches a security in your transactions. Each export's
+  <b>Ticker</b> (or its name) should be one of your symbols, e.g. AVGO. Only one-security exports can be compared: a
+  whole-portfolio export has no running share balance.</div>
 {% else %}
+{% if symbols|length > 1 %}<div class="filters" role="tablist" aria-label="Security">
+  {% for s in symbols %}<a class="btn{{ ' primary' if s == symbol }}" href="/compare?symbol={{ s }}{{ '&only=1' if only }}"
+     {% if s == symbol %}aria-current="page"{% endif %}>{{ s }}</a>{% endfor %}</div>{% endif %}
+{% if not used %}<div class="card">No stored AdjustedCostBase.ca export matches <b>{{ symbol }}</b>.{% if symbols %} Pick one of the
+  securities above.{% endif %}</div>{% else %}
+<p class="muted small">Comparing <b>{{ symbol }}</b> with {{ "these AdjustedCostBase.ca securities" if used|length > 1 else "the AdjustedCostBase.ca security" }}:
+  {% for n in used %}<b>{{ n }}</b>{{ ", " if not loop.last }}{% endfor %}.{% if used|length > 1 %} Their shares and ACB are added up.{% endif %}</p>{% endif %}
 <div class="hint-box">
   <b>How to read it.</b> The two sides record the same things differently:
   <ul style="margin:4px 0 0 18px; padding:0">
@@ -18,7 +29,7 @@
   </ul>
 </div>
 <div class="filters" style="margin-top:8px">
-  {% if only %}<a class="btn" href="/compare">Show all dates</a>{% else %}<a class="btn" href="/compare?only=1">Only show differences</a>{% endif %}
+  {% if only %}<a class="btn" href="/compare?symbol={{ symbol }}">Show all dates</a>{% else %}<a class="btn" href="/compare?symbol={{ symbol }}&only=1">Only show differences</a>{% endif %}
 </div>
 
 <div class="tablewrap"><table style="font-size:13px">

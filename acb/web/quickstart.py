@@ -57,6 +57,17 @@ def skip_check(store, on: bool, symbols: list[str]) -> None:
     store.log("quickstart.skip", step="check", skipped=on, symbols=sorted(symbols) if on else [])
 
 
+def skip_lock(store, on: bool) -> None:
+    """Skip (or un-skip) the optional passphrase-lock step of the browser edition."""
+    data = load(store)
+    if on:
+        data["lock_skipped"] = {"on": date.today().isoformat()}
+    else:
+        data.pop("lock_skipped", None)
+    store._write_json("quickstart.json", data)
+    store.log("quickstart.skip", step="lock", skipped=on)
+
+
 def record_check(store, symbol: str, shares: Decimal) -> None:
     """The broker's share count matched the app's: remember it, so the step stays ticked until the count changes."""
     data = load(store)
@@ -97,22 +108,24 @@ def files(store, brokers: list[str] | None = None) -> list[dict]:
     return out
 
 
-def steps_left(store, snap_fn) -> tuple[int, int]:
+def steps_left(store, snap_fn, lock: str | None = None) -> tuple[int, int]:
     """(steps left, total) for the side-menu badge. Remembered until a file the guide reads changes (or the day
-    changes, for the backup reminder), so most pages don't recompute the holdings for it. snap_fn gives the
-    snapshot when it is needed."""
+    changes, for the backup reminder, or the passphrase lock is turned on or off), so most pages don't recompute the
+    holdings for it. snap_fn gives the snapshot when it is needed."""
     stamp = (store._stamp("journal.csv", "imports.json", "quickstart.json", "drip.json", "meta.json", "settings.toml"),
-             date.today())
+             date.today(), lock)
     cached = getattr(store, "_qs_left_cache", None)
     if cached and cached[0] == stamp:
         return cached[1]
-    st = status(store, snap_fn())
+    st = status(store, snap_fn(), lock)
     out = (st["total"] - st["done"], st["total"])
     store._qs_left_cache = (stamp, out)
     return out
 
 
-def status(store, snap) -> dict:
+def status(store, snap, lock: str | None = None) -> dict:
+    """lock: "on" or "off" in the browser edition (whether its passphrase lock is on, which only the page knows),
+    None in the server edition, which has no such step."""
     data = load(store)
     brokers = data.get("brokers", [])
     has_txns = bool(snap.txns)
@@ -158,6 +171,11 @@ def status(store, snap) -> dict:
          "done": has_txns and all(r["set"] for r in drip_rows)},
         {"key": "backup", "title": "Download a backup", "done": has_txns and backup_ok},
     ]
+    if lock is not None:                           # browser edition: optional, so it can be skipped
+        lock_skipped = data.get("lock_skipped")
+        steps.append({"key": "lock", "title": "Protect your data with a passphrase (optional)", "on": lock == "on",
+                      "done": lock == "on" or bool(lock_skipped), "skipped": lock != "on" and bool(lock_skipped),
+                      "skipped_on": (lock_skipped or {}).get("on")})
     n_done = sum(s["done"] for s in steps)
     current = next((s["key"] for s in steps if not s["done"]), None)
     return {"brokers": brokers, "broker_files": per_broker, "pending": pending, "checks": check_rows,

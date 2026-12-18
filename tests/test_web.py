@@ -608,3 +608,103 @@ def test_several_edits_save_the_journal_once(client, monkeypatch):
     with pytest.raises(KeyError):
         st.update_many([(srcs[0], {"price": "99"}, "x"), ("nope", {"price": "1"}, "x")])
     assert st.get(srcs[0]).price == D("12.5")       # all or nothing
+
+
+class _NoRateBefore2017(FixedFx):
+    """Like the Bank of Canada: no daily rate before 2017."""
+
+    def rate(self, currency, d):
+        from acb.fx import FIRST_DAILY_SERIES_DATE, FxError
+        if currency != "CAD" and d < FIRST_DAILY_SERIES_DATE:
+            raise FxError(f"No Bank of Canada daily rate before 2017 ({d}); enter the rate manually in the fx column.")
+        return super().rate(currency, d)
+
+
+def test_a_row_without_a_rate_blocks_only_its_security_and_points_at_itself(tmp_path):
+    from acb.web import services
+    from acb.web.store import Store
+    fx = _NoRateBefore2017("1.35")
+    c = TestClient(create_app(tmp_path / "data", fx=fx), headers={"x-acb": "1"})
+    row = {"date": "2024-03-01", "kind": "BUY", "symbol": "ACMX", "qty": "10", "price": "20", "currency": "USD"}
+    assert c.post("/api/txns", json={"row": row}).status_code == 200
+    st = Store(tmp_path / "data")
+    old = st.add({"date": "2015-03-02", "kind": "BUY", "symbol": "OLDCO", "qty": "5", "price": "10", "currency": "USD"},
+                 "imported")
+    snap = services.snapshot(st, fx)
+    assert set(snap.results) == {"ACMX"} and snap.results["ACMX"].shares == 10      # the other security still counts
+    html = c.get("/").text
+    assert "OLDCO: no exchange rate for the purchase on 2015-03-02" in html and f'data-edit-txn="{old.source}"' in html
+    assert [i["title"] for i in services.checklist(st, snap, 2024) if "exchange rate" in i["title"]] == []
+    assert any("OLDCO" in i["title"] for i in services.checklist(st, snap, 2015))
+    # typed by hand, a pre-2017 foreign-currency row asks for its rate; with the rate it's accepted and counts
+    r = c.post("/api/txns", json={"row": {**row, "date": "2016-05-02", "symbol": "NEWCO"}})
+    assert r.status_code == 400 and "daily rates from 2017 only" in r.json()["error"]
+    assert c.post("/api/txns", json={"row": {**row, "date": "2016-05-02", "symbol": "NEWCO", "fx": "1.29"}}).status_code == 200
+    assert c.put(f"/api/txns/{old.source}", json={"row": {"fx": "1.25"}}).status_code == 200
+    assert set(services.snapshot(st, fx).results) == {"ACMX", "NEWCO", "OLDCO"}
+
+
+def _acbca(text, name, ticker, balance_bump=0):
+    out = text.replace('"Name","Acme"', f'"Name","{name}"').replace('"Ticker","ACME"', f'"Ticker","{ticker}"')
+    if balance_bump:                                # different numbers, so its rows aren't the Acme rows
+        out = out.replace('"1000.00","2","500.00"', f'"1000.00","{2 + balance_bump}","500.00"')
+    return out
+
+
+def test_compare_adds_up_only_the_chosen_securitys_exports(client, tmp_path):
+    from acb.web import events
+    c, data = client
+    acme = (FIX / "AdjustedCostBase.ca.Acme.2026-01-01.csv").read_text()
+    iid = upload(c, FIX / "AdjustedCostBase.ca.Acme.2026-01-01.csv")
+    c.post(f"/api/import/{iid}/accept", json={"rows": [r["row"] for r in staged(data, iid)["rows"] if r["include"]]})
+    for name, text in (("Widget", _acbca(acme, "Widget", "WDG", 3)), ("Acme sell-to-cover", _acbca(acme, "Acme sell-to-cover", ""))):
+        f = tmp_path / f"AdjustedCostBase.ca.{name}.2026-01-01.csv"
+        f.write_text(text)
+        c.post(f"/api/import/{upload(c, f)}/discard")                 # stored as documents, for comparing only
+    files = events.latest_acbca_documents(__import__("acb.web.store", fromlist=["Store"]).Store(data))
+    secs = events.acbca_securities(files, {"ACME", "WDG"})
+    assert {k: sorted(v) for k, v in secs.items()} == {"ACME": ["Acme", "Acme sell-to-cover"], "WDG": ["Widget"]}
+    html = c.get("/compare").text
+    assert "Comparing <b>ACME</b>" in html and "<b>Widget</b>" not in html
+    import re
+    newest = re.findall(r'<td class="n">([\d.,]+) / ([\d.,]+)</td>', html)[0]
+    assert newest == ("20", "10")                  # Acme 10 + its sell-to-cover twin 10; Widget's 13 not added
+    assert "No stored AdjustedCostBase.ca export matches <b>ZZZ</b>" in c.get("/compare?symbol=ZZZ").text
+
+
+def test_compare_ignores_a_whole_portfolio_export(tmp_path):
+    from acb.web import events
+    f = tmp_path / "AdjustedCostBase.ca.Portfolio.2026-01-01.csv"
+    f.write_text('"Name","Ticker","Shares","ACB","ACB/Share"\n"Acme","ACME","0","0.00",""\n\n'
+                 '"Security","Date","Transaction","Amount","Shares","Amount/Share","Commission","Capital Gain (Loss)"\n')
+    assert events.acbca_securities([f], {"ACME"}) == {}
+
+
+def test_excel_export_never_writes_formulas(client):
+    from openpyxl import load_workbook
+    c, _ = client
+    for row in ({"date": "2024-03-01", "kind": "BUY", "qty": "10", "price": "20", "account": "=1+1",
+                 "note": '=HYPERLINK("http://example.invalid","x")'},
+                {"date": "2024-05-01", "kind": "SELL", "qty": "5", "price": "25"}):
+        assert c.post("/api/txns", json={"row": {**row, "symbol": "ACMX", "currency": "CAD"}}).status_code == 200
+    x = c.get("/export/2024.xlsx").content
+    with zipfile.ZipFile(io.BytesIO(x)) as z:
+        assert not any("<f>" in z.read(n).decode() for n in z.namelist() if n.startswith("xl/worksheets/"))
+    cells = [c.value for ws in load_workbook(io.BytesIO(x)) for r in ws.iter_rows() for c in r]
+    assert "=1+1" in cells                          # still there, as text
+
+
+def test_dashboard_reads_the_shared_files_once_for_all_year_cards(client, monkeypatch):
+    from acb.web.store import Store
+    c, _ = client
+    for y in range(2019, 2026):
+        c.post("/api/txns", json={"row": {"date": f"{y}-03-01", "kind": "BUY", "symbol": "ACMX", "qty": "10",
+                                          "price": "20", "currency": "CAD"}})
+        c.post("/api/txns", json={"row": {"date": f"{y}-09-01", "kind": "SELL", "symbol": "ACMX", "qty": "5",
+                                          "price": "25", "currency": "CAD"}})
+    calls = {"drip": 0, "documents": 0}
+    for name in calls:
+        real = getattr(Store, name)
+        monkeypatch.setattr(Store, name, lambda self, _r=real, _n=name: calls.__setitem__(_n, calls[_n] + 1) or _r(self))
+    assert c.get("/").status_code == 200
+    assert calls["documents"] == 1 and calls["drip"] <= 2     # not once per year card (6 of them here)

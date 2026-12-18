@@ -39,3 +39,20 @@ def test_td_statement_buys_with_commission_sells_and_income():
                        (Kind.DIVIDEND, "ACME"): D("60.00")}
         assert all(t.currency == "USD" and t.account == "TD Direct Investing …ZZ9" for t in txns)
         assert len({t.source for t in txns}) == len(txns) and not warnings
+
+
+def test_statement_period_read_in_french_or_english_with_full_or_short_month_names():
+    assert td.period_end("du 1 janvier 2026 au 31 janvier 2026") == (2026, 1)
+    assert td.period_end("from January 1, 2026 to January 31, 2026") == (2026, 1)
+    assert td.period_end("Period: 1 JANUARY 2026 to 31 JANUARY 2026") == (2026, 1)
+    assert [td.period_end(f"au 30 {m} 2025")[1] for m in ("avril", "octobre", "novembre", "décembre", "aout")] == [
+        4, 10, 11, 12, 8]
+    assert td.period_end("Numéro de compte : 999ZZ9") is None
+
+
+def test_january_statement_dates_late_december_trades_in_the_year_before():
+    head = HEAD.replace("1 décembre 2025 au 31 décembre 2025", "1 janvier 2026 au 31 janvier 2026")
+    rows = [r if r[0] != "31 déc." else ("5 janv.",) + r[1:] for r in ROWS]
+    txns, warnings = td.parse_text(head + " ".join(" ".join(r) for r in rows), "s.pdf")
+    assert {t.date for t in txns} == {date(2025, 12, 3), date(2025, 12, 15), date(2025, 12, 20), date(2026, 1, 5)}
+    assert not warnings

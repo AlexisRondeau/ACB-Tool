@@ -4,7 +4,7 @@
 {% block title %}Quick start · ACB Tracker{% endblock %}
 {% block content %}
 <h1>Quick start</h1>
-<p class="sub">Six steps from your broker files to numbers you can trust. Each one ticks itself off as you go, so you can
+<p class="sub">{{ "Seven" if qs.total == 7 else "Six" }} steps from your broker files to numbers you can trust. Each one ticks itself off as you go, so you can
   stop and come back any time.</p>
 
 <div class="qs-progress" aria-label="{{ qs.done }} of {{ qs.total }} steps done">
@@ -100,6 +100,20 @@
 <p style="margin:0"><a class="btn{{ ' primary' if qs.current == 'backup' }}" href="/backup.zip">{{ icon("save") }}Download encrypted backup</a>
   {% if qs.last_backup %}<span class="muted">· last one <time class="local-time" datetime="{{ qs.last_backup }}">{{ qs.last_backup[:16].replace("T", " ") }} UTC</time>{% if not S.backup.done %}, before your latest import{% endif %}</span>{% endif %}</p>
 {% endcall %}
+
+{% if S.lock %}{% call step(7, S.lock) %}
+{% if S.lock.on %}<p class="muted" style="margin:0">Your data in this browser is encrypted: the app asks for your passphrase
+  each time it opens. You can change the passphrase or turn the lock off in <a href="/settings#lock">Settings</a>.</p>
+{% else %}<p class="muted" style="margin-top:0">Anyone who can use this computer account can open this page and see
+  your data. With the passphrase lock on, your data is stored encrypted in this browser and the app asks for the
+  passphrase each time it opens. If you forget it, only a backup can bring your data back, so download one first.</p>
+<p style="margin:0"><a class="btn{{ ' primary' if qs.current == 'lock' }}" href="/settings#lock">{{ icon("lock") }}Turn on the passphrase lock</a></p>
+{% if S.lock.skipped %}<p class="muted qs-skip">Skipped on {{ S.lock.skipped_on }}. You can turn the lock on any time in
+  Settings. <button type="button" class="linkish" data-qs-skip="0" data-qs-step="lock">Undo skip</button></p>
+{% else %}<p class="muted qs-skip">Only you use this computer? <button type="button" class="linkish" data-qs-skip="1"
+  data-qs-step="lock">Skip this step</button></p>{% endif %}
+{% endif %}
+{% endcall %}{% endif %}
 
 {% include "_txn_dialog.html" %}
 {% endblock %}

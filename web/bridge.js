@@ -195,7 +195,8 @@ function askUnlock() {
 
 // ---------- requests to the Python app ----------
 async function call(method, url, body = null, headers = {}) {
-  const pyHeaders = py.toPy(headers);
+  // Whether the passphrase lock is on: only this page knows, and Quick start suggests it while it's off.
+  const pyHeaders = py.toPy({ ...headers, "x-acb-lock": vault.meta && vault.meta.salt ? "on" : "off" });
   let res;
   try {
     res = await acb.handle(method, url, body, pyHeaders);

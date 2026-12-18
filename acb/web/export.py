@@ -63,13 +63,22 @@ def method_notes(snap, year: int) -> list[str]:
     return notes
 
 
+def _append(ws, values) -> None:
+    """Add a row. Text always stays text: a note or account name starting with "=" (from an imported file, say) must
+    not become a formula when your accountant opens the workbook (a formula can fetch a web address or run a link)."""
+    ws.append([float(v) if isinstance(v, Decimal) else v for v in values])
+    for c in ws[ws.max_row]:
+        if c.data_type == "f":
+            c.data_type = "s"
+
+
 def _sheet(wb, title, headers, rows, money_cols=(), widths=None):
     ws = wb.create_sheet(title)
-    ws.append(headers)
+    _append(ws, headers)
     for c in ws[1]:
         c.font, c.fill = Font(bold=True), HEAD
     for r in rows:
-        ws.append([float(v) if isinstance(v, Decimal) else v for v in r])
+        _append(ws, r)
     for col in money_cols:
         for cell in ws.iter_rows(min_row=2, min_col=col, max_col=col):
             cell[0].number_format = MONEY
@@ -122,7 +131,7 @@ def excel(store: Store, fx, year: int, snap=None) -> bytes:
     if ystat.get("notes"):
         rows += [("", ""), ("Notes", ystat["notes"])]
     for r in rows:
-        ws.append([float(v) if isinstance(v, Decimal) else v for v in r])
+        _append(ws, r)
     ws["A1"].font = Font(bold=True, size=14)
     for c in ("A6", "A15"):
         ws[c].font = Font(bold=True)

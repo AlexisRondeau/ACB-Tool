@@ -11,6 +11,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+from .fx import FIRST_DAILY_SERIES_DATE
 from .models import ZERO, Kind, Txn
 
 COLUMNS = ["date", "kind", "symbol", "qty", "price", "fees", "amount", "currency", "fx", "account",
@@ -86,6 +87,11 @@ def problems(t: Txn) -> list[str]:
         out.append("Fees can't be negative.")
     if t.fx is not None and t.fx <= 0:
         out.append("The exchange rate must be more than 0, or blank to use the Bank of Canada rate.")
+    if (t.fx is None and (t.currency or "CAD").upper() != "CAD" and t.date < FIRST_DAILY_SERIES_DATE
+            and t.kind not in (Kind.TRANSFER, Kind.SPLIT)):
+        out.append(f"Enter the exchange rate (FX): the Bank of Canada publishes daily rates from 2017 only. Use the "
+                   f"{t.currency.upper()}/CAD rate of {t.date} from your broker's confirmation, or the Bank of "
+                   "Canada's noon rate for that day.")
     return out
 
 

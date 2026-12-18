@@ -127,7 +127,7 @@ def browser_edition(p) -> None:
         pg.wait_for_selector("#qs-brokers")
         pg.check("#qs-brokers input[value=schwab]")
         pg.click("#qs-brokers button")
-        pg.wait_for_selector("text=1 of 6 done", timeout=30_000)
+        pg.wait_for_selector("text=1 of 7 done", timeout=30_000)
         check(pg.is_visible("text=Schwab: two CSV files") and pg.locator("#dropzone").count() == 1,
               "quick start: choosing a broker shows its download steps and a drop zone")
         pg.set_input_files("#fileinput", str(FIXTURE))
@@ -136,7 +136,7 @@ def browser_edition(p) -> None:
         pg.click("#accept-btn")
         pg.wait_for_selector(".qs-progress", timeout=60_000)
         pg.wait_for_selector(".filecheck li.added", timeout=30_000)
-        check(pg.url.endswith("#/start") and "2 of 6 done" in pg.inner_text(".qs-progress"),
+        check(pg.url.endswith("#/start") and "2 of 7 done" in pg.inner_text(".qs-progress"),
               "quick start: back to the guide after review, the file is ticked off")
         pg.screenshot(path=str(OUT / "browser-2b-quickstart.png"), full_page=True)
         pg.click(".sidebar >> text=Transactions")
@@ -221,6 +221,11 @@ def browser_edition(p) -> None:
         pg.evaluate("acbGo('/transactions?view=rows&symbol=E2EX')")
         pg.wait_for_selector("td >> text=E2EX", timeout=60_000)
         step("locked after a reload; wrong passphrase refused; right one opens the data")
+        pg.evaluate("acbGo('/start')")
+        pg.wait_for_selector("#step-lock", timeout=60_000)
+        check(pg.locator("#step-lock.done").count() == 1
+              and "Your data in this browser is encrypted" in pg.inner_text("#step-lock"),
+              "quick start: the optional passphrase step is done while the lock is on")
         pg.evaluate("acbGo('/settings')")
         pg.wait_for_selector("#lock-off")
         pg.set_input_files("input[type=file][accept*=acbbackup]", str(backup))
