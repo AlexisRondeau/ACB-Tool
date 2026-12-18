@@ -294,3 +294,50 @@ def test_sale_confirmation_never_completes_another_brokers_sale(tmp_path, monkey
     rec = _stage(st, monkeypatch, _sale_conf(), "conf.pdf")
     schwab = next(t for t in st.txns() if t.account == "Schwab brokerage")
     assert schwab.fees == 0 and len(rec["rows"]) == 1 and rec["rows"][0]["status"] == "possible_duplicate"
+
+
+def _year_end_2025(espp=True):
+    """Made-up 2025-style year-end report: the RSU part lists each vest ("Grant Transaction Details")."""
+    rows = ["2025 YEAR-END INVESTMENT REPORT", "January 1, 2025 - December 31, 2025", "TEST PARTICIPANT",
+            "Online www.netbenefits.com", "Stock Plan Services", "BROADCOM INC COM (AVGO)", "Stock Plans"]
+    if espp:
+        rows += ["Employee Stock Purchase - BROADCOM INC ESPP", "Employee Stock Purchase Summary",
+                 "09/15/2024-03/14/2025Employee Purchase 03/14/2025 $100.00000 $150.000 20.000 $1,000.00 $1.00",
+                 "Total for all Offering Periods"]
+    rows += ["Restricted Stock Units - BROADCOM INC RSU", "Grant Transaction Details a Transaction Date Grant Date Grant ID",
+             "03/14/202512/15/2024TESTG1 RSU Vesting 70.00 $150.00 0.00 0.00",
+             "03/14/2025 12/15/2023 TESTG2 RSU Vesting 100.00 150.00 0.00 0.00",
+             "03/17/202512/15/2024TESTG1 RSU Distribution 70.00 150.00 32.00 38.00",
+             "03/17/2025 12/15/2023 TESTG2 RSU Distribution 100.00 150.00 46.00 54.00",
+             "03/28/202503/15/2025TESTG3 RSU Grant 900.00 0.00 0.00 0.00",
+             "05/16/202512/15/2024TESTG1 RSU Cancel RECORDKEEPING TRANSFERRED TO SCHWAB 16 1,055.00 0.00 0.0016 0.00"]
+    return "\n".join(rows)
+
+
+def test_newer_year_end_report_adds_each_rsu_vest_on_its_vesting_date():
+    vests = fidelity.parse_year_end_vests(_year_end_2025(), "ye.pdf")
+    assert [(t.kind, t.date, t.symbol, t.qty, t.price, t.lot) for t in vests] == [
+        (Kind.VEST, date(2025, 3, 14), "AVGO", D(32), D(150), "TESTG1@2025-03-14"),
+        (Kind.VEST, date(2025, 3, 14), "AVGO", D(46), D(150), "TESTG2@2025-03-14")]
+    assert "70 distributed, 38 netted for tax" in vests[0].note and fidelity._distributed(vests[0]) == 70
+    assert fidelity.parse_year_end_vests(_year_end(), "old.pdf") == []          # older reports: a yearly total only
+
+
+def test_year_end_vests_are_not_added_twice_and_empty_report_says_nothing_to_add(tmp_path, monkeypatch):
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+    _stage(st, monkeypatch, _rsu_conf("100", "54", "AVGO", "MAR/15/2025", "$150.00000", "TESTG2"), "conf.pdf")
+    rec = _stage(st, monkeypatch, _year_end_2025(), "ye-2025.pdf")
+    by = {(r["row"]["kind"], r["row"]["qty"]): r["status"] for r in rec["rows"]}
+    assert by == {("ESPP", "20"): "new", ("VEST", "32"): "new", ("VEST", "46"): "already_imported"}
+    assert sorted(t.qty for t in st.txns() if t.kind == Kind.VEST) == [32, 46]
+    again = _stage(st, monkeypatch, _year_end_2025(), "ye-2025-copy.pdf")      # the same report again: nothing new
+    assert not [r for r in again["rows"] if r["status"] == "new"]
+
+    from acb.web import store as store_mod
+    text = (_year_end().split("Stock Plans")[0] + "Stock Plans Restricted Stock Units - BROADCOM INC RSU Unit "
+            "Distributions and Deferrals Total 0.00 11.00 0.00")
+    monkeypatch.setattr(store_mod.pdf_text, "extract_text", lambda path: text)
+    rec = Store(tmp_path / "empty").stage("ye-2023.pdf", b"%PDF-1.4 ye-2023", "")      # nothing to accept
+    assert rec["outcome"]["kind"] == "read" and rec["outcome"]["title"] == "Year-end report read: nothing to add"
+    assert rec["outcome"]["message"].startswith("No ESPP purchase") and "distributed 11" in rec["outcome"]["message"]

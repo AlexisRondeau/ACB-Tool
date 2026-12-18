@@ -70,3 +70,14 @@ def test_sale_confirmation_through_the_browser_reader(tmp_path):
         assert fidelity.detect_sale_confirmation(text)
         (t,), _ = fidelity.parse_sale_confirmation(text, "sale.pdf")
         assert (t.date, t.qty, t.price, t.fees) == (date(2024, 8, 13), D(30), D("150.2"), D("0.10"))
+
+
+def test_newer_year_end_vest_table_through_the_browser_reader(tmp_path):
+    from test_fidelity import _year_end_2025
+    lines = []
+    for row in _year_end_2025().split("\n"):
+        m = re.match(r"(\d\d/\d\d/\d{4}) ?(\d\d/\d\d/\d{4}) ?(\S+) (RSU .*)", row)  # dates and grant ID: tight cells
+        lines.append([m.group(1), "|" + m.group(2), "|" + m.group(3)] + m.group(4).split(" ") if m else [row])
+    for text in _both(_pdf(tmp_path / "ye25.pdf", lines)):
+        vests = fidelity.parse_year_end_vests(text, "ye25.pdf")
+        assert [(t.date, t.qty, t.price) for t in vests] == [(date(2025, 3, 14), D(32), D(150)), (date(2025, 3, 14), D(46), D(150))]

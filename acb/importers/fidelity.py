@@ -14,7 +14,8 @@ The "Year-end investment report" PDF lists each ESPP purchase of the year with t
 date and the full number of shares bought (parse_year_end), and the RSU units distributed per grant:
 - it fills the market value of ESPP purchases rebuilt from sale lots, and adds the shares not sold yet
   (match_year_end); its purchases are then complete, so later summaries don't rebuild them again;
-- the RSU units are only compared with the vests in the app (no date or market value per vest in it).
+- the RSU units are compared with the vests in the app; newer reports (2025 on) list each vest with its market
+  value and the shares withheld for tax, and those vests are added (parse_year_end_vests).
 
 A trade confirmation of a sale ("You sold N at P") gives the exact price and fees of a sale: it completes the sale
 from the summary, or adds it if it isn't there (parse_sale_confirmation).
@@ -116,8 +117,49 @@ def parse_year_end(text: str, filename: str = "") -> tuple[list[Txn], list[str],
             rsu.append({"company": company, "symbol": _ticker(company, holdings), "year": end.year,
                         "units": _m(tot.group(2))})
     if not txns:
-        warnings.append(f"{filename}: no ESPP purchase in this year-end report, so nothing to add from it.")
+        warnings.append(f"{filename}: {NO_ESPP}")
     return txns, warnings, rsu
+
+
+NO_ESPP = "no ESPP purchase in this year-end report."
+_GRANT_TXN = re.compile(r"(\d{2}/\d{2}/\d{4}) ?(\d{2}/\d{2}/\d{4}) ?([A-Z0-9]+) ?RSU (Vesting|Distribution) ?([\d,]+\.\d+) "
+                        r"\$?([\d,]+\.\d+) ([\d,]+\.\d+) ([\d,]+\.\d+)")
+
+
+def parse_year_end_vests(text: str, filename: str = "") -> list[Txn]:
+    """RSU vests from the "Grant Transaction Details" table of newer year-end reports (2025 on): each "RSU
+    Distribution" row gives the units distributed, the market value per share, the net shares received and the units
+    withheld for tax. One VEST of the net shares per distribution, dated on its "RSU Vesting" row (the day of the
+    market value), like an RSU distribution confirmation. Older reports only give a yearly total (see rsu_check)."""
+    flat = " ".join(text.split())
+    if "Grant Transaction Details" not in flat:
+        return []
+    period = _PERIOD.search(flat)
+    end = datetime.strptime(period.group(2), "%B %d, %Y").date() if period else date.today()
+    holdings = _HOLDING.findall(flat)
+    rows = list(_GRANT_TXN.finditer(flat))
+    vesting = [(_us(m.group(1)), m.group(3), _m(m.group(5))) for m in rows if m.group(4) == "Vesting"]
+    out = []
+    for m in rows:
+        if m.group(4) != "Distribution":
+            continue
+        day, grant, qty, fmv, net, withheld = (_us(m.group(1)), m.group(3), _m(m.group(5)), _m(m.group(6)),
+                                               _m(m.group(7)), _m(m.group(8)))
+        if net + withheld != qty or not fmv:
+            continue
+        heads = list(re.finditer(r"Restricted Stock Units - (.+?) RSU", flat[:m.start()]))
+        sym = _ticker(heads[-1].group(1) if heads else "", holdings)
+        vested = max((d for d, g, q in vesting if g == grant and q == qty and d <= day), default=day)
+        f = splits.factor(sym, end)                    # the report shows the share basis of its own date
+        note = (f"{YEAR_END} {end.year}, RSU grant {grant}: {qty.normalize():f} distributed, {withheld.normalize():f} "
+                f"netted for tax at the market value, {net.normalize():f} received (vested {vested}, distributed {day})")
+        if f != 1:
+            note += f" | split-adjusted x{f.normalize():f}"
+        key = hashlib.sha1(f"ye-rsu|{grant}|{vested}|{qty}|{fmv}".encode()).hexdigest()[:12]
+        out.append(Txn(date=vested, kind=Kind.VEST, symbol=sym, qty=net * f, price=fmv / f, currency="USD",
+                       account="Fidelity Stock Plan", lot=f"{grant}@{vested.isoformat()}",
+                       source=f"{YE_PREFIX}rsu:{key}", note=note))
+    return out
 
 
 def _completed(t: Txn) -> bool:
@@ -282,7 +324,7 @@ def parse_sale_confirmation(text: str, filename: str = "") -> tuple[list[Txn], l
 
 def _distributed(t: Txn) -> Decimal:
     """Shares of a vest before the tax withholding, when its note comes from an RSU distribution confirmation."""
-    m = re.search(r"([\d,.]+) netted for tax", t.note) if t.note.startswith(RSU_CONF) else None
+    m = re.search(r"([\d,.]+) netted for tax", t.note) if t.note.startswith((RSU_CONF, YEAR_END)) else None
     return t.qty + _m(m.group(1)) * splits.factor(t.symbol, t.date) if m else t.qty
 
 
