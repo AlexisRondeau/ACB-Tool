@@ -22,7 +22,7 @@
 {% macro step(n, s) %}
 <section class="card qs-step{{ ' done' if s.done }}{{ ' current' if s.key == qs.current }}" id="step-{{ s.key }}">
   <div class="qs-head"><span class="qs-num">{% if s.done %}{{ icon("check", 16) }}{% else %}{{ n }}{% endif %}</span>
-    <h2>{{ s.title }}</h2>{% if s.done %}<span class="pill ok">Done</span>{% endif %}</div>
+    <h2>{{ s.title }}</h2>{% if s.skipped %}<span class="pill gray">Skipped</span>{% elif s.done %}<span class="pill ok">Done</span>{% endif %}</div>
   <div class="qs-body">{{ caller() }}</div>
 </section>
 {% endmacro %}
@@ -71,9 +71,14 @@
 {% if qs.checks %}<ul class="filecheck">{% for c in qs.checks %}
   <li class="{{ 'added' if c.ok else 'missing' }}">{{ icon("check" if c.ok else "alert" if c.stale else "file", 16) }}
     <span><b>{{ c.symbol }}</b> · {{ c.shares|qty }} shares in the app ·
-    <span class="state">{% if c.ok %}matches your broker ({{ c.on }}){% elif c.stale %}changed since your last check: <a href="/holdings/{{ c.symbol }}">check again</a>{% else %}<a href="/holdings/{{ c.symbol }}">check against your broker</a>{% endif %}</span></span></li>
+    <span class="state">{% if c.ok %}matches your broker ({{ c.on }}){% elif c.skipped %}skipped · <a href="/holdings/{{ c.symbol }}">check it now</a>{% elif c.stale %}changed since your last check: <a href="/holdings/{{ c.symbol }}">check again</a>{% else %}<a href="/holdings/{{ c.symbol }}">check against your broker</a>{% endif %}</span></span></li>
 {% endfor %}</ul>
 {% else %}<p class="muted" style="margin:0">Once your files are in, each security you hold appears here.</p>{% endif %}
+{% if S.check.skipped %}<p class="muted qs-skip">Skipped on {{ S.check.skipped_on }}. You can still check any security from its
+  page. <button type="button" class="linkish" data-qs-skip="0">Undo skip</button></p>
+{% elif S.check.skippable and not S.check.done %}<p class="muted qs-skip">{% if S.check.asks_again %}A new security appeared since
+  you skipped this step. {% endif %}Not now? <button type="button" class="linkish" data-qs-skip="1">Skip this step</button>
+  {% if not S.check.asks_again %}(it comes back only if a new security appears){% endif %}</p>{% endif %}
 {% endcall %}
 
 {% call step(5, S.drip) %}

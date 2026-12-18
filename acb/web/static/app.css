@@ -309,3 +309,6 @@ dialog.pass-dialog { width: min(480px, 96vw); }
 @media (max-width: 960px) { .import-grid { grid-template-columns: 1fr; } }
 .nowrap { white-space: nowrap; }
 @media (max-width: 600px) { .qs-body { margin-left: 0; } }
+button.linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
+button.linkish:hover { color: var(--accent-hover); }
+.qs-skip { margin: 10px 0 0; font-size: 13px; }

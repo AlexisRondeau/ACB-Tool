@@ -126,3 +126,28 @@ def test_etrade_lists_release_confirmations_only_for_releases_without_a_value(tm
     st._save([Txn(date=date(2022, 2, 1), kind=Kind.VEST, symbol="VMW", qty=Decimal(9), currency="USD", source="x",
                   note=f"E*TRADE RSU release; {etrade.RELEASE_FMV_NOTE} (on the release confirmation)")])
     assert "Release confirmation (PDF) for the 1 RSU release without a value" in labels()
+
+
+def test_step_4_can_be_skipped_and_asks_again_for_a_new_security(tmp_path):
+    from fastapi.testclient import TestClient
+    from acb.web.app import create_app
+    from acb.fx import FixedFx
+    from acb.web import quickstart, services
+    from acb.web.store import Store
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    add = lambda sym: c.post("/api/txns", json={"row": {"date": "2025-01-10", "kind": "BUY", "symbol": sym, "qty": "10",
+                                                        "price": "5", "currency": "CAD"}})
+    add("AAA")
+    st = Store(tmp_path / "data")
+    check = lambda: quickstart.status(st, services.snapshot(st, FixedFx("1.35")))["by"]["check"]
+    assert not check()["done"] and 'data-qs-skip="1"' in c.get("/start").text
+    assert c.post("/api/quickstart", json={"skip_check": True}).status_code == 200
+    s = check()
+    assert s["done"] and s["skipped"]
+    page = c.get("/start").text
+    assert "Skipped</span>" in page and 'data-qs-skip="0"' in page
+    add("BBB")                                                          # a new security: the step asks again
+    s = check()
+    assert not s["done"] and s["asks_again"] and "A new security appeared" in " ".join(c.get("/start").text.split())
+    c.post("/api/quickstart", json={"skip_check": False})               # undo
+    assert not check()["skipped"]
