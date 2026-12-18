@@ -218,3 +218,9 @@ def test_rsu_vest_already_in_the_app_is_not_added_twice(tmp_path, monkeypatch):
     june, dec = sorted(rec["rows"], key=lambda r: r["row"]["date"])
     assert june["status"] == "already_imported" and not june["include"] and "isn't added again" in june["why"]
     assert dec["status"] == "new" and dec["include"]
+
+
+def test_year_end_rsu_check_counts_confirmed_vests_before_withholding():
+    (vest,), _ = fidelity.parse_rsu_confirmation(_rsu_conf(), "conf.pdf")       # 200 distributed, 120 received
+    (msg,) = fidelity.rsu_check([{"company": "EXAMPLE", "symbol": "ACME", "year": 2024, "units": D(200)}], [vest])
+    assert "Your transactions have 200 ACME shares" in msg

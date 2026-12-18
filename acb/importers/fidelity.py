@@ -172,7 +172,7 @@ def rsu_check(rsu: list[dict], existing: list[Txn]) -> list[str]:
         vests = [t for t in existing if t.kind == Kind.VEST and t.symbol == r["symbol"] and t.date.year == r["year"]]
         by_acct: dict[str, Decimal] = defaultdict(Decimal)
         for t in vests:
-            by_acct[t.account or "entered by hand"] += t.qty
+            by_acct[t.account or "entered by hand"] += _distributed(t)
         have = sum(by_acct.values(), Decimal(0))
         where = "; ".join(f"{q.normalize():f} from {a}" for a, q in sorted(by_acct.items()))
         split = [w for w, _ in splits.KNOWN.get(r["symbol"], []) if w.year == r["year"]]
@@ -235,13 +235,18 @@ def parse_rsu_confirmation(text: str, filename: str = "") -> tuple[list[Txn], li
     return txns, warnings
 
 
+def _distributed(t: Txn) -> Decimal:
+    """Shares of a vest before the tax withholding, when its note comes from an RSU distribution confirmation."""
+    m = re.search(r"([\d,.]+) netted for tax", t.note) if t.note.startswith(RSU_CONF) else None
+    return t.qty + _m(m.group(1)) * splits.factor(t.symbol, t.date) if m else t.qty
+
+
 def already_vested(found: list[Txn], existing: list[Txn], days: int = 3) -> list[Txn]:
     """Vests of `found` already in the app from another source (typed by hand, another export): same security,
     a date within a few days (distribution vs trade date) and the same shares, net or before withholding."""
     out = []
     for t in found:
-        distributed = t.qty + _m(m.group(1)) * splits.factor(t.symbol, t.date) if (
-            m := re.search(r"([\d,.]+) netted", t.note)) else t.qty
+        distributed = _distributed(t)
         for x in existing:
             if (x.kind == Kind.VEST and x.symbol == t.symbol and x.source != t.source
                     and abs((x.date - t.date).days) <= days and x.qty in (t.qty, distributed)):
