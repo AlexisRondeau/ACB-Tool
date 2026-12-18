@@ -57,7 +57,7 @@ YE_PREFIX = "fidelity:ye:"
 _MON = r"[A-Z][a-z]+ \d{1,2}, \d{4}"
 _PERIOD = re.compile(rf"YEAR-END INVESTMENT REPORT ({_MON}) - ({_MON})")
 _US = r"(\d{2}/\d{2}/\d{4})"
-_PURCHASE = re.compile(rf"{_US} ?- ?{_US} (.+?) {_US} \$([\d,]+\.\d+) \$([\d,]+\.\d+) ([\d,]+\.\d+)")
+_PURCHASE = re.compile(rf"{_US} ?- ?{_US} ?(\D.+?) {_US} \$([\d,]+\.\d+) \$([\d,]+\.\d+) ([\d,]+\.\d+)")
 _HOLDING = re.compile(r"([A-Z][A-Z0-9&.,'/ -]+?) \(([A-Z][A-Z.]{0,6})\)")
 _UNITS_TOTAL = re.compile(r"Total ([\d,]+\.\d+) ([\d,]+\.\d+) ([\d,]+\.\d+)")
 

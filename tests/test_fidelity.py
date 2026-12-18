@@ -109,8 +109,8 @@ def _year_end(year=2024, shares="56.000", paid="$100.00000", fmv="$160.000", bou
 
 
 def test_year_end_report_gives_espp_market_value_and_all_shares_bought():
-    for cells in (False, True):
-        text = _year_end(cells=cells)
+    glued = _year_end().replace("09/14/2024 Employee", "09/14/2024Employee")    # the browser's PDF reader drops the space
+    for text in (_year_end(), _year_end(cells=True), glued):
         assert fidelity.detect_year_end(text) and not fidelity.detect(text)
         txns, warnings, rsu = fidelity.parse_year_end(text, "ye.pdf")
         assert [(t.kind, t.date, t.symbol, t.qty, t.price, t.amount) for t in txns] == [
