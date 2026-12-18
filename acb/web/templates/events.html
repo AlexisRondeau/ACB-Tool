@@ -47,7 +47,8 @@
       <div class="muted" style="font-size:12px">{{ e.accounts|join(" · ") }} · {{ e.children|length }} broker row{{ "s" if e.children|length != 1 }} ▸</div>
       {% for n in e.notes %}<div><span class="pill warn" title="{{ n }}">Denied loss → added to ACB</span> <span class="muted" style="font-size:12px">{{ n }}</span></div>{% endfor %}</td>
     <td class="n {{ 'pos' if e.shares_delta > 0 else 'neg' if e.shares_delta < 0 }}">{{ ("+" if e.shares_delta > 0 else "") ~ e.shares_delta|qty if e.shares_delta else "—" }}</td>
-    <td class="n">{{ e.acb_delta|money if e.acb_delta else "—" }}</td>
+    <td class="n">{{ e.acb_delta|money if e.acb_delta else "—" }}
+      {% if e.rates %}<div class="muted ev-fx">{% for r in e.rates.split(" | ") %}<div>{{ r }}</div>{% endfor %}</div>{% endif %}</td>
     <td class="n {{ 'neg' if e.gain is not none and e.gain < 0 else 'pos' if e.gain }}"><b>{{ (("+" if e.gain > 0 else "") ~ e.gain|money) if e.gain is not none else "—" }}</b></td>
     <td class="n">{% set ds = {} %}{% for t in e.children %}{% for h, d in evdocs.get(t.source, {}).items() %}{% set _ = ds.update({h: d}) %}{% endfor %}{% endfor %}
       {% for h, d in ds.items() %}<a href="/documents/{{ h }}" target="_blank" title="{{ d.name }}" onclick="event.stopPropagation()" class="doc-link">{{ icon("file", 15, d.name) }}</a>{% else %}<span class="muted">—</span>{% endfor %}</td>

@@ -31,6 +31,50 @@ class Snapshot:
     rate_errors: list[tuple[Txn | None, str]] = field(default_factory=list)  # (transaction, why): its security is left out
 
 
+SYMBOLS = {"USD": "US$", "CAD": "C$", "EUR": "€", "GBP": "£"}
+
+
+def rate_info(t: Txn, fx, snap: Snapshot) -> dict | None:
+    """The exchange rate that converts this transaction to CAD: rate, the day it was published, and where it came
+    from (Bank of Canada daily rate, its legacy noon rate before 2017, your override, or an estimate while the day's
+    rate isn't published yet). None for CAD rows, or if no rate is known."""
+    if t.currency == "CAD":
+        return None
+    if t.fx is not None:
+        return {"rate": t.fx, "date": None, "source": "your override"}
+    d = fx_date(t, bool(snap.settings.get("fx_settlement")))
+    try:
+        rate = fx.rate(t.currency, d)
+        used = fx.rate_date(t.currency, d) or d
+    except (FxError, KeyError, ValueError):
+        return None
+    if any(p.source == t.source for p, _ in snap.provisional):
+        source = "estimate, rate not published yet"
+    elif d < FIRST_DAILY_SERIES_DATE:
+        source = "Bank of Canada noon rate"
+    else:
+        source = "Bank of Canada"
+    return {"rate": rate, "date": used, "source": source}
+
+
+def rate_text(t: Txn, info: dict | None) -> str:
+    """"US$1 = C$1.3642 · Bank of Canada, Mar 3, 2025"."""
+    if not info:
+        return ""
+    when = f", {info['date']:%b} {info['date'].day}, {info['date'].year}" if info["date"] else ""
+    return f"{SYMBOLS.get(t.currency, t.currency + ' ')}1 = C${info['rate']:.4f} · {info['source']}{when}"
+
+
+def event_rates(e, fx, snap: Snapshot) -> str:
+    """The rate(s) an event's rows were converted at, one per distinct rate and day."""
+    seen = {}
+    for t in e.children:
+        txt = rate_text(t, rate_info(t, fx, snap))
+        if txt:
+            seen.setdefault(txt, None)
+    return " | ".join(seen)
+
+
 def snapshot(store: Store, fx: BankOfCanadaFx) -> Snapshot:
     s = store.settings()
     txns = store.txns()

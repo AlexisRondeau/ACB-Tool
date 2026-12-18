@@ -270,6 +270,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         if q:
             evs = [e for e in evs if services.event_matches(e, q)]
         evs.reverse()
+        for e in evs:
+            e.rates = services.event_rates(e, fx, snap)
         docs = {src: {d["sha256"]: d for d in ds} for src, ds in store.documents_by_source().items()}
         return page(request, "events.html", snap=snap, evs=evs, years=all_years,
                     symbols=sorted({t.symbol for t in snap.txns}), evdocs=docs,
