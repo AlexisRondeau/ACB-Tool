@@ -147,11 +147,25 @@ def excel(store: Store, fx, year: int, snap=None) -> bytes:
         row[0].alignment = Alignment(wrap_text=True, vertical="top")
 
     disp = services.dispositions(snap, year)
+    sells = {}
+    for t in snap.txns:
+        if t.kind == Kind.SELL:
+            sells.setdefault((t.symbol, t.date), t)
+
+    def sale_rate(s, d):
+        t = sells.get((s, d.trade_date))
+        info = services.rate_info(t, fx, snap) if t else None
+        if not t or t.currency == "CAD":
+            return [t.currency if t else "", 1 if t else None, "", ""]
+        return [t.currency, info["rate"] if info else None, info["date"] if info and info["date"] else "",
+                info["source"] if info else "no rate"]
     _sheet(wb, "Sales (Sched 3-G)",
            ["Security", "Shares", "Trade date", "Settlement date", "Proceeds", "ACB", "Outlays (selling fees)", "Gain/(loss) before SL",
-            "Superficial loss denied", "Reported gain/(loss)", "s.47(3) designated", "Type", "Notes"],
+            "Superficial loss denied", "Reported gain/(loss)", "s.47(3) designated", "Type", "Notes",
+            "Currency", "FX rate (to CAD)", "FX date used", "Rate source"],
            [[s, d.qty, d.trade_date, d.settle_date, d.proceeds, d.acb, d.outlays, d.raw_gain, d.denied_loss, d.gain,
-             "yes, s.47(3)/s.7(1.31)" if d.designated_47_3 else "", d.kind, " | ".join(d.warnings)] for s, d in disp]
+             "yes, s.47(3)/s.7(1.31)" if d.designated_47_3 else "", d.kind, " | ".join(d.warnings)] + sale_rate(s, d)
+            for s, d in disp]
            + ([["Total", sum(d.qty for _, d in disp), None, None]
                + [sum(getattr(d, a) for _, d in disp) for a in ("proceeds", "acb", "outlays", "raw_gain",
                                                                "denied_loss", "gain")]
@@ -186,9 +200,19 @@ def excel(store: Store, fx, year: int, snap=None) -> bytes:
            ["Date", "Security", "Type", "Account", "Amount", "Currency", "FX rate", "Amount CAD", "Documents"],
            div_rows, money_cols=(5, 8))
 
-    trows = [list(journal.txn_to_row(t).values()) + ["; ".join(docs.get(t.source, []))]
-             for t in snap.txns if t.date.year == year]
-    _sheet(wb, f"Transactions {year}", journal.COLUMNS + ["documents"], trows)
+    trows = []
+    for t in snap.txns:
+        if t.date.year != year:
+            continue
+        info = services.rate_info(t, fx, snap)
+        rate = Decimal(1) if t.currency == "CAD" else info["rate"] if info else None
+        value = t.qty * t.price if t.qty and t.price else t.amount
+        trows.append(list(journal.txn_to_row(t).values()) + ["; ".join(docs.get(t.source, []))]
+                     + [rate, (info["date"] or "") if info else "", info["source"] if info else ("" if t.currency == "CAD" else "no rate"),
+                        (value * rate).quantize(Decimal("0.01")) if rate is not None and value else None,
+                        (t.fees * rate).quantize(Decimal("0.01")) if rate is not None and t.fees else None])
+    _sheet(wb, f"Transactions {year}", journal.COLUMNS + ["documents", "FX rate (to CAD)", "FX date used", "Rate source",
+                                                          "Value CAD (qty × price, or amount)", "Fees CAD"], trows)
 
     _sheet(wb, "Documents", ["File", "SHA-256", "Uploaded", "Size (bytes)", "Linked transactions", "Note"],
            [[d["name"], d["sha256"], d["uploaded_at"], d["size"], len(d["links"]), d.get("note", "")]

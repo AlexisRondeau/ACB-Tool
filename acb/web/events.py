@@ -35,6 +35,7 @@ class Event:
     gain: Decimal | None = None
     stc: bool = False
     notes: list[str] = field(default_factory=list)
+    rates: str = ""               # the exchange rate(s) used, filled in by the page
 
     @property
     def sources(self) -> list[str]:

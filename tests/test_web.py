@@ -774,3 +774,36 @@ def test_transaction_search_finds_symbol_and_amounts(client):
     count = lambda q: int(re.search(r"(\d+) events?", c.get("/transactions", params={"q": q}).text).group(1))
     assert count("acme") == 2 and count("9,600") == 1 and count("$9600.00") == 1 and count("0.27") == 1
     assert count("5,000") == 1 and count("zzz") == 0
+
+
+def test_exchange_rate_on_transactions_page_and_excel(client):
+    import io
+    from openpyxl import load_workbook
+    c, _ = client
+    add = lambda row: c.post("/api/txns", json={"row": row, "reason": "test"})
+    add({"date": "2025-03-03", "kind": "BUY", "symbol": "FXQ", "qty": "10", "price": "100", "fees": "5",
+         "currency": "USD"})
+    add({"date": "2025-09-15", "kind": "SELL", "symbol": "FXQ", "qty": "4", "price": "120", "currency": "USD",
+         "fx": "1.40"})
+    add({"date": "2025-04-01", "kind": "BUY", "symbol": "CADQ", "qty": "2", "price": "50", "currency": "CAD"})
+    page = c.get("/transactions?year=2025").text
+    assert "US$1 = C$1.3500 · Bank of Canada, Mar 3, 2025" in page           # FixedFx: the day itself
+    assert "US$1 = C$1.4000 · your override" in page
+    assert page.count('class="muted ev-fx"') == 2                               # nothing for the CAD purchase
+    wb = load_workbook(io.BytesIO(c.get("/export/2025.xlsx").content))
+    tx = list(wb["Transactions 2025"].iter_rows(values_only=True))
+    head = tx[0]
+    col = {h: head.index(h) for h in ("symbol", "kind", "FX rate (to CAD)", "FX date used", "Rate source",
+                                      "Value CAD (qty × price, or amount)", "Fees CAD")}
+    rows = {(r[col["symbol"]], r[col["kind"]]): r for r in tx[1:]}
+    buy = rows[("FXQ", "BUY")]
+    assert float(buy[col["FX rate (to CAD)"]]) == 1.35 and buy[col["Rate source"]] == "Bank of Canada"
+    assert float(buy[col["Value CAD (qty × price, or amount)"]]) == 1350.0 and float(buy[col["Fees CAD"]]) == 6.75
+    assert str(buy[col["FX date used"]])[:10] == "2025-03-03"
+    assert rows[("FXQ", "SELL")][col["Rate source"]] == "your override"
+    assert float(rows[("CADQ", "BUY")][col["FX rate (to CAD)"]]) == 1.0
+    sales = list(wb["Sales (Sched 3-G)"].iter_rows(values_only=True))
+    sh = sales[0]
+    sale = sales[1]
+    assert sale[sh.index("Currency")] == "USD" and float(sale[sh.index("FX rate (to CAD)")]) == 1.40
+    assert sale[sh.index("Rate source")] == "your override"
