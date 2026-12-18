@@ -584,7 +584,8 @@ async function acbReset(ev) {
   toast("All data erased");
   if (window.acbVault && window.acbVault.wipe) {    // browser edition: passphrase lock off, start again as a first visit
     await window.acbVault.wipe();
-    location.hash = "#/"; location.reload(); return;
+    location.replace(location.pathname + location.search);   // one navigation: changing the hash first starts a
+    return;                                                   // page render that can cancel a reload
   }
   setTimeout(() => go("/"), 600);
 }
