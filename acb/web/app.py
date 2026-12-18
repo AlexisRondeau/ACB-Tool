@@ -128,12 +128,29 @@ def summary_html(text: str) -> Markup:
     return Markup(" · ".join(out))
 
 
+class DropBlankQuery:
+    """A blank value in a link (e.g. "?year=&stc=" from a filter) means "not set": drop it, so a number field never
+    gets "" (which FastAPI would refuse with an error instead of showing the page)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        qs = scope.get("query_string", b"") if scope["type"] == "http" else b""
+        if qs and (b"=&" in qs or qs.endswith(b"=")):
+            from urllib.parse import parse_qsl, urlencode
+            pairs = [(k, v) for k, v in parse_qsl(qs.decode("latin-1"), keep_blank_values=True) if v != ""]
+            scope = dict(scope, query_string=urlencode(pairs).encode("latin-1"))
+        await self.app(scope, receive, send)
+
+
 def create_app(data_dir: str | Path = "data", fx=None, password: str | None = None, browser: bool = False,
                allowed_hosts: set[str] | None = None) -> FastAPI:
     """browser=True: the browser-only edition (pages rendered by Pyodide, no server, no PDF engine)."""
     store = Store(data_dir)
     fx = fx or BankOfCanadaFx(Path(data_dir) / "fx_cache.json")
     app = FastAPI(title="ACB Tracker", docs_url=None, redoc_url=None)
+    app.add_middleware(DropBlankQuery)
 
     if not browser:                       # network protections (the browser edition has no network surface)
         security.install(app, password=password, allowed_hosts=allowed_hosts)
@@ -228,7 +245,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             txns = [t for t in txns if not linked.get(t.source)]
         if q:
             ql = q.lower()
-            txns = [t for t in txns if ql in (t.note + t.account + t.source).lower()]
+            txns = [t for t in txns if ql in " ".join((t.symbol, t.kind.value, t.note, t.account, t.source)).lower()]
         return page(request, "transactions.html", txns=txns, linked=linked,
                     years=sorted({t.date.year for t in all_txns}, reverse=True),
                     symbols=sorted({t.symbol for t in all_txns}),
@@ -251,9 +268,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         if ev_kind:
             evs = [e for e in evs if e.kind == ev_kind]
         if q:
-            ql = q.lower()
-            evs = [e for e in evs if ql in (e.title + e.summary + " ".join(e.accounts)
-                                            + " ".join(t.note for t in e.children)).lower()]
+            evs = [e for e in evs if services.event_matches(e, q)]
         evs.reverse()
         docs = {src: {d["sha256"]: d for d in ds} for src, ds in store.documents_by_source().items()}
         return page(request, "events.html", snap=snap, evs=evs, years=all_years,
