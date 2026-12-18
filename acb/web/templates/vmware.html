@@ -66,6 +66,38 @@
     {% if p.opening %}You started VMware from an opening balance.{% endif %}</p>
 </div>
 
+{% if check and (check.merged or check.causes) %}
+<div class="card" id="share-check" style="max-width:820px; margin-bottom:12px">
+  <h3 style="margin-top:0">Share check</h3>
+  {% if check.merged and check.gap == 0 and check.left == 0 %}
+  <p>{{ ok|safe }} All {{ check.held|qty }} VMware shares you held just before the merger were paid in cash or exchanged
+    for Broadcom shares. Nothing is left over.</p>
+  {% else %}
+  <table style="max-width:520px">
+    <tr><td>VMware shares in the app just before the merger</td><td class="n"><b>{{ check.held|qty }}</b></td></tr>
+    <tr><td>Paid in cash or exchanged in the merger</td><td class="n">{{ check.covered|qty if check.merged else "not recorded yet" }}</td></tr>
+    <tr><td>Difference</td><td class="n"><b>{{ check.gap|qty }}</b></td></tr>
+  </table>
+  {% endif %}
+  {% if check.accounts %}
+  <p class="muted" style="margin:10px 0 4px">Where your VMware shares come from, up to the merger:</p>
+  <table style="max-width:620px">
+    <tr><th>Account or file</th><th class="n">Shares added</th><th class="n">Shares sold</th><th class="n">Rows</th></tr>
+    {% for name, a in check.accounts|dictsort %}
+    <tr><td>{{ name }}</td><td class="n">{{ a.added|qty }}</td><td class="n">{{ a.sold|qty }}</td><td class="n">{{ a.rows }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {% if check.causes %}
+  <p style="margin:10px 0 4px"><b>What to look at</b></p>
+  <ul class="share-causes">
+    {% for c in check.causes %}<li>{{ c.text }}{% if c.edit %} <a href="#" data-edit-txn="{{ c.edit }}">Open it</a>{% endif %}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  <p class="muted" style="margin-bottom:0"><a href="/transactions?view=rows&amp;symbol=VMW">View all VMware rows</a>, with the
+    shares held after each one.</p>
+</div>
+{% endif %}
 {% if no_value %}
 <form id="vest-values-form" class="card" style="max-width:820px; margin-bottom:12px">
   <b>{{ no_value|length }} VMware RSU release{{ "s" if no_value|length != 1 }} without a value</b>
