@@ -66,11 +66,51 @@ function uploadPanel(i, n, name, done = false) {
 }
 function uploadPanelClose() { const dz = $("#dropzone"); if (!dz) return; dz.classList.remove("busy"); $(".upload-progress", dz)?.remove(); }
 
+// Files that brought no transactions: say why in the upload box, with what can be done about each one.
+function uploadResults(problems, waiting) {
+  const dz = $("#dropzone"); if (!dz) return;
+  const from = dz.dataset.from || "import";
+  uploadPanelClose();
+  dz.classList.add("busy", "results");
+  const p = document.createElement("div"); p.className = "upload-progress upload-results"; p.setAttribute("role", "alert");
+  p.addEventListener("click", (ev) => ev.stopPropagation());       // the box itself opens the file picker
+  let changed = waiting > 0;
+  const finish = () => {
+    if ($$(".up-item", p).length) return;
+    dz.classList.remove("busy", "results"); p.remove(); const i = $("#fileinput"); if (i) i.value = "";
+    if (changed) reloadPage();
+  };
+  if (waiting) {
+    const w = document.createElement("p"); w.className = "up-waiting";
+    w.textContent = `${waiting} file${waiting > 1 ? "s are" : " is"} waiting for your review: see the list on this page.`;
+    p.append(w);
+  }
+  for (const j of problems) {
+    const it = document.createElement("div"); it.className = "up-item";
+    it.innerHTML = '<div class="up-title"></div><div class="up-file muted"></div><p class="up-msg"></p><div class="row up-actions">' +
+      '<button type="button" class="small" data-act="hand"></button><button type="button" class="small" data-act="remove">Remove it</button>' +
+      '<button type="button" class="small primary" data-act="keep">Keep as a document</button></div>';
+    $(".up-title", it).textContent = j.title; $(".up-file", it).textContent = j.filename; $(".up-msg", it).textContent = j.message;
+    $("[data-act=hand]", it).textContent = "Add transactions by hand";
+    $("[data-act=hand]", it).addEventListener("click", () => go(j.url + "?from=" + from));
+    $("[data-act=remove]", it).addEventListener("click", async () => {
+      await api("POST", `/api/import/${j.id}/remove`); toast(`${j.filename} removed`); changed = true; it.remove(); finish();
+    });
+    $("[data-act=keep]", it).addEventListener("click", () => {
+      toast(`${j.filename} kept under Documents`); changed = true; it.remove(); finish();
+    });
+    p.append(it);
+  }
+  dz.append(p);
+  $("button.primary", p)?.focus();
+}
+
 async function uploadFiles(files, symbol = "") {
   if (!files.length) return;
   if (uploading) return toast(WAIT, true);
   uploadBusy(true);
   let last = null, failed = 0;
+  const done = [];
   try {
     for (const [i, f] of files.entries()) {
       uploadPanel(i, files.length, f.name);
@@ -79,7 +119,7 @@ async function uploadFiles(files, symbol = "") {
           headers: { "x-acb": "1", "x-filename": encodeURIComponent(f.name), "x-symbol": symbol } });
         const j = await r.json().catch(() => ({}));
         if (!r.ok) { failed++; toast(`${f.name}: ${j.error || r.status}`, true); continue; }
-        last = j;
+        last = j; done.push(j);
       } catch (e) { failed++; toast(`${f.name}: ${e.message || e}`, true); }
     }
     uploadPanel(files.length - 1, files.length, "", true);
@@ -87,6 +127,8 @@ async function uploadFiles(files, symbol = "") {
     uploadBusy(false);
   }
   if (!last) { uploadPanelClose(); const i = $("#fileinput"); if (i) i.value = ""; return; }   // nothing arrived: stay, keep the error
+  const problems = done.filter((j) => j.kind && j.kind !== "rows"), waiting = done.length - problems.length;
+  if (problems.length) return uploadResults(problems, waiting);
   // one file: straight to its review, which returns here; several: stay, the list here links each review
   if (files.length === 1) go(last.url + "?from=" + ($("#dropzone")?.dataset.from || "import")); else reloadPage();
 }

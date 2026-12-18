@@ -637,9 +637,9 @@ def test_a_row_without_a_rate_blocks_only_its_security_and_points_at_itself(tmp_
     assert [i["title"] for i in services.checklist(st, snap, 2024) if "exchange rate" in i["title"]] == []
     assert any("OLDCO" in i["title"] for i in services.checklist(st, snap, 2015))
     # typed by hand, a pre-2017 foreign-currency row asks for its rate; with the rate it's accepted and counts
-    r = c.post("/api/txns", json={"row": {**row, "date": "2016-05-02", "symbol": "NEWCO"}})
-    assert r.status_code == 400 and "daily rates from 2017 only" in r.json()["error"]
-    assert c.post("/api/txns", json={"row": {**row, "date": "2016-05-02", "symbol": "NEWCO", "fx": "1.29"}}).status_code == 200
+    r = c.post("/api/txns", json={"row": {**row, "date": "2006-05-02", "symbol": "NEWCO"}})
+    assert r.status_code == 400 and "start on May 1, 2007" in r.json()["error"]
+    assert c.post("/api/txns", json={"row": {**row, "date": "2006-05-02", "symbol": "NEWCO", "fx": "1.12"}}).status_code == 200
     assert c.put(f"/api/txns/{old.source}", json={"row": {"fx": "1.25"}}).status_code == 200
     assert set(services.snapshot(st, fx).results) == {"ACMX", "NEWCO", "OLDCO"}
 
@@ -708,3 +708,37 @@ def test_dashboard_reads_the_shared_files_once_for_all_year_cards(client, monkey
         monkeypatch.setattr(Store, name, lambda self, _r=real, _n=name: calls.__setitem__(_n, calls[_n] + 1) or _r(self))
     assert c.get("/").status_code == 200
     assert calls["documents"] == 1 and calls["drip"] <= 2     # not once per year card (6 of them here)
+
+
+def test_upload_says_why_a_file_brought_nothing_and_can_remove_it(client, monkeypatch):
+    from acb.web import store as store_mod
+    c, data = client
+
+    def up(name, content):
+        r = c.post("/api/upload", content=content, headers={"x-filename": name})
+        assert r.status_code == 200, r.text
+        return r.json()
+    j = up("notes.txt", b"nothing here")
+    assert j["kind"] == "unrecognised" and "This kind of file can't be imported" in j["title"]
+    j = up("other.csv", b"a,b\n1,2\n")
+    assert j["kind"] == "unrecognised" and "Schwab brokerage and Equity Awards" in j["message"]
+    header = BRK.read_text().splitlines()[0] + "\n"            # a real Schwab layout with no rows in it
+    j = up("Individual_empty.csv", header.encode())
+    assert j["kind"] == "empty" and j["title"] == "No transactions found in this file"
+    assert "Schwab brokerage transaction history" in j["message"]
+    j = up("broken.xlsx", b"PK\x03\x04 not really a spreadsheet")
+    assert j["kind"] in ("unreadable", "unrecognised") and "Traceback" not in json.dumps(j)
+    monkeypatch.setattr(store_mod.pdf_text, "extract_text", lambda path: "")
+    j = up("scan.pdf", b"%PDF-1.4 scan")
+    assert j["kind"] == "unreadable" and j["title"] == "No text in this PDF"
+    # none of them waits for review; the review page still lets you add transactions by hand
+    assert not [i for i in json.loads((data / "imports.json").read_text()) if i["status"] == "staged"]
+    page = c.get(j["url"]).text
+    assert "No text in this PDF" in page and "Add transaction from this document" in page and "Kept as a document" in page
+    # Remove it: the import and the stored file are gone
+    docs_before = json.loads((data / "documents.json").read_text())
+    assert c.post(f"/api/import/{j['id']}/remove").json() == {"ok": True}
+    assert j["id"] not in {i["id"] for i in json.loads((data / "imports.json").read_text())}
+    assert len(json.loads((data / "documents.json").read_text())) == len(docs_before) - 1
+    # a file with rows still opens its review
+    assert up(EAC.name, EAC.read_bytes())["kind"] == "rows"

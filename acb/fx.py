@@ -3,6 +3,10 @@
 CRA accepts the Bank of Canada rate for the transaction day. On weekends/holidays
 (no published rate) we use the most recent prior business day's rate.
 
+Before 2017 the Bank published a noon rate instead of today's single daily rate. Those legacy noon rates
+(May 2007 to December 2016, main currencies) are built into the app (acb/data/boc_noon_rates.csv), so older
+transactions need no download and no typed rate.
+
 The Bank publishes each business day's rate around 16:30 Eastern. A transaction dated today (or a settlement
 date still in the future) has no rate yet: it gets the latest published rate as a *provisional* estimate,
 flagged by `is_provisional`, and the real rate replaces it automatically once published.
@@ -19,7 +23,49 @@ from decimal import Decimal
 from pathlib import Path
 
 VALET_URL = "https://www.bankofcanada.ca/valet/observations/FX{cur}CAD/json?start_date={start}&end_date={end}"
-FIRST_DAILY_SERIES_DATE = date(2017, 1, 3)  # earlier years need the legacy noon-rate series
+FIRST_DAILY_SERIES_DATE = date(2017, 1, 3)  # earlier days use the legacy noon rates built into the app
+LEGACY_FILE = Path(__file__).parent / "data" / "boc_noon_rates.csv"
+LEGACY_START = date(2007, 5, 1)             # first day of the legacy noon rates the Bank still publishes
+_legacy: dict[str, dict[str, str]] | None = None
+
+
+def legacy_rates() -> dict[str, dict[str, str]]:
+    """{currency: {date: rate}} of the Bank of Canada legacy noon rates, read on first use."""
+    global _legacy
+    if _legacy is None:
+        rows = [r for r in LEGACY_FILE.read_text().splitlines() if r and not r.startswith("#")]
+        head = rows[0].split(",")[1:]
+        _legacy = {c: {} for c in head}
+        for r in rows[1:]:
+            d, *vals = r.split(",")
+            for c, v in zip(head, vals):
+                if v:
+                    _legacy[c][d] = v
+    return _legacy
+
+
+def has_bank_rate(currency: str, d: date) -> bool:
+    """True when the app can find the Bank of Canada rate for this day by itself (no rate to type)."""
+    currency = (currency or "CAD").upper()
+    return currency == "CAD" or d >= FIRST_DAILY_SERIES_DATE or (d >= LEGACY_START and currency in legacy_rates())
+
+
+def _legacy_dated(currency: str, d: date) -> tuple[date, Decimal] | None:
+    series = legacy_rates().get(currency, {})
+    for back in range(LOOKBACK_DAYS + 1):
+        day = d - timedelta(days=back)
+        if day.isoformat() in series:
+            return day, Decimal(series[day.isoformat()])
+    return None
+
+
+def no_legacy_rate(currency: str, d: date) -> str:
+    """Why there's no Bank of Canada rate for this day before 2017, and what to do."""
+    if currency not in legacy_rates():
+        return (f"The Bank of Canada rates built into the app before 2017 are for {', '.join(legacy_rates())} only: "
+                f"enter the {currency}/CAD rate of {d} in the transaction's FX field.")
+    return (f"The Bank of Canada rates built into the app start on {LEGACY_START:%B} {LEGACY_START.day}, {LEGACY_START.year}: enter the "
+            f"{currency}/CAD rate of {d} in the transaction's FX field (from your broker's confirmation).")
 LOOKBACK_DAYS = 10
 RECHECK_SECONDS = 15 * 60  # how often to look again for a rate that isn't published yet
 SPAN_KEY = "_downloaded"   # in the cache: {currency: [first, last]}, every day in between already downloaded
@@ -76,9 +122,9 @@ class BankOfCanadaFx(FxProvider):
         """Make sure the rates from `start` to `end` are saved. Only what's missing is downloaded: older history
         once, newly published days at most every RECHECK_SECONDS. Raises FxError if a download fails (saved rates
         stay usable: `rate` says if one is really missing)."""
-        if currency == "CAD" or self.offline:
-            return
-        lo = start - timedelta(days=LOOKBACK_DAYS)
+        if currency == "CAD" or self.offline or end < FIRST_DAILY_SERIES_DATE:
+            return                                     # earlier days use the built-in legacy rates
+        lo = max(start, FIRST_DAILY_SERIES_DATE) - timedelta(days=LOOKBACK_DAYS)
         span = self._span(currency)
         if span is None or lo < span[0]:                # nothing saved yet, or older history needed
             failed = self._history_failed.get(currency)
@@ -135,8 +181,11 @@ class BankOfCanadaFx(FxProvider):
     def rate(self, currency: str, d: date) -> Decimal:
         if currency == "CAD":
             return Decimal(1)
-        if d < FIRST_DAILY_SERIES_DATE:
-            raise FxError(f"No Bank of Canada daily rate before 2017 ({d}); enter the rate manually in the fx column.")
+        if d < FIRST_DAILY_SERIES_DATE:              # legacy noon rate, built in
+            found = _legacy_dated(currency, d)
+            if found is None:
+                raise FxError(no_legacy_rate(currency, d))
+            return found[1]
         # Only fall back to a prior business day once we know the exact date has no published rate: inside the
         # downloaded days that's known; after them, newly published days are looked for (every few minutes at
         # most); before them, the date is looked up once (again later if that failed). Offline, a saved earlier
@@ -183,6 +232,9 @@ class BankOfCanadaFx(FxProvider):
         if currency == "CAD":
             return None
         self.rate(currency, d)
+        if d < FIRST_DAILY_SERIES_DATE:
+            found = _legacy_dated(currency, d)
+            return found[0] if found else None
         found = self._lookup_dated(currency, d)
         return found[0] if found else None
 
@@ -190,7 +242,7 @@ class BankOfCanadaFx(FxProvider):
         """True when the Bank of Canada has published no rate for `d` or any later day yet (today before ~16:30
         Eastern, or a future settlement date): the rate used is an estimate that will change. A weekend or
         holiday followed by a published business day is final (prior-day rate, as CRA accepts)."""
-        if currency == "CAD":
+        if currency == "CAD" or d < FIRST_DAILY_SERIES_DATE:   # the legacy rates are final
             return False
         series = self._cache.get(currency, {})
         return not any(k >= d.isoformat() for k in series)

@@ -54,6 +54,49 @@ def _short_note(txns: list, warnings: list[str]) -> str:
     return " · ".join(parts)
 
 
+FORMAT_LABELS = {
+    "schwab-brokerage": "Schwab brokerage transaction history", "schwab-eac": "Schwab Equity Awards history",
+    "adjustedcostbase.ca": "AdjustedCostBase.ca export", "etrade-benefit-history": "E*TRADE Benefit History",
+    "etrade-gains-losses": "E*TRADE Gains & Losses", "etrade-release-confirmation": "E*TRADE release confirmation",
+    "etrade-trade-confirmation": "E*TRADE trade confirmation", "etrade-merger-statement": "E*TRADE statement",
+    "td-statement": "TD Direct Investing statement", "fidelity-netbenefits": "Fidelity custom transaction summary",
+    "fidelity-year-end": "Fidelity year-end report"}
+SUPPORTED = {
+    ".csv": "CSV files the app reads: Schwab brokerage and Equity Awards transaction history, and AdjustedCostBase.ca "
+            "exports.",
+    ".xlsx": "Excel files the app reads: E*TRADE Benefit History and Gains & Losses (the expanded downloads).",
+    ".pdf": "PDFs the app reads: Fidelity custom transaction summary and year-end report, E*TRADE release and trade "
+            "confirmations and the VMware merger statement, TD Direct Investing statements.",
+}
+
+
+def upload_outcome(fmt: str | None, ext: str, has_rows: bool, unreadable: str, warnings: list[str]) -> dict:
+    """What the upload box says about a file: kind = rows (open the review) | unrecognised | empty | unreadable |
+    image, with a plain title and message for the others."""
+    if has_rows:
+        return {"kind": "rows"}
+    if unreadable == "scan":
+        return {"kind": "unreadable", "title": "No text in this PDF",
+                "message": "It's a scan or a photo, so nothing can be read from it automatically. Download the "
+                           "broker's own PDF or CSV instead, or add the transactions by hand."}
+    if unreadable:
+        return {"kind": "unreadable", "title": "This file couldn't be read",
+                "message": "It may be damaged, password-protected, or not really a "
+                           f"{ext.lstrip('.').upper() or 'supported'} file. Download it again from your broker and retry."}
+    if fmt == "image":
+        return {"kind": "image", "title": "Screenshot stored",
+                "message": "Pictures aren't read automatically. Add the transactions by hand: the picture is shown "
+                           "beside the form, and each one you add is linked to it."}
+    if fmt in FORMAT_LABELS:
+        why = next((w for w in warnings if w.startswith(("Cash-only rows", "Rows not imported"))), "")
+        return {"kind": "empty", "title": "No transactions found in this file",
+                "message": f"It's a {FORMAT_LABELS[fmt]}, but it has no purchases, sales, vests or dividends to add"
+                           + (" (for example, no activity in the dates it covers)." if not why else f". {why}")}
+    return {"kind": "unrecognised", "title": "This kind of file can't be imported",
+            "message": SUPPORTED.get(ext, "The app reads CSV, Excel (.xlsx) and PDF files from Schwab, E*TRADE, "
+                                          "Fidelity and TD, and AdjustedCostBase.ca exports.")}
+
+
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
@@ -258,132 +301,140 @@ class Store:
         existing = self.txns()            # the journal as it is now, read once
         updates: list[tuple[str, dict, str]] = []   # rows already in the journal that this file fills in
         proof: list[str] = []             # rows already in the journal that this file is linked to as proof
-        if ext == ".csv":
-            fmt = "adjustedcostbase.ca" if acbca.detect(path) else schwab.detect(path)
-            if fmt:
-                txns, warnings = PARSERS[fmt](path)
-            else:
-                warnings.append("Unrecognized CSV layout. Supported: Schwab brokerage, Schwab Equity Awards, "
-                                "AdjustedCostBase.ca. Use manual entry with the file open beside it.")
-        elif ext == ".xlsx":
-            fmt = etrade.detect_xlsx(path)
-            if fmt:
-                txns, warnings = etrade.parse_xlsx(path)
-                if fmt == "etrade-benefit-history":
-                    for x, value in etrade.fill_release_values(txns, existing, exact=False):
-                        updates.append((x.source, {"price": str(value), "note": x.note.replace(
-                            f"{etrade.RELEASE_FMV_NOTE} (on the release confirmation)",
-                            f"market value US${value.normalize():f}/sh {etrade.GAIN_FMV_NOTE} (taxable gain / shares "
-                            "vested; a release confirmation gives the exact value)")},
-                            f"value from the taxable gain in {_safe_name(filename)}"))
-                        explain[x.source] = (f"Price filled in: this release was already in your transactions without "
-                                             f"a price. It now has US${value.normalize():f}/sh, worked out from the "
-                                             "taxable gain in this file. Nothing else to add.")
-                    if explain:
-                        warnings.append(f"Price per share filled in for {len(explain)} release(s) that were already in "
-                                        "your transactions without one.")
-                if fmt == "etrade-gains-losses":
-                    covered = {id(t) for t in etrade.covered_by_confirmations(txns, existing)}
-                    if covered:
-                        txns = [t for t in txns if id(t) not in covered]
-                        warnings.append(f"{len(covered)} sale(s) skipped: already imported from trade confirmations "
-                                        "(same day, stock and shares).")
-            else:
-                fmt = "other"
-                warnings.append("Unrecognized spreadsheet. Supported: E*TRADE Benefit History and Gains & Losses "
-                                "(expanded downloads).")
-        elif ext == ".pdf":
-            fmt = "pdf-text"
-            text = pdf_text.extract_text(path)
-            if not text.strip():
-                warnings.append("This PDF has no text layer (it's a scan). OCR is not enabled: enter the rows "
-                                "manually; the PDF is kept as supporting evidence.")
-            elif etrade.detect_release(text):
-                fmt = "etrade-release-confirmation"
-                txns, warnings = etrade.parse_release(text, _safe_name(filename))
-                filled = etrade.fill_release_values(txns, existing)
-                for x, value in filled:
-                    note = (f"E*TRADE RSU release, grant {x.lot.split('@')[0]}: {x.qty.normalize():f} net shares; market "
-                            f"value US${value.normalize():f}/sh from the release confirmation")
-                    updates.append((x.source, {"price": str(value), "note": note},
-                                    f"value from release confirmation {_safe_name(filename)}"))
-                    explain[x.source] = (
-                        (f"Price filled in: this release was already in your transactions without a price. It now has "
-                         if not x.price else
-                         f"Price confirmed: this release had US${x.price.normalize():f}/sh worked out from Benefit "
-                         "History; it now has the exact ")
-                        + f"US${value.normalize():f}/sh from this confirmation, which is linked to it as proof. "
-                          "Nothing else to add.")
-                have = {x.source for x in existing}
-                for t in txns:
-                    if t.source in have:
-                        proof.append(t.source)
-                        explain.setdefault(t.source, "Already in your transactions, with this price per share. "
-                                                     "This confirmation is linked to it as proof.")
-                if filled:
-                    warnings.append(f"Price per share filled in for {len(filled)} release(s) that were already in "
-                                    "your transactions without one. They are listed below as already imported: "
-                                    "nothing else to add, press Accept or Discard.")
-            elif etrade.detect_trade_confirmation(text):
-                fmt = "etrade-trade-confirmation"
-                txns, warnings = etrade.parse_trade_confirmation(text, _safe_name(filename))
-                matched = etrade.match_confirmations(txns, existing)
-                for x, confs in matched:
-                    qty = sum((c.qty for c in confs), Decimal(0))
-                    fees = sum((c.fees for c in confs), Decimal(0))
-                    price = (sum((c.qty * c.price for c in confs), Decimal(0)) / qty).quantize(Decimal("0.000001"))
-                    if (x.fees, x.price) != (fees, price):
-                        updates.append((x.source, {"price": str(price), "fees": str(fees),
-                                                   "note": (x.note + " | " if x.note else "") + "price and "
-                                                   "commission/fees from the trade confirmation"},
-                                        f"commission and fees from trade confirmation {_safe_name(filename)}"))
-                    proof.append(x.source)
-                done = {id(c) for _, confs in matched for c in confs}
-                txns = [t for t in txns if id(t) not in done]
-                if matched:
-                    warnings.append(f"{len(matched)} sale(s) already imported from Gains & Losses got their price, "
-                                    "commission and fees from this confirmation, which is linked to them as proof.")
-            elif etrade.detect_merger_statement(text):
-                fmt = "etrade-merger-statement"
-                txns, warnings = etrade.parse_merger_statement(text, _safe_name(filename))
-            elif td.detect(text):
-                fmt = "td-statement"
-                txns, warnings = td.parse_text(text, _safe_name(filename))
-            elif fidelity.detect_year_end(text):
-                fmt = "fidelity-year-end"
-                found, warnings, rsu = fidelity.parse_year_end(text, _safe_name(filename))
-                ups, txns, confirmed, notes = fidelity.match_year_end(found, existing)
-                updates += ups
-                proof += confirmed
-                warnings += notes + fidelity.rsu_check(rsu, existing)
-            elif fidelity.detect(text):
-                fmt = "fidelity-netbenefits"
-                txns, warnings = fidelity.parse_text(text, _safe_name(filename))
-                done = {id(t) for t in fidelity.covered_by_year_end(txns, existing)}
-                if done:
-                    txns = [t for t in txns if id(t) not in done]
-                    warnings.append(f"{len(done)} ESPP purchase(s) in these sales are already complete from your "
-                                    "Fidelity year-end report (all shares bought, with their market value), so they "
-                                    "aren't rebuilt from the sales again.")
-                warnings += fidelity.fill_espp_fmv(txns, existing)
-            else:
-                txns = pdf_text.propose(text, default_symbol)
-                if txns:
-                    warnings.append(f"{len(txns)} row(s) proposed from the PDF text. Check every value against "
-                                    "the document before accepting.")
+        unreadable = ""
+        try:
+            if ext == ".csv":
+                fmt = "adjustedcostbase.ca" if acbca.detect(path) else schwab.detect(path)
+                if fmt:
+                    txns, warnings = PARSERS[fmt](path)
                 else:
-                    warnings.append("No transactions could be read from this PDF. Broker PDFs (e.g. a Schwab "
-                                    "sell-to-cover confirmation or statement) have the same figures as the CSV "
-                                    "exports: import the Equity Awards and brokerage CSV files instead. Press "
-                                    "Discard: the PDF stays under Documents as supporting evidence.")
-        elif ext in IMAGE_EXT:
-            fmt = "image"
-            warnings.append("Screenshot stored as evidence. OCR is not enabled: add the transactions manually "
-                            "(the image is shown beside the form) and they will be linked to it.")
-        else:
-            warnings.append(f"Unsupported file type {ext}; the file is stored as evidence only.")
-            fmt = "other"
+                    warnings.append("Unrecognized CSV layout. Supported: Schwab brokerage, Schwab Equity Awards, "
+                                    "AdjustedCostBase.ca. Use manual entry with the file open beside it.")
+            elif ext == ".xlsx":
+                fmt = etrade.detect_xlsx(path)
+                if fmt:
+                    txns, warnings = etrade.parse_xlsx(path)
+                    if fmt == "etrade-benefit-history":
+                        for x, value in etrade.fill_release_values(txns, existing, exact=False):
+                            updates.append((x.source, {"price": str(value), "note": x.note.replace(
+                                f"{etrade.RELEASE_FMV_NOTE} (on the release confirmation)",
+                                f"market value US${value.normalize():f}/sh {etrade.GAIN_FMV_NOTE} (taxable gain / shares "
+                                "vested; a release confirmation gives the exact value)")},
+                                f"value from the taxable gain in {_safe_name(filename)}"))
+                            explain[x.source] = (f"Price filled in: this release was already in your transactions without "
+                                                 f"a price. It now has US${value.normalize():f}/sh, worked out from the "
+                                                 "taxable gain in this file. Nothing else to add.")
+                        if explain:
+                            warnings.append(f"Price per share filled in for {len(explain)} release(s) that were already in "
+                                            "your transactions without one.")
+                    if fmt == "etrade-gains-losses":
+                        covered = {id(t) for t in etrade.covered_by_confirmations(txns, existing)}
+                        if covered:
+                            txns = [t for t in txns if id(t) not in covered]
+                            warnings.append(f"{len(covered)} sale(s) skipped: already imported from trade confirmations "
+                                            "(same day, stock and shares).")
+                else:
+                    fmt = "other"
+                    warnings.append("Unrecognized spreadsheet. Supported: E*TRADE Benefit History and Gains & Losses "
+                                    "(expanded downloads).")
+            elif ext == ".pdf":
+                fmt = "pdf-text"
+                text = pdf_text.extract_text(path)
+                if not text.strip():
+                    warnings.append("This PDF has no text layer (it's a scan). OCR is not enabled: enter the rows "
+                                    "manually; the PDF is kept as supporting evidence.")
+                elif etrade.detect_release(text):
+                    fmt = "etrade-release-confirmation"
+                    txns, warnings = etrade.parse_release(text, _safe_name(filename))
+                    filled = etrade.fill_release_values(txns, existing)
+                    for x, value in filled:
+                        note = (f"E*TRADE RSU release, grant {x.lot.split('@')[0]}: {x.qty.normalize():f} net shares; market "
+                                f"value US${value.normalize():f}/sh from the release confirmation")
+                        updates.append((x.source, {"price": str(value), "note": note},
+                                        f"value from release confirmation {_safe_name(filename)}"))
+                        explain[x.source] = (
+                            (f"Price filled in: this release was already in your transactions without a price. It now has "
+                             if not x.price else
+                             f"Price confirmed: this release had US${x.price.normalize():f}/sh worked out from Benefit "
+                             "History; it now has the exact ")
+                            + f"US${value.normalize():f}/sh from this confirmation, which is linked to it as proof. "
+                              "Nothing else to add.")
+                    have = {x.source for x in existing}
+                    for t in txns:
+                        if t.source in have:
+                            proof.append(t.source)
+                            explain.setdefault(t.source, "Already in your transactions, with this price per share. "
+                                                         "This confirmation is linked to it as proof.")
+                    if filled:
+                        warnings.append(f"Price per share filled in for {len(filled)} release(s) that were already in "
+                                        "your transactions without one. They are listed below as already imported: "
+                                        "nothing else to add, press Accept or Discard.")
+                elif etrade.detect_trade_confirmation(text):
+                    fmt = "etrade-trade-confirmation"
+                    txns, warnings = etrade.parse_trade_confirmation(text, _safe_name(filename))
+                    matched = etrade.match_confirmations(txns, existing)
+                    for x, confs in matched:
+                        qty = sum((c.qty for c in confs), Decimal(0))
+                        fees = sum((c.fees for c in confs), Decimal(0))
+                        price = (sum((c.qty * c.price for c in confs), Decimal(0)) / qty).quantize(Decimal("0.000001"))
+                        if (x.fees, x.price) != (fees, price):
+                            updates.append((x.source, {"price": str(price), "fees": str(fees),
+                                                       "note": (x.note + " | " if x.note else "") + "price and "
+                                                       "commission/fees from the trade confirmation"},
+                                            f"commission and fees from trade confirmation {_safe_name(filename)}"))
+                        proof.append(x.source)
+                    done = {id(c) for _, confs in matched for c in confs}
+                    txns = [t for t in txns if id(t) not in done]
+                    if matched:
+                        warnings.append(f"{len(matched)} sale(s) already imported from Gains & Losses got their price, "
+                                        "commission and fees from this confirmation, which is linked to them as proof.")
+                elif etrade.detect_merger_statement(text):
+                    fmt = "etrade-merger-statement"
+                    txns, warnings = etrade.parse_merger_statement(text, _safe_name(filename))
+                elif td.detect(text):
+                    fmt = "td-statement"
+                    txns, warnings = td.parse_text(text, _safe_name(filename))
+                elif fidelity.detect_year_end(text):
+                    fmt = "fidelity-year-end"
+                    found, warnings, rsu = fidelity.parse_year_end(text, _safe_name(filename))
+                    ups, txns, confirmed, notes = fidelity.match_year_end(found, existing)
+                    updates += ups
+                    proof += confirmed
+                    warnings += notes + fidelity.rsu_check(rsu, existing)
+                elif fidelity.detect(text):
+                    fmt = "fidelity-netbenefits"
+                    txns, warnings = fidelity.parse_text(text, _safe_name(filename))
+                    done = {id(t) for t in fidelity.covered_by_year_end(txns, existing)}
+                    if done:
+                        txns = [t for t in txns if id(t) not in done]
+                        warnings.append(f"{len(done)} ESPP purchase(s) in these sales are already complete from your "
+                                        "Fidelity year-end report (all shares bought, with their market value), so they "
+                                        "aren't rebuilt from the sales again.")
+                    warnings += fidelity.fill_espp_fmv(txns, existing)
+                else:
+                    txns = pdf_text.propose(text, default_symbol)
+                    if txns:
+                        warnings.append(f"{len(txns)} row(s) proposed from the PDF text. Check every value against "
+                                        "the document before accepting.")
+                    else:
+                        warnings.append("No transactions could be read from this PDF. Broker PDFs (e.g. a Schwab "
+                                        "sell-to-cover confirmation or statement) have the same figures as the CSV "
+                                        "exports: import the Equity Awards and brokerage CSV files instead. Press "
+                                        "Discard: the PDF stays under Documents as supporting evidence.")
+            elif ext in IMAGE_EXT:
+                fmt = "image"
+                warnings.append("Screenshot stored as evidence. OCR is not enabled: add the transactions manually "
+                                "(the image is shown beside the form) and they will be linked to it.")
+            else:
+                warnings.append(f"Unsupported file type {ext}; the file is stored as evidence only.")
+                fmt = "other"
 
+        except Exception as e:                 # damaged file, or one that only looks like a known format
+            unreadable = "damaged"
+            txns, updates, proof, warnings = [], [], [], []
+            self.log("import.unreadable", filename=filename, format=fmt or ext, error=f"{type(e).__name__}: {e}")
+        if fmt == "pdf-text" and not text.strip() and not unreadable:
+            unreadable = "scan"
         if updates:
             self.update_many(updates)
             existing = self.txns()
@@ -393,9 +444,11 @@ class Store:
         for r, t in zip(rows, txns):
             if t.source in explain and r["status"] == "already_imported":
                 r["why"] = explain[t.source]
+        outcome = upload_outcome(fmt, ext, bool(rows or updates or proof), unreadable, warnings)
         rec = {"id": uuid.uuid4().hex[:10], "filename": _safe_name(filename), "doc": doc_hash, "format": fmt,
-               "created": _now(), "status": "staged", "warnings": warnings, "text": text[:200000],
-               "rows": rows, "added": [], "skipped": 0}
+               "created": _now(), "status": "staged" if outcome["kind"] == "rows" else "stored",
+               "warnings": warnings, "text": text[:200000], "rows": rows, "added": [], "skipped": 0,
+               "outcome": outcome}
         self._write_json(f"staging/{rec['id']}.json", rec)
         summary = {k: v for k, v in rec.items() if k not in ("rows", "text")}
         summary["proposed"] = len(rows)
@@ -542,6 +595,23 @@ class Store:
         self._save_import({k: v for k, v in rec.items() if k not in ("rows", "text")} | {"proposed": len(rec["rows"])})
         self.log("import.accept", id=import_id, filename=rec["filename"], added=added)
         return rec
+
+    def remove_upload(self, import_id: str) -> None:
+        """Forget a file that brought no transactions: its import record, and the stored file itself unless a
+        transaction or another import uses it."""
+        rec = self.staged(import_id)
+        if rec.get("added"):
+            raise ValueError("Transactions were added from this file: delete them first.")
+        others = [i for i in self.imports() if i["id"] != import_id]
+        self._write_json("imports.json", others)
+        (self.root / "staging" / f"{import_id}.json").unlink(missing_ok=True)
+        docs = self.documents()
+        d = docs.get(rec["doc"])
+        if d and not d["links"] and not any(i.get("doc") == rec["doc"] for i in others):
+            self.stored_file(d["stored"]).unlink(missing_ok=True)
+            del docs[rec["doc"]]
+            self._write_json("documents.json", docs)
+        self.log("import.remove", id=import_id, filename=rec["filename"])
 
     def discard(self, import_id: str) -> None:
         rec = self.staged(import_id)

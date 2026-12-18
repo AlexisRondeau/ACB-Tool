@@ -14,6 +14,7 @@ from openpyxl.utils import get_column_letter
 
 from .. import journal
 from ..engine import fx_date
+from ..fx import FIRST_DAILY_SERIES_DATE
 from ..models import Kind
 from . import services
 from .store import Store
@@ -32,7 +33,10 @@ def method_notes(snap, year: int) -> list[str]:
         + ("settlement date of purchases and sales (vest, ESPP and dividend dates otherwise)"
            if s["fx_settlement"] else "transaction date (trade date for sales, vest/purchase date for acquisitions)")
         + "; when no rate is published "
-        "(weekend/holiday) the previous business day's rate is used. The rate and its date are shown per line.",
+        "(weekend/holiday) the previous business day's rate is used. The rate and its date are shown per line."
+        + (" Before 2017, when the Bank of Canada published a noon rate instead, its legacy noon rate (series "
+           "IEXE0101 for USD) is used the same way." if any(t.date < FIRST_DAILY_SERIES_DATE and t.currency != "CAD"
+                                                            and t.fx is None for t in snap.txns) else ""),
         "RSU vests: cost = fair market value on the vest date (amount included in employment income, T4/RL-1). "
         "Shares withheld for tax are never received; sell-to-cover shares are acquired then sold.",
         "ESPP purchases: cost = fair market value on the purchase date; the discount is employment income (T4/RL-1).",

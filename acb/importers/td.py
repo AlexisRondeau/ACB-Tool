@@ -7,7 +7,7 @@ on French number formatting ("14 004,99"). Tickers come from the holdings table 
 TD prints several fills of one order on separate lines with the cash amount only on the last one
 (e.g. 20 @ 362.255 and 18.645 @ 362.29, then -14,004.99): the difference between that amount and
 quantity x price is the commission, put on the row that carries the amount.
-Tested on a French statement; English keywords are supported on a best-effort basis.
+Tested on a French statement; English statements ("1,100.25" numbers) are read the same way, best effort.
 """
 from __future__ import annotations
 
@@ -81,8 +81,23 @@ def _partitions(tokens: list[str], n: int):
             yield [_num(head)] + tail
 
 
-def _numbers(body: str, n: int) -> tuple[str, list[Decimal]] | None:
+_EN_NUM = re.compile(r"-?\(?\$?[\d,]*\.?\d+\)?")
+
+
+def _en(tok: str) -> Decimal:
+    v = Decimal(tok.strip("-()$").replace(",", ""))
+    return -v if tok.startswith(("-", "(")) else v
+
+
+def _numbers(body: str, n: int, english: bool = False) -> tuple[str, list[Decimal]] | None:
     tokens = body.split()
+    if english:                                  # "1,100.25": each number is one token
+        i = len(tokens)
+        while i and _EN_NUM.fullmatch(tokens[i - 1]):
+            i -= 1
+        if len(tokens) - i < n:
+            return None
+        return " ".join(tokens[:len(tokens) - n]), [_en(t) for t in tokens[len(tokens) - n:]]
     i = len(tokens)
     while i and re.fullmatch(r"-?[\d,]+", tokens[i - 1]):
         i -= 1
@@ -97,6 +112,7 @@ def parse_text(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
     flat = re.sub(r"\s+", " ", text)
     end = period_end(flat)
     year, end_month = end or (date.today().year, 12)
+    english = "Activity in your account" in flat and "Activité dans votre compte" not in flat
     usd = "dollar américain" in flat or "U.S. dollar" in flat or "US dollar" in flat
     acct = re.search(r"(?:Numéro de compte|Account number)\s*:\s*(\w+)", flat)
     account = f"TD Direct Investing …{acct.group(1)[-3:]}" if acct else "TD Direct Investing"
@@ -119,7 +135,7 @@ def parse_text(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
             skipped.append(f"{d}: {body[:60]}")
             continue
         k, n, kw = kind
-        parsed = _numbers(body[len(kw):], n)
+        parsed = _numbers(body[len(kw):], n, english)
         if not parsed:
             skipped.append(f"{d}: {body[:60]}")
             continue

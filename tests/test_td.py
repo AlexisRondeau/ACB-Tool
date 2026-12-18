@@ -56,3 +56,33 @@ def test_january_statement_dates_late_december_trades_in_the_year_before():
     txns, warnings = td.parse_text(head + " ".join(" ".join(r) for r in rows), "s.pdf")
     assert {t.date for t in txns} == {date(2025, 12, 3), date(2025, 12, 15), date(2025, 12, 20), date(2026, 1, 5)}
     assert not warnings
+
+
+EN_HEAD = ("TD Direct Investing Your investment account statement December 1, 2025 to December 31, 2025 "
+           "Account number: 999ZZ9 Account type: Direct Trading - U.S. Account currency: U.S. dollar\n"
+           "COMMON SHARES ACME CORP (ACME ) 120.00000 SEG 100.000 12,000.00\nOTHER FUND ETF (OTHR ) 10 SEG\n"
+           "Activity in your account this period\nDate Activity Description Quantity Price ($) Amount ($) Cash balance ($)\n")
+EN_ROWS = [("Opening cash balance", "15,000.00"),
+           ("Dec 3", "Dividend", "OTHER FUND ETF", "10", "5.00", "15,005.00"),
+           ("Dec 15", "Bought", "ACME CORP", "20", "1,100.250", "0.00", "15,005.00"),
+           ("Dec 15", "Bought", "ACME CORP HL-123456", "1.50000", "1,100.500", "-23,660.74", "-8,656.74"),
+           ("Dec 20", "Sold", "ACME CORP", "2", "1,200.000", "2,395.01", "-6,261.73"),
+           ("Dec 31", "Withholding tax", "ACME CORP", "120.00000", "-9.00", "-6,270.73"),
+           ("Dec 31", "Dividend", "ACME CORP", "120.00000", "60.00", "-6,210.73"),
+           ("Dec 31", "Closing cash balance", "-6,210.73 $")]
+
+
+def test_english_statement_reads_the_same_rows():
+    for text in (EN_HEAD + " ".join(" ".join(r) for r in EN_ROWS), EN_HEAD + "\n".join(c for r in EN_ROWS for c in r)):
+        assert td.detect(text)
+        txns, warnings = td.parse_text(text, "s.pdf")
+        buys = [t for t in txns if t.kind == Kind.BUY]
+        assert [(t.date, t.symbol, t.qty, t.price, t.fees) for t in buys] == [
+            (date(2025, 12, 15), "ACME", D("20"), D("1100.250"), 0),
+            (date(2025, 12, 15), "ACME", D("1.50000"), D("1100.500"), D("4.99"))]
+        sell = [t for t in txns if t.kind == Kind.SELL][0]
+        assert sell.qty == 2 and sell.price == 1200 and sell.fees == D("4.99")
+        inc = {(t.kind, t.symbol): t.amount for t in txns if t.kind in (Kind.DIVIDEND, Kind.WITHHOLDING)}
+        assert inc == {(Kind.DIVIDEND, "OTHR"): D("5.00"), (Kind.WITHHOLDING, "ACME"): D("9.00"),
+                       (Kind.DIVIDEND, "ACME"): D("60.00")}
+        assert all(t.currency == "USD" for t in txns) and not warnings

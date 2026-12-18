@@ -80,9 +80,7 @@ def rate_problems(snap: Snapshot, year: int | None = None) -> list[dict]:
         early = t.date < FIRST_DAILY_SERIES_DATE
         what = ACQUIRE_NAMES.get(t.kind) or {Kind.SELL: "sale", Kind.ROC: "return of capital",
                                              Kind.RCGD: "reinvested capital gain"}.get(t.kind, t.kind.value.lower())
-        why = (f"The Bank of Canada publishes daily rates from 2017 only, so this {t.currency} transaction needs its "
-               f"exchange rate typed in: the {t.currency}/CAD rate of {t.date}, from your broker's confirmation or "
-               "the Bank of Canada's noon rate for that day." if early else
+        why = (msg if early else
                f"{msg} Check your internet connection and refresh the rates, or type the rate in the transaction's "
                "FX field.")
         out.append({"title": f"{t.symbol}: no exchange rate for the {what} on {t.date}",

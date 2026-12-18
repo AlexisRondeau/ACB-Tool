@@ -4,7 +4,7 @@
   {% if rec.status == "staged" %}
   <button id="discard-btn">Discard</button>
   {% if rec.rows %}<button class="primary" id="accept-btn">Add ticked rows</button>{% endif %}
-  {% else %}<span class="pill gray">{{ rec.status }}</span>{% endif %}</div>
+  {% else %}<span class="pill gray">{{ "Kept as a document" if rec.status == "stored" else rec.status }}</span>{% endif %}</div>
 <p class="sub"><b>{{ rec.filename }}</b> · detected as {{ rec.format }} · uploaded {{ rec.created[:16].replace("T", " ") }}
   · <a href="/documents/{{ rec.doc }}" target="_blank">open original</a></p>
 {% if rec.rows %}
@@ -36,7 +36,8 @@
   {{ source() }}</details>
 {% else %}
 <div class="split">
-  <div class="card"><b>No rows could be read automatically.</b>
+  <div class="card"><b>{{ rec.outcome.title if rec.outcome and rec.outcome.title else "No rows could be read automatically." }}</b>
+    {% if rec.outcome and rec.outcome.message %}<p class="muted">{{ rec.outcome.message }}</p>{% endif %}
     <p>Add the transactions by hand. The document is shown on the right, and each one you add is linked to it.</p>
     <button class="primary" onclick="openTxn(null, {})">{{ icon("plus") }}Add transaction from this document</button></div>
   <div class="card source-pane"><b>Source document</b>{{ source() }}</div>

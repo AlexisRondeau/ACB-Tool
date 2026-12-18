@@ -130,6 +130,12 @@ dialog .body { padding: 16px; max-height: 70vh; overflow: auto; } dialog .foot {
 .dropzone.busy > :not(.upload-progress) { display: none; }
 .upload-progress { text-align: left; max-width: 560px; margin: 0 auto; }
 .upload-progress .up-title { font-weight: 600; overflow-wrap: anywhere; }
+.dropzone.results { cursor: default; border-color: var(--warn, #b7791f); background: var(--surface); }
+.upload-results .up-item + .up-item { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+.upload-results .up-file { font-size: 12px; overflow-wrap: anywhere; }
+.upload-results .up-msg { margin: 6px 0 10px; }
+.upload-results .up-actions { gap: 6px; flex-wrap: wrap; }
+.upload-results .up-waiting { margin: 0 0 10px; font-weight: 600; }
 .up-bar { height: 8px; border-radius: 4px; background: var(--surface); margin: 10px 0 8px; overflow: hidden; border: 1px solid var(--border); }
 .up-bar span { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width .3s ease;
   background-image: linear-gradient(90deg, transparent 0, rgba(255,255,255,.35) 50%, transparent 100%); background-size: 200% 100%;

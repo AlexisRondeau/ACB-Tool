@@ -472,7 +472,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         if len(data) > 50 * 1024 * 1024:
             raise HTTPException(413, "File too large (50 MB max)")
         rec = guard(store.stage, name, data, request.headers.get("x-symbol", ""))
-        return {"id": rec["id"], "url": f"/import/{rec['id']}"}
+        return {"id": rec["id"], "url": f"/import/{rec['id']}", "filename": rec["filename"], **rec["outcome"]}
 
     @app.post("/api/import/{import_id}/accept")
     async def accept(import_id: str, request: Request):
@@ -482,6 +482,11 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             raise HTTPException(400, "Missing or invalid field: rows")
         rec = guard(store.accept, import_id, rows)
         return {"added": len(rec["added"]), "late_duplicates": rec.get("late_duplicates", 0)}
+
+    @app.post("/api/import/{import_id}/remove")
+    def remove_upload(import_id: str):
+        guard(store.remove_upload, import_id)
+        return {"ok": True}
 
     @app.post("/api/import/{import_id}/discard")
     def discard(import_id: str):

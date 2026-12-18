@@ -118,3 +118,27 @@ def test_settings_shows_rates_and_refreshes_them(tmp_path, bank):
     bank.online = False
     r = c.post("/api/fx/refresh")
     assert r.status_code == 400 and "saved rates are still used" in r.json()["error"]
+
+
+def test_rates_before_2017_are_the_built_in_bank_of_canada_noon_rates(tmp_path):
+    from datetime import date
+    from decimal import Decimal as D
+    import pytest
+    from acb import journal
+    from acb.fx import BankOfCanadaFx, FxError, has_bank_rate, legacy_rates
+    fx = BankOfCanadaFx(tmp_path / "fx.json", offline=True)     # nothing downloaded: the rates are in the app
+    assert fx.rate("USD", date(2007, 5, 1)) == D("1.1089") and fx.rate("USD", date(2016, 12, 30)) == D("1.3427")
+    assert fx.rate("USD", date(2015, 3, 1)) == fx.rate("USD", date(2015, 2, 27))    # Sunday: Friday's rate
+    assert fx.rate_date("USD", date(2015, 3, 1)) == date(2015, 2, 27)
+    assert fx.rate("USD", date(2017, 1, 2)) == D("1.3427")      # holiday before the daily series starts
+    assert not fx.is_provisional("USD", date(2015, 3, 2)) and fx.rate("EUR", date(2010, 6, 1)) > 1
+    assert {"USD", "EUR", "GBP", "JPY", "CHF", "AUD", "HKD"} <= set(legacy_rates())
+    assert len(legacy_rates()["USD"]) > 2400                     # every business day, May 2007 to Dec 2016
+    with pytest.raises(FxError, match="start on May 1, 2007"):
+        fx.rate("USD", date(2006, 5, 1))
+    with pytest.raises(FxError, match="INR/CAD rate"):
+        fx.rate("INR", date(2010, 6, 1))
+    assert has_bank_rate("USD", date(2010, 1, 1)) and not has_bank_rate("USD", date(2006, 1, 1))
+    typed = journal.row_to_txn({"date": "2010-06-01", "kind": "BUY", "symbol": "X", "qty": "1", "price": "1",
+                                "currency": "USD", "source": "t"})
+    assert journal.problems(typed) == []
