@@ -16,6 +16,8 @@ date and the full number of shares bought (parse_year_end), and the RSU units di
   (match_year_end); its purchases are then complete, so later summaries don't rebuild them again;
 - the RSU units are only compared with the vests in the app (no date or market value per vest in it).
 
+A trade confirmation of a sale ("You sold N at P") gives the exact price and fees of a sale: it completes the sale
+from the summary, or adds it if it isn't there (parse_sale_confirmation).
 An "RSU distribution confirmation" PDF (one per vest) gives the distribution date, the shares distributed, the
 shares netted to cover the tax and the fair market value: one VEST of the net shares (parse_rsu_confirmation).
 """
@@ -232,6 +234,49 @@ def parse_rsu_confirmation(text: str, filename: str = "") -> tuple[list[Txn], li
         txns.append(Txn(date=day, kind=Kind.VEST, symbol=sym, qty=net * f, price=fmv / f, currency="USD",
                         account="Fidelity Stock Plan", lot=f"{grant}@{day.isoformat()}" if grant else "",
                         source=f"{RSU_PREFIX}{key}", note=note))
+    return txns, warnings
+
+
+SALE_CONF = "Fidelity trade confirmation"
+SALE_PREFIX = "fidelity:sale:"
+_SOLD = re.compile(r"YOU SOLD ([\d,]+(?:\.\d+)?) AT ([\d,]+\.\d+)")
+_SALE_DATE = re.compile(r"Sale Date: ?([A-Z]{3}/\d{2}/\d{4})")
+_NET = re.compile(r"-\$([\d,]+\.\d{2})")
+
+
+def detect_sale_confirmation(text: str) -> bool:
+    flat = " ".join(text.split())
+    return "FIDELITY STOCK PLAN SERVICES" in flat and bool(_SOLD.search(flat)) and bool(_SALE_DATE.search(flat))
+
+
+def parse_sale_confirmation(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
+    """One SELL per "You sold N at P": sale date, shares, price per share and the fees (sale proceeds minus the net
+    cash proceeds), which the custom transaction summary doesn't give."""
+    flat = " ".join(text.split())
+    starts = [m.start() for m in _SOLD.finditer(flat)] + [len(flat)]
+    txns, warnings = [], []
+    for a, b in zip(starts, starts[1:]):
+        block = flat[a:b]
+        sold, sym, day = _SOLD.search(block), _RSU_SYMBOL.search(block), _SALE_DATE.search(block)
+        if not (sym and day):
+            warnings.append(f"{filename}: a sale couldn't be read in full (symbol or sale date missing): add it by hand "
+                            "from the confirmation.")
+            continue
+        qty, price = _m(sold.group(1)), _m(sold.group(2))
+        d = datetime.strptime(day.group(1).title(), "%b/%d/%Y").date()
+        gross = (qty * price).quantize(Decimal("0.01"))
+        net = _m(m.group(1)) if (m := _NET.search(block)) else None
+        fees = gross - net if net is not None and Decimal(0) <= gross - net < gross else Decimal(0)
+        if net is None:
+            warnings.append(f"{filename}: the net proceeds of the sale of {d} weren't found, so its fees are left at 0: "
+                            "check them against the confirmation.")
+        f = splits.factor(sym.group(1), d)
+        note = f"{SALE_CONF}: sold {qty.normalize():f} at US${price.normalize():f}, fees US${fees:,.2f}"
+        if f != 1:
+            note += f" | split-adjusted x{f.normalize():f}"
+        key = hashlib.sha1(f"{sym.group(1)}|{d}|{qty}|{price}|{fees}|{a}".encode()).hexdigest()[:12]
+        txns.append(Txn(date=d, kind=Kind.SELL, symbol=sym.group(1), qty=qty * f, price=price / f, fees=fees,
+                        currency="USD", account="Fidelity Stock Plan", source=f"{SALE_PREFIX}{key}", note=note))
     return txns, warnings
 
 

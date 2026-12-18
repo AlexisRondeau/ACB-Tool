@@ -62,3 +62,11 @@ def test_rsu_confirmation_through_the_browser_reader(tmp_path):
         assert fidelity.detect_rsu_confirmation(text)
         (t,), _ = fidelity.parse_rsu_confirmation(text, "conf.pdf")
         assert (t.date, t.qty, t.price) == (date(2024, 6, 14), D(120), D(50))
+
+
+def test_sale_confirmation_through_the_browser_reader(tmp_path):
+    from test_fidelity import _sale_conf
+    for text in _both(_pdf(tmp_path / "sale.pdf", [[c] for c in _sale_conf().split("\n") if c])):
+        assert fidelity.detect_sale_confirmation(text)
+        (t,), _ = fidelity.parse_sale_confirmation(text, "sale.pdf")
+        assert (t.date, t.qty, t.price, t.fees) == (date(2024, 8, 13), D(30), D("150.2"), D("0.10"))

@@ -61,12 +61,13 @@ FORMAT_LABELS = {
     "etrade-trade-confirmation": "E*TRADE trade confirmation", "etrade-merger-statement": "E*TRADE statement",
     "td-statement": "TD Direct Investing statement", "fidelity-netbenefits": "Fidelity custom transaction summary",
     "fidelity-year-end": "Fidelity year-end report",
-    "fidelity-rsu-confirmation": "Fidelity RSU distribution confirmation"}
+    "fidelity-rsu-confirmation": "Fidelity RSU distribution confirmation",
+    "fidelity-trade-confirmation": "Fidelity trade confirmation"}
 SUPPORTED = {
     ".csv": "CSV files the app reads: Schwab brokerage and Equity Awards transaction history, and AdjustedCostBase.ca "
             "exports.",
     ".xlsx": "Excel files the app reads: E*TRADE Benefit History and Gains & Losses (the expanded downloads).",
-    ".pdf": "PDFs the app reads: Fidelity custom transaction summary, year-end report and RSU distribution confirmations, "
+    ".pdf": "PDFs the app reads: Fidelity custom transaction summary, year-end report and trade confirmations, "
             "E*TRADE release and trade "
             "confirmations and the VMware merger statement, TD Direct Investing statements.",
 }
@@ -397,6 +398,26 @@ class Store:
                 elif td.detect(text):
                     fmt = "td-statement"
                     txns, warnings = td.parse_text(text, _safe_name(filename))
+                elif fidelity.detect_sale_confirmation(text):
+                    fmt = "fidelity-trade-confirmation"
+                    txns, warnings = fidelity.parse_sale_confirmation(text, _safe_name(filename))
+                    matched = etrade.match_confirmations(txns, existing, prefix=fidelity.SALE_PREFIX,
+                                                         account="Fidelity Stock Plan")
+                    for x, confs in matched:
+                        qty = sum((c.qty for c in confs), Decimal(0))
+                        fees = sum((c.fees for c in confs), Decimal(0))
+                        price = (sum((c.qty * c.price for c in confs), Decimal(0)) / qty).quantize(Decimal("0.000001"))
+                        if (x.fees, x.price) != (fees, price):
+                            updates.append((x.source, {"price": str(price), "fees": str(fees),
+                                                       "note": (x.note + " | " if x.note else "") + "price and fees "
+                                                       "from the trade confirmation"},
+                                            f"price and fees from trade confirmation {_safe_name(filename)}"))
+                        proof.append(x.source)
+                    done = {id(c) for _, confs in matched for c in confs}
+                    txns = [t for t in txns if id(t) not in done]
+                    if matched:
+                        warnings.append(f"{len(matched)} sale(s) already imported from the Fidelity summary got their "
+                                        "exact price and fees from this confirmation, which is linked to them as proof.")
                 elif fidelity.detect_rsu_confirmation(text):
                     fmt = "fidelity-rsu-confirmation"
                     txns, warnings = fidelity.parse_rsu_confirmation(text, _safe_name(filename))
@@ -414,6 +435,11 @@ class Store:
                 elif fidelity.detect(text):
                     fmt = "fidelity-netbenefits"
                     txns, warnings = fidelity.parse_text(text, _safe_name(filename))
+                    confirmed = {id(t) for t in etrade.covered_by_confirmations(txns, existing, fidelity.SALE_PREFIX)}
+                    if confirmed:
+                        txns = [t for t in txns if id(t) not in confirmed]
+                        warnings.append(f"{len(confirmed)} sale(s) skipped: already imported from Fidelity trade "
+                                        "confirmations (same day, stock and shares).")
                     done = {id(t) for t in fidelity.covered_by_year_end(txns, existing)}
                     if done:
                         txns = [t for t in txns if id(t) not in done]
