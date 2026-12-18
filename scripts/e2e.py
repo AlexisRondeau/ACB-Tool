@@ -142,6 +142,9 @@ def browser_edition(p) -> None:
         pg.check("#qs-brokers input[value=schwab]")
         pg.click("#qs-brokers button")
         pg.wait_for_selector("text=1 of 7 done", timeout=30_000)
+        check(not pg.is_visible("text=Schwab: two CSV files") and pg.is_visible(".qs-howto summary >> text=0 of 2 files"),
+              "quick start: broker steps start closed, with the files left")
+        pg.click(".qs-howto summary")
         check(pg.is_visible("text=Schwab: two CSV files") and pg.locator("#dropzone").count() == 1,
               "quick start: choosing a broker shows its download steps and a drop zone")
         pg.set_input_files("#fileinput", str(FIXTURE))

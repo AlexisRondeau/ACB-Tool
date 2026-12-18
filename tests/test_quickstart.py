@@ -170,3 +170,14 @@ def test_browser_edition_suggests_the_passphrase_lock_as_an_optional_step(tmp_pa
     on = TestClient(app, headers={"x-acb-lock": "on"})
     html = on.get("/start").text
     assert "Your data in this browser is encrypted" in html and left(html) == before - 1
+
+
+def test_broker_procedures_start_closed(client):
+    import re
+    c, _ = client
+    c.post("/api/quickstart", json={"brokers": ["schwab", "questrade"]})
+    start = c.get("/start").text
+    assert '<details class="howto qs-howto">' in start and "qs-howto\" open" not in start
+    assert re.search(r"0 of\s+2 files imported", start) and re.search(r"0 of\s+1 file imported", start)
+    assert '<details class="card howto" id="howto">' in c.get("/import").text          # closed
+    assert '<details class="card howto" id="howto" open>' in c.get("/import?broker=etrade").text   # a link to a broker

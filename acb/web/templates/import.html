@@ -30,14 +30,14 @@
   </table><div class="muted" style="font-size:12px; margin-top:4px">If one account starts much later than the other, export
   its older history too.</div></div>{% endif %}
 </div>
-<div class="card howto" id="howto">
-  <b>How to get your files</b>
+<details class="card howto" id="howto"{% if open_howto %} open{% endif %}>
+  <summary><b>How to get your files</b> <span class="muted">· download steps for each broker</span></summary>
   <p class="muted" style="margin:4px 0 0">Get everything <b>from your first vest or purchase to today</b>, from every account
     that ever held the shares. Overlapping files are fine: duplicates are skipped.</p>
   <div class="tabs" role="tablist" data-tabs="broker">{% for key, b in choices.items() %}
     <button type="button" role="tab" class="tab" data-tab="{{ key }}" aria-selected="{{ 'true' if key == tab else 'false' }}">{{ b.short }}</button>{% endfor %}</div>
   {% for key in choices %}<div role="tabpanel" data-panel="{{ key }}"{% if key != tab %} hidden{% endif %}>{{ howto(key) }}</div>{% endfor %}
-</div>
+</details>
 </div>
 
 <h2>Prefer typing it in?</h2>

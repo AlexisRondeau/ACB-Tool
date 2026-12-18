@@ -303,6 +303,8 @@ dialog.pass-dialog { width: min(480px, 96vw); }
 .qs-choice:has(input:checked) { border-color: var(--info); background: var(--info-bg); }
 .qs-howto { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
 .qs-howto summary { cursor: pointer; }
+.qs-howto .qs-open { float: right; font-size: 12px; } .qs-howto[open] .qs-open { display: none; }
+#howto > summary { cursor: pointer; }
 .qs-cta { display: flex; align-items: center; gap: 14px; margin-top: 16px; color: inherit; text-decoration: none;
           border-color: var(--info); background: var(--info-bg); }
 .qs-cta:hover { text-decoration: none; }
