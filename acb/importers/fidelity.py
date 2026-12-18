@@ -9,6 +9,12 @@ gain and the stock source (SP = ESPP, RS = RSU...). From it we take:
   otherwise the user enters it.
 RSU lots are not added: the vests come from the equity plan export (e.g. Schwab Equity Awards).
 Dividends and US withholding in the summary are reported as totals only (mostly cash-fund pennies).
+
+The "Year-end investment report" PDF lists each ESPP purchase of the year with the market value on the purchase
+date and the full number of shares bought (parse_year_end), and the RSU units distributed per grant:
+- it fills the market value of ESPP purchases rebuilt from sale lots, and adds the shares not sold yet
+  (match_year_end); its purchases are then complete, so later summaries don't rebuild them again;
+- the RSU units are only compared with the vests in the app (no date or market value per vest in it).
 """
 from __future__ import annotations
 
@@ -19,6 +25,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from ..models import Kind, Txn
+from . import splits
 
 D = r"[A-Z][a-z]{2}-\d{2}-\d{4}"
 MONEY = r"\$([\d,]+\.\d{2})"
@@ -39,6 +46,142 @@ def borrowed_fmv(t: Txn) -> date | None:
 
 def detect(text: str) -> bool:
     return "Fidelity" in text and "Custom transaction summary" in text and "Stock sales" in text
+
+
+# ---------------------------------------------------------------- year-end investment report
+YEAR_END = "Fidelity year-end report"            # in the note of every ESPP row it completed
+YE_PREFIX = "fidelity:ye:"
+_MON = r"[A-Z][a-z]+ \d{1,2}, \d{4}"
+_PERIOD = re.compile(rf"YEAR-END INVESTMENT REPORT ({_MON}) - ({_MON})")
+_US = r"(\d{2}/\d{2}/\d{4})"
+_PURCHASE = re.compile(rf"{_US} ?- ?{_US} (.+?) {_US} \$([\d,]+\.\d+) \$([\d,]+\.\d+) ([\d,]+\.\d+)")
+_HOLDING = re.compile(r"([A-Z][A-Z0-9&.,'/ -]+?) \(([A-Z][A-Z.]{0,6})\)")
+_UNITS_TOTAL = re.compile(r"Total ([\d,]+\.\d+) ([\d,]+\.\d+) ([\d,]+\.\d+)")
+
+
+def detect_year_end(text: str) -> bool:
+    flat = " ".join(text.split())
+    return bool(_PERIOD.search(flat)) and "Stock Plan" in flat and ("Fidelity" in flat or "netbenefits" in flat)
+
+
+def _us(s: str) -> date:
+    return datetime.strptime(s, "%m/%d/%Y").date()
+
+
+def _ticker(company: str, holdings: list[tuple[str, str]]) -> str:
+    """Ticker of a plan's company ("BROADCOM INC") from the holdings table ("BROADCOM INC COM (AVGO)")."""
+    for name, sym in holdings:
+        if name.strip().upper().startswith(company.strip().upper()):
+            return sym
+    stocks = {sym for _, sym in holdings if not sym.endswith("XX")}     # FDRXX etc.: the cash fund
+    return stocks.pop() if len(stocks) == 1 else "?"
+
+
+def parse_year_end(text: str, filename: str = "") -> tuple[list[Txn], list[str], list[dict]]:
+    """ESPP purchases of the year (market value and all shares bought), warnings, and the RSU units distributed
+    per company: [{"company", "symbol", "year", "units"}]. Quantities and prices are put on today's split basis."""
+    flat = " ".join(text.split())
+    period = _PERIOD.search(flat)
+    end = datetime.strptime(period.group(2), "%B %d, %Y").date() if period else date.today()
+    holdings = _HOLDING.findall(flat)
+    txns, warnings, rsu = [], [], []
+    for m in re.finditer(r"Employee Stock Purchase Summary", flat):
+        heads = list(re.finditer(r"Employee Stock Purchase - (.+?) ESPP", flat[:m.start()]))
+        company = heads[-1].group(1) if heads else ""
+        stop = flat.find("Total for all Offering Periods", m.end())
+        for p in _PURCHASE.finditer(flat[m.end():stop if stop > 0 else None]):
+            _start, _end, desc, bought, paid, fmv, qty = p.groups()
+            sym = _ticker(company, holdings)
+            d, paid, fmv, qty = _us(bought), _m(paid), _m(fmv), _m(qty)
+            f = splits.factor(sym, end)                # the report shows the share basis of its own date
+            key = hashlib.sha1(f"ye|{sym}|{d}|{qty}|{fmv}".encode()).hexdigest()[:12]
+            note = (f"ESPP purchase, {YEAR_END} {end.year}: {qty.normalize():f} sh bought, paid "
+                    f"US${paid.normalize():f}/sh, market value US${fmv.normalize():f}/sh on the purchase date")
+            if f != 1:
+                note += f" (split-adjusted x{f.normalize():f})"
+            txns.append(Txn(date=d, kind=Kind.ESPP, symbol=sym, qty=qty * f, price=fmv / f, amount=(qty * paid).quantize(Decimal("0.01")),
+                            currency="USD", account="Fidelity Stock Plan", source=f"{YE_PREFIX}{key}:0", note=note))
+            if sym == "?":
+                warnings.append(f"No ticker found for {company or 'the ESPP'}: enter the Symbol of the purchase on {d}.")
+    for m in re.finditer(r"Unit Distributions and Deferrals", flat):
+        heads = list(re.finditer(r"Restricted Stock Units - (.+?) RSU", flat[:m.start()]))
+        company = heads[-1].group(1) if heads else ""
+        tot = _UNITS_TOTAL.search(flat, m.end())
+        if tot and _m(tot.group(2)):
+            rsu.append({"company": company, "symbol": _ticker(company, holdings), "year": end.year,
+                        "units": _m(tot.group(2))})
+    if not txns:
+        warnings.append(f"{filename}: no ESPP purchase in this year-end report, so nothing to add from it.")
+    return txns, warnings, rsu
+
+
+def _completed(t: Txn) -> bool:
+    return t.source.startswith(YE_PREFIX) or YEAR_END in (t.note or "")
+
+
+def match_year_end(found: list[Txn], existing: list[Txn]) -> tuple[list[tuple[str, dict, str]], list[Txn], list[str],
+                                                                       list[str]]:
+    """How the report's ESPP purchases meet the transactions already there.
+    Returns (updates to existing rows, rows still to add, sources of rows it confirms, notes for the review)."""
+    updates, add, proof, notes = [], [], [], []
+    for t in found:
+        rows = [x for x in existing if x.kind == Kind.ESPP and x.symbol == t.symbol and x.date == t.date]
+        mine = f"{YEAR_END}: {t.qty.normalize():f} sh bought, market value US${t.price.normalize():f}/sh"
+        if any(_completed(x) for x in rows):
+            proof += [x.source for x in rows]
+            notes.append(f"ESPP purchase of {t.date}: already complete in your transactions.")
+            continue
+        have = sum((x.qty for x in rows), Decimal(0))
+        for x in rows:                                  # rebuilt from the shares sold: right market value now
+            note = BORROWED.sub("", x.note or "").replace(ESPP_FMV_NOTE, "").strip().rstrip(";:").strip()
+            updates.append((x.source, {"price": str(t.price), "note": note.rstrip("; ") + f" | {mine}"},
+                            "market value from the Fidelity year-end report"))
+            proof.append(x.source)
+        if rows and have >= t.qty:
+            notes.append(f"ESPP purchase of {t.date}: market value US${t.price.normalize():f}/sh filled in on the "
+                         f"{have.normalize():f} share(s) already there."
+                         + (f" Fidelity says {t.qty.normalize():f} were bought: check for a duplicate." if have > t.qty
+                            else ""))
+            continue
+        if rows:
+            rest = t.qty - have
+            paid = t.amount / t.qty
+            notes.append(f"ESPP purchase of {t.date}: market value filled in on the {have.normalize():f} share(s) "
+                         f"rebuilt from your sales, and the other {rest.normalize():f} of the {t.qty.normalize():f} "
+                         "bought are added below.")
+            t.note = t.note + f" | the {rest.normalize():f} share(s) not in your sales (the other " \
+                              f"{have.normalize():f} are on the row(s) rebuilt from them)"
+            t.qty, t.amount = rest, (rest * paid).quantize(Decimal("0.01"))
+        add.append(t)
+    return updates, add, proof, notes
+
+
+def covered_by_year_end(txns: list[Txn], existing: list[Txn]) -> list[Txn]:
+    """ESPP purchases a custom summary rebuilds from sale lots that a year-end report already completed."""
+    done = {(x.symbol, x.date) for x in existing if x.kind == Kind.ESPP and _completed(x)}
+    return [t for t in txns if t.kind == Kind.ESPP and (t.symbol, t.date) in done]
+
+
+def rsu_check(rsu: list[dict], existing: list[Txn]) -> list[str]:
+    """Compare the RSU units Fidelity distributed with the vests in the app (the report has no date per vest)."""
+    out = []
+    for r in rsu:
+        vests = [t for t in existing if t.kind == Kind.VEST and t.symbol == r["symbol"] and t.date.year == r["year"]]
+        by_acct: dict[str, Decimal] = defaultdict(Decimal)
+        for t in vests:
+            by_acct[t.account or "entered by hand"] += t.qty
+        have = sum(by_acct.values(), Decimal(0))
+        where = "; ".join(f"{q.normalize():f} from {a}" for a, q in sorted(by_acct.items()))
+        split = [w for w, _ in splits.KNOWN.get(r["symbol"], []) if w.year == r["year"]]
+        out.append(f"RSU check for {r['year']}: Fidelity distributed {r['units'].normalize():f} {r['company']} RSU "
+                   f"units (including those withheld for tax). Your transactions have {have.normalize():f} "
+                   f"{r['symbol']} shares from RSU vests that year" + (f" ({where})" if where else "") + ". "
+                   + ("If Fidelity's number is higher, vests are missing: add each one from its vest confirmation "
+                      "(date, shares, market value per share). Vests at another broker add to the app's number, and "
+                      "vests recorded without the shares withheld for tax lower it."
+                      + (f" Fidelity's {r['year']} figures may mix shares from before and after the "
+                         f"{splits.KNOWN[r['symbol']][0][1].normalize():f}-for-1 split of {split[0]}." if split else "")))
+    return out
 
 
 def _d(s: str) -> date:
@@ -115,6 +258,7 @@ def fill_espp_fmv(txns: list[Txn], existing: list[Txn], days: int = 4) -> list[s
             t.price = v.price
             t.note = t.note.replace(ESPP_FMV_NOTE, f"FMV US${v.price} taken from the RSU vest of {v.date}: {CHECK_FMV}")
         else:
-            notes.append(f"ESPP purchase of {t.qty.normalize():f} {t.symbol} on {t.date}: enter the fair market "
-                         "value per share on the purchase date in Price (it's on your purchase confirmation).")
+            notes.append(f"ESPP purchase of {t.qty.normalize():f} {t.symbol} on {t.date}: import the Fidelity "
+                         f"year-end report of {t.date.year}, which fills in the market value per share on the purchase "
+                         "date (and adds the shares not sold yet), or enter it in Price from your purchase confirmation.")
     return notes

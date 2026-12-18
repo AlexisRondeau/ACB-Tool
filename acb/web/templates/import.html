@@ -10,7 +10,7 @@
 <div id="dropzone" class="dropzone">
   <div style="font-size:16px"><b>Drop files here</b> or click to choose</div>
   <div class="muted" style="margin-top:6px">
-    CSV: Schwab brokerage · Schwab Equity Awards · AdjustedCostBase.ca &nbsp;·&nbsp; Excel: E*TRADE Benefit History, Gains &amp; Losses &nbsp;·&nbsp; PDF: Fidelity NetBenefits transaction summary · E*TRADE statement with the VMware merger · TD Direct Investing monthly statement · other text-based statements
+    CSV: Schwab brokerage · Schwab Equity Awards · AdjustedCostBase.ca &nbsp;·&nbsp; Excel: E*TRADE Benefit History, Gains &amp; Losses &nbsp;·&nbsp; PDF: Fidelity NetBenefits transaction summary and year-end report · E*TRADE statement with the VMware merger · TD Direct Investing monthly statement · other text-based statements
     &nbsp;·&nbsp; Images: stored as supporting documents (OCR not enabled)</div>
   <input type="file" id="fileinput" multiple hidden accept=".csv,.xlsx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic">
 </div>
@@ -51,7 +51,7 @@
     <td>{{ i.created[:16].replace("T", " ") }}</td>
     <td><a href="/documents/{{ i.doc }}" target="_blank">{{ i.filename }}</a></td>
     <td>{{ i.format }}</td>
-    <td>{% if i.status == "staged" %}<a class="btn small primary" href="/import/{{ i.id }}">Review</a>
+    <td>{% if i.status == "staged" %}<a class="btn small primary" href="/import/{{ i.id }}?from=import">Review</a>
         {% elif i.status == "accepted" %}<span class="pill ok">Accepted</span>{% else %}<span class="pill gray">{{ i.status }}</span>{% endif %}</td>
     <td class="n">{{ i.proposed }}</td><td class="n">{{ i.added|length }}</td>
     <td style="font-size:12px">{{ i.note if i.note is defined else ((i.warnings or [""])[0]|truncate(100)) }}</td></tr>

@@ -64,7 +64,7 @@ def test_espp_fmv_comes_from_a_nearby_vest_or_is_asked_for():
     assert espp.price == D("167.69") and "RSU vest of 2024-09-16" in espp.note
     txns, _ = fidelity.parse_text(LINES)
     notes = fidelity.fill_espp_fmv(txns, [])
-    assert notes and "enter the fair market value" in notes[0]
+    assert notes and "import the Fidelity year-end report of 2024" in notes[0]
 
 
 def test_borrowed_espp_value_is_flagged_until_confirmed_or_changed(tmp_path):
@@ -90,3 +90,74 @@ def test_borrowed_espp_value_is_flagged_until_confirmed_or_changed(tmp_path):
     # a price changed by hand isn't the borrowed one any more
     espp.price = D("170.01")
     assert fidelity.borrowed_fmv(espp) is None
+
+
+# ---------------------------------------------------------------- year-end investment report (made-up numbers)
+def _year_end(year=2024, shares="56.000", paid="$100.00000", fmv="$160.000", bought="09/13/2024", cells=False):
+    rows = [
+        f"{year} YEAR-END INVESTMENT REPORT", f"January 1, {year} - December 31, {year}", "TEST PARTICIPANT",
+        "Online www.netbenefits.com", "Stock Plan Services", "Holdings", "FIDELITY GOVERNMENT CASH RESERVES (FDRXX)",
+        "214.870 $1.0000 $214.87", "BROADCOM INC COM (AVGO)", "100.000 $200.0000 $20,000.00",
+        "Stock Plans", "Employee Stock Purchase - BROADCOM INC ESPP", "Employee Stock Purchase Contribution Summary",
+        "Employee Stock Purchase Summary", "Offering Period Description Purchase Date Purchase Price",
+        f"03/15/{year}-09/14/{year}", "Employee Purchase", bought, paid, fmv, shares, "$3,360.00", "$1.00",
+        "Total for all Offering Periods", shares,
+        "Restricted Stock Units - BROADCOM INC RSU", "Unit Distributions and Deferrals",
+        "Grant Date Grant ID Units Distributed", f"12/15/{year - 1}", "TESTGRANT1", "0.00", "300.00", "0.00",
+        "Total", "0.00", "300.00", "0.00"]
+    return "\n".join(rows) if cells else " ".join(rows)
+
+
+def test_year_end_report_gives_espp_market_value_and_all_shares_bought():
+    for cells in (False, True):
+        text = _year_end(cells=cells)
+        assert fidelity.detect_year_end(text) and not fidelity.detect(text)
+        txns, warnings, rsu = fidelity.parse_year_end(text, "ye.pdf")
+        assert [(t.kind, t.date, t.symbol, t.qty, t.price, t.amount) for t in txns] == [
+            (Kind.ESPP, date(2024, 9, 13), "AVGO", D(56), D(160), D("5600.00"))]
+        assert txns[0].source.startswith(fidelity.YE_PREFIX) and fidelity.YEAR_END in txns[0].note and not warnings
+        assert rsu == [{"company": "BROADCOM INC", "symbol": "AVGO", "year": 2024, "units": D(300)}]
+
+
+def test_year_end_report_before_a_split_is_put_on_todays_basis():
+    txns, _, _ = fidelity.parse_year_end(_year_end(2023, "5.600", "$1,000.00000", "$1,600.000", "09/14/2023"))
+    t = txns[0]
+    assert (t.qty, t.price, t.amount) == (D(56), D(160), D("5600.00")) and "split-adjusted x10" in t.note
+
+
+def test_year_end_fills_rebuilt_espp_adds_unsold_shares_and_later_summaries_dont_rebuild(tmp_path, monkeypatch):
+    from acb.web import store as store_mod
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+
+    def stage(text, name):
+        monkeypatch.setattr(store_mod.pdf_text, "extract_text", lambda path: text)
+        rec = st.stage(name, b"%PDF-1.4 " + name.encode(), "")
+        st.accept(rec["id"], [r["row"] for r in rec["rows"] if r["include"]])
+        return rec
+    stage(LINES, "summary-2025.pdf")                           # 25 of the ESPP shares were sold in 2025
+    rec = stage(_year_end(), "year-end-2024.pdf")
+    assert rec["format"] == "fidelity-year-end"
+    espp = sorted((t for t in st.txns() if t.kind == Kind.ESPP), key=lambda t: t.qty)
+    assert [(t.qty, t.price) for t in espp] == [(D(25), D(160)), (D(31), D(160))]    # 56 bought, all at FMV
+    assert all(fidelity.YEAR_END in t.note and fidelity.ESPP_FMV_NOTE not in t.note for t in espp)
+    assert any("RSU check for 2024: Fidelity distributed 300" in w for w in rec["warnings"])
+    assert {d["name"] for d in st.documents_for(espp[0].source)} >= {"year-end-2024.pdf"}
+    again = stage(_year_end(), "year-end-2024-copy.pdf")      # the same report again: nothing more
+    assert not [r for r in again["rows"] if r["status"] == "new"]
+    later = LINES.replace("Apr-09-2025", "Feb-03-2026").replace("25.0000\n$2,500.00\n$4,000.00", "31.0000\n$3,100.00\n$4,960.00")
+    rec = stage(later, "summary-2026.pdf")                    # the other 31 sold in 2026: the sale only
+    assert sum(t.qty for t in st.txns() if t.kind == Kind.ESPP) == 56
+    assert any("already complete from your Fidelity year-end report" in w for w in rec["warnings"])
+    assert any(t.kind == Kind.SELL and t.date == date(2026, 2, 3) for t in st.txns())
+
+
+def test_year_end_first_then_summary_does_not_rebuild_the_purchase(tmp_path, monkeypatch):
+    from acb.web import store as store_mod
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+    for text, name in ((_year_end(), "ye.pdf"), (LINES, "summary.pdf")):
+        monkeypatch.setattr(store_mod.pdf_text, "extract_text", lambda path, text=text: text)
+        rec = st.stage(name, b"%PDF-1.4 " + name.encode(), "")
+        st.accept(rec["id"], [r["row"] for r in rec["rows"] if r["include"]])
+    assert [(t.qty, t.price) for t in st.txns() if t.kind == Kind.ESPP] == [(D(56), D(160))]

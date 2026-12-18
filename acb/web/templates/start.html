@@ -60,7 +60,7 @@
 {% call step(3, S.review) %}
 {% if qs.pending %}
 <p style="margin-top:0">These files were read and are waiting for you: check the rows, then press <b>Add ticked rows</b>.</p>
-<ul>{% for i in qs.pending %}<li><a href="/import/{{ i.id }}">{{ i.filename }}</a> <span class="muted">· {{ i.proposed }} row(s) proposed</span></li>{% endfor %}</ul>
+<ul>{% for i in qs.pending %}<li><a href="/import/{{ i.id }}?from=start">{{ i.filename }}</a> <span class="muted">· {{ i.proposed }} row(s) proposed</span></li>{% endfor %}</ul>
 {% elif S.review.done %}<p class="muted" style="margin:0">Nothing waiting for review.</p>
 {% else %}<p class="muted" style="margin:0">After you import a file, it waits here for you to check its rows.</p>{% endif %}
 {% endcall %}
