@@ -476,6 +476,11 @@ function initQuickstart() {
       for (const p of $$("[data-panel]", box)) p.hidden = p.dataset.panel !== b.dataset.tab;
     });
   }
+  for (const b of $$("[data-qs-skip]")) b.addEventListener("click", async () => {
+    const skip = b.dataset.qsSkip === "1";
+    await api("POST", "/api/quickstart", { skip_check: skip });
+    await reloadPage(); toast(skip ? "Step skipped: you can undo it at any time." : "Skip undone.");
+  });
   const f = $("#qs-brokers"); if (!f) return;
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();

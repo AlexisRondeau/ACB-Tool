@@ -46,6 +46,17 @@ def save_brokers(store, brokers: list[str]) -> list[str]:
     return after
 
 
+def skip_check(store, on: bool, symbols: list[str]) -> None:
+    """Skip (or un-skip) step 4 for the securities held now. A security that appears later asks again."""
+    data = load(store)
+    if on:
+        data["check_skipped"] = {"on": date.today().isoformat(), "symbols": sorted(symbols)}
+    else:
+        data.pop("check_skipped", None)
+    store._write_json("quickstart.json", data)
+    store.log("quickstart.skip", step="check", skipped=on, symbols=sorted(symbols) if on else [])
+
+
 def record_check(store, symbol: str, shares: Decimal) -> None:
     """The broker's share count matched the app's: remember it, so the step stays ticked until the count changes."""
     data = load(store)
@@ -115,11 +126,13 @@ def status(store, snap) -> dict:
 
     held = sorted(s for s, r in snap.results.items() if r.shares)
     checks = data.get("checks", {})
+    skipped = data.get("check_skipped") or {}
+    skipped_syms = set(skipped.get("symbols", []))
     check_rows = []
     for s in held:
         c = checks.get(s)
         ok = bool(c) and Decimal(c["shares"]) == snap.results[s].shares
-        check_rows.append({"symbol": s, "shares": snap.results[s].shares, "ok": ok,
+        check_rows.append({"symbol": s, "shares": snap.results[s].shares, "ok": ok, "skipped": not ok and s in skipped_syms,
                            "stale": bool(c) and not ok, "on": c["on"] if c else None})
 
     plans = store.drip()
@@ -136,7 +149,11 @@ def status(store, snap) -> dict:
         {"key": "review", "title": "Review and accept what was read",
          "done": not pending and (bool(accepted) or has_txns)},
         {"key": "check", "title": "Check your share count against your broker",
-         "done": has_txns and all(r["ok"] for r in check_rows)},
+         "done": has_txns and all(r["ok"] or r["skipped"] for r in check_rows),
+         "skipped": has_txns and any(r["skipped"] for r in check_rows)
+                    and all(r["ok"] or r["skipped"] for r in check_rows),
+         "skipped_on": skipped.get("on"), "skippable": has_txns and bool(held),
+         "asks_again": bool(skipped_syms) and any(not r["ok"] and not r["skipped"] for r in check_rows)},
         {"key": "drip", "title": "Say whether dividends are reinvested (DRIP)",
          "done": has_txns and all(r["set"] for r in drip_rows)},
         {"key": "backup", "title": "Download a backup", "done": has_txns and backup_ok},

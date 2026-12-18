@@ -250,6 +250,10 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/quickstart")
     async def save_quickstart(request: Request):
         b = await body(request)
+        if "skip_check" in b:
+            snap = services.snapshot(store, fx)
+            quickstart.skip_check(store, bool(b["skip_check"]), [s for s, r in snap.results.items() if r.shares])
+            return {"ok": True}
         brokers = b.get("brokers")
         if not isinstance(brokers, list) or not all(x in quickstart.BROKERS for x in brokers):
             raise HTTPException(400, "Unknown broker")
