@@ -25,7 +25,7 @@ from pathlib import Path
 from .. import drip as drip_plan
 from .. import journal
 from ..importers import PARSERS, acbca, schwab
-from ..importers import etrade, fidelity, pdf_text, td
+from ..importers import etrade, fidelity, pdf_text, questrade, td
 from ..models import Kind, Txn
 
 DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": "0.5331",
@@ -62,11 +62,12 @@ FORMAT_LABELS = {
     "td-statement": "TD Direct Investing statement", "fidelity-netbenefits": "Fidelity custom transaction summary",
     "fidelity-year-end": "Fidelity year-end report",
     "fidelity-rsu-confirmation": "Fidelity RSU distribution confirmation",
-    "fidelity-trade-confirmation": "Fidelity trade confirmation"}
+    "fidelity-trade-confirmation": "Fidelity trade confirmation", "questrade-activities": "Questrade account activities"}
 SUPPORTED = {
     ".csv": "CSV files the app reads: Schwab brokerage and Equity Awards transaction history, and AdjustedCostBase.ca "
             "exports.",
-    ".xlsx": "Excel files the app reads: E*TRADE Benefit History and Gains & Losses (the expanded downloads).",
+    ".xlsx": "Excel files the app reads: E*TRADE Benefit History and Gains & Losses (the expanded downloads), "
+             "Questrade account activities.",
     ".pdf": "PDFs the app reads: Fidelity custom transaction summary, year-end report and trade confirmations, "
             "E*TRADE release and trade "
             "confirmations and the VMware merger statement, TD Direct Investing statements.",
@@ -130,7 +131,7 @@ def upload_outcome(fmt: str | None, ext: str, has_rows: bool, unreadable: str, w
                            + (" (for example, no activity in the dates it covers)." if not why else f". {why}")}
     return {"kind": "unrecognised", "title": "This kind of file can't be imported",
             "message": SUPPORTED.get(ext, "The app reads CSV, Excel (.xlsx) and PDF files from Schwab, E*TRADE, "
-                                          "Fidelity and TD, and AdjustedCostBase.ca exports.")}
+                                          "Fidelity, Questrade and TD, and AdjustedCostBase.ca exports.")}
 
 
 def _now() -> str:
@@ -347,6 +348,9 @@ class Store:
                 else:
                     warnings.append("Unrecognized CSV layout. Supported: Schwab brokerage, Schwab Equity Awards, "
                                     "AdjustedCostBase.ca. Use manual entry with the file open beside it.")
+            elif ext == ".xlsx" and questrade.detect_xlsx(path):
+                fmt = "questrade-activities"
+                txns, warnings = questrade.parse_xlsx(path)
             elif ext == ".xlsx":
                 fmt = etrade.detect_xlsx(path)
                 if fmt:
@@ -373,7 +377,7 @@ class Store:
                 else:
                     fmt = "other"
                     warnings.append("Unrecognized spreadsheet. Supported: E*TRADE Benefit History and Gains & Losses "
-                                    "(expanded downloads).")
+                                    "(expanded downloads), Questrade account activities.")
             elif ext == ".pdf":
                 fmt = "pdf-text"
                 text = pdf_text.extract_text(path)

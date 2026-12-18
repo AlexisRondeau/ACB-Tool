@@ -60,6 +60,18 @@
   <p class="muted">Already tracked VMware on AdjustedCostBase.ca? Its export (one security or the whole portfolio)
     can be imported instead of the E*TRADE files. E*TRADE now labels old VMware rows "AVGO": the app imports rows
     before the merger as VMware.</p>
+{% elif key == "questrade" %}
+  <h3>Questrade: one Excel file</h3>
+  <ol>
+    <li>Log in at questrade.com → <b>Reports</b> → <b>Account activity</b> (in some versions: your account →
+      <b>Activity</b>).</li>
+    <li>Pick your non-registered account (or all accounts) and the widest date range, starting before your first
+      purchase.</li>
+    <li><b>Export to Excel</b>. You get <code>Questrade_Activities_for_…xlsx</code>: buys, sells and dividends.</li>
+  </ol>
+  <p class="muted">TFSA, RRSP, FHSA and other registered accounts are skipped: there's no ACB or capital gain to track
+    there. Questrade shows US dividends after the 15% US tax: the app rebuilds the gross and the tax withheld, for
+    your foreign tax credit. Compare them with your Questrade T5.</p>
 {% else %}
   <h3>Other brokers, by hand, or from a known ACB</h3>
   <ul>
