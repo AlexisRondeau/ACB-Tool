@@ -33,12 +33,17 @@ NOT_TICKERS = {"USD", "CAD", "INC", "LTD", "CORP", "THE", "AND", "FOR", "TAX", "
                "PDF", "PAGE", "TOTAL", "NET", "FEE", "FEES", "SEC", "ID"}
 
 
+def browser_text(path: Path) -> str:
+    """Text as the browser edition reads it (pure-Python pypdf, the version bundled by scripts/build_web.py)."""
+    from pypdf import PdfReader
+    return "\n".join((page.extract_text() or "") for page in PdfReader(str(path)).pages)
+
+
 def extract_text(path: Path) -> str:
     try:
         import pymupdf
     except ImportError:                           # browser edition: pure-Python reader
-        from pypdf import PdfReader
-        return "\n".join((page.extract_text() or "") for page in PdfReader(str(path)).pages)
+        return browser_text(path)
     with pymupdf.open(path) as doc:
         return "\n".join(page.get_text() for page in doc)
 
