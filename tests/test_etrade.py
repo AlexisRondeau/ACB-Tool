@@ -116,6 +116,31 @@ def test_health_check_flags_vmware_left_after_the_merger(tmp_path):
     assert "10 share(s) left after the Broadcom merger" in c.get("/").text
 
 
+
+def test_vmware_share_check_shows_the_gap_and_likely_causes(tmp_path):
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    add = lambda **r: c.post("/api/txns", json={"row": dict(currency="USD", **r)})
+    add(date="2022-03-01", kind="VEST", symbol="VMW", qty="50", price="120", account="E*TRADE Stock Plan")
+    add(date="2022-03-02", kind="VEST", symbol="VMW", qty="50", price="120")             # the same vest typed again
+    add(date="2021-06-01", kind="BUY", symbol="VMW", qty="100", price="110", account="E*TRADE Stock Plan")
+    c.post("/api/vmware-merger", json={"cash_shares": "75", "stock_shares": "75", "avgo_fmv": "979.50"})
+    home = c.get("/").text
+    assert "50 share(s) left after the Broadcom merger" in home and "/vmware#share-check" in home
+    page = c.get("/vmware").text
+    assert 'id="share-check"' in page and "Maybe counted twice: vest of 50 shares on 2022-03-01" in page
+    assert "Entered by hand" in page and "A VMware sale before the merger may be missing" in page
+    assert "VMware shares held at another broker" in page
+
+
+def test_vmware_share_check_says_all_shares_are_accounted_for(tmp_path):
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    c.post("/api/txns", json={"row": {"date": "2021-06-01", "kind": "BUY", "symbol": "VMW", "qty": "150",
+                                      "price": "110", "currency": "USD"}})
+    c.post("/api/vmware-merger", json={"cash_shares": "75", "stock_shares": "75", "avgo_fmv": "979.50"})
+    page = c.get("/vmware").text
+    assert "All 150 VMware shares you held just before the merger were paid in cash or exchanged" in page
+    assert "left after the Broadcom merger" not in c.get("/").text
+
 RELEASE = """Release Summary Account Number 99999999 Tax Payment Method Withhold Shares Company Name (Symbol)
 VMWARE INC. (VMW) Award Number G1 Award Date 11-01-2021 Award Type RSU Plan V702 Release Date 03-01-2023
 Shares Released 20.0000 Market Value Per Share $150.250000 Award Price Per Share $0.000000 Release Details

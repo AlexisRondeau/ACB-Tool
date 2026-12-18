@@ -357,9 +357,12 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
         merged = any(t.symbol == "VMW" and t.kind == Kind.SELL and t.date == date(2023, 11, 22) for t in snap.txns)
         if merged:
             add("warn", f"VMware: {vmw.shares.normalize():f} share(s) left after the Broadcom merger",
-                "Every VMware share was paid in cash or exchanged on Nov 22, 2023, so a VMware sale before that is "
-                "missing. Import the E*TRADE Gains & Losses file of each year you sold VMware shares.",
-                [{"label": "Import files", "href": "/import", "primary": True},
+                "Every VMware share was paid in cash or exchanged on Nov 22, 2023, so the app has more VMware shares "
+                "than the merger paid out. Usual causes: a VMware sale before the merger is missing (a year of E*TRADE "
+                "Gains & Losses not imported), a vest or purchase counted twice (two files, or an opening balance plus "
+                "the history it covers), VMware rows dated after the merger, or shares held at another broker. The "
+                "share check on the VMware page shows which.",
+                [{"label": "Open the share check", "href": "/vmware#share-check", "primary": True},
                  {"label": "View VMware rows", "href": "/transactions?view=rows&symbol=VMW"}])
         else:
             add("warn", f"VMware: {vmw.shares.normalize():f} share(s) still held after the Broadcom merger",
@@ -428,6 +431,65 @@ def borrowed_espp(txns: list[Txn]) -> list[tuple[Txn, date]]:
 def borrowed_detail(items: list[tuple[Txn, date]]) -> str:
     return ", ".join(f"{t.date} {t.symbol} (value of the {v} vest)" for t, v in items[:5]) + (
         f" and {len(items) - 5} more" if len(items) > 5 else "") + "."
+
+
+def vmware_check(snap: Snapshot) -> dict | None:
+    """Do the VMware shares add up at the merger? Shares held just before it, shares the merger paid out (cash or
+    Broadcom), the difference, where the shares came from per account, and the usual causes of a gap."""
+    vmw = [t for t in snap.txns if t.symbol == "VMW"]
+    if not vmw:
+        return None
+    close = etrade.MERGER_CLOSE
+    res = snap.results.get("VMW")
+    merger = [t for t in vmw if t.kind == Kind.SELL and t.date == close]
+    ids = {id(t) for t in merger}
+    held = Decimal(0)
+    for x in (res.ledger if res else []):
+        if id(x.txn) in ids:
+            break
+        held = x.shares_after
+    covered = sum((t.qty for t in merger), Decimal(0))
+    adds = (Kind.OPENING, Kind.BUY, Kind.VEST, Kind.ESPP, Kind.DRIP)
+    accounts: dict[str, dict] = {}
+    for t in vmw:
+        if t.date > close or id(t) in ids or t.kind not in adds + (Kind.SELL,):
+            continue
+        a = accounts.setdefault(t.account or "Entered by hand", {"added": Decimal(0), "sold": Decimal(0), "rows": 0})
+        a["added" if t.kind in adds else "sold"] += t.qty
+        a["rows"] += 1
+    causes = []
+    acq = sorted((t for t in vmw if t.kind in adds[1:] and t.date <= close), key=lambda t: t.date)
+    dups = [(a, b) for i, a in enumerate(acq) for b in acq[i + 1:]
+            if a.qty == b.qty and abs((b.date - a.date).days) <= 3 and a.source != b.source]
+    what = {Kind.VEST: "vest", Kind.ESPP: "ESPP purchase", Kind.BUY: "purchase", Kind.DRIP: "reinvested dividend"}
+    for a, b in dups[:5]:
+        causes.append({"kind": "duplicate", "text": f"Maybe counted twice: {what[a.kind]} of {a.qty.normalize():f} shares on "
+                       f"{a.date} ({a.account or 'entered by hand'}) and {what[b.kind]} of {b.qty.normalize():f} on {b.date} "
+                       f"({b.account or 'entered by hand'}).", "edit": b.source})
+    for o in (t for t in vmw if t.kind == Kind.OPENING):
+        earlier = [t for t in acq if t.date < o.date]
+        if earlier:
+            n = sum((t.qty for t in earlier), Decimal(0))
+            causes.append({"kind": "opening", "text": f"Opening balance of {o.qty.normalize():f} shares on {o.date}, plus "
+                           f"{n.normalize():f} shares from {len(earlier)} vest(s) or purchase(s) dated before it: the "
+                           "opening balance already includes those, so they count twice.", "edit": o.source})
+    late = [t for t in vmw if t.date > close]
+    if late:
+        causes.append({"kind": "after", "text": f"{len(late)} VMware row(s) dated after the merger (from {late[0].date}): "
+                       "after Nov 22, 2023 these shares are Broadcom (AVGO). Change their symbol or delete them.",
+                       "edit": late[0].source})
+    gap = held - covered if merger else held
+    if merger and gap > 0:
+        causes.append({"kind": "sale", "text": "A VMware sale before the merger may be missing: import the E*TRADE Gains "
+                       "& Losses file of each year you sold VMware shares (the steps above list the years already in)."})
+        causes.append({"kind": "elsewhere", "text": "VMware shares held at another broker (moved out of E*TRADE) aren't in "
+                       "the E*TRADE merger statement: their merger must be added by hand on the Transactions page "
+                       "(a VMware sale on Nov 22, 2023 and the Broadcom shares received)."})
+    elif merger and gap < 0:
+        causes.append({"kind": "missing", "text": f"The merger paid out {(-gap).normalize():f} more shares than the app "
+                       "had: a vest, ESPP purchase or transfer in is missing (Benefit History, or an opening balance)."})
+    return {"held": held, "covered": covered, "merged": bool(merger), "gap": gap,
+            "left": res.shares if res else Decimal(0), "accounts": accounts, "causes": causes}
 
 
 def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = None) -> list[dict]:

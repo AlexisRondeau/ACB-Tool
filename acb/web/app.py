@@ -565,7 +565,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         sources = {t.source for t in snap.txns}
         dividends = [dict(d, held=held_on(ledger, d["record"]), added=etrade.special_dividend_source(d) in sources)
                      for d in etrade.SPECIAL_DIVIDENDS]
-        return page(request, "vmware.html", snap=snap, held=held, done=done, close=etrade.MERGER_CLOSE, no_value=no_value, p=progress,
+        return page(request, "vmware.html", snap=snap, held=held, check=services.vmware_check(snap), done=done, close=etrade.MERGER_CLOSE, no_value=no_value, p=progress,
                     dividends=dividends, has_history=bool(ledger),
                     fmv=etrade.AVGO_FMV_AT_CLOSE, ratio=etrade.STOCK_RATIO, cash_ps=etrade.CASH_PER_SHARE)
 
