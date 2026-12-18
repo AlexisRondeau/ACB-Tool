@@ -133,7 +133,8 @@ def test_year_end_fills_rebuilt_espp_adds_unsold_shares_and_later_summaries_dont
     def stage(text, name):
         monkeypatch.setattr(store_mod.pdf_text, "extract_text", lambda path: text)
         rec = st.stage(name, b"%PDF-1.4 " + name.encode(), "")
-        st.accept(rec["id"], [r["row"] for r in rec["rows"] if r["include"]])
+        if rec["status"] == "staged":
+            st.accept(rec["id"], [r["row"] for r in rec["rows"] if r["include"]])
         return rec
     stage(LINES, "summary-2025.pdf")                           # 25 of the ESPP shares were sold in 2025
     rec = stage(_year_end(), "year-end-2024.pdf")
@@ -145,6 +146,7 @@ def test_year_end_fills_rebuilt_espp_adds_unsold_shares_and_later_summaries_dont
     assert {d["name"] for d in st.documents_for(espp[0].source)} >= {"year-end-2024.pdf"}
     again = stage(_year_end(), "year-end-2024-copy.pdf")      # the same report again: nothing more
     assert not [r for r in again["rows"] if r["status"] == "new"]
+    assert again["outcome"]["kind"] == "completed" and "already complete" in again["outcome"]["message"]
     later = LINES.replace("Apr-09-2025", "Feb-03-2026").replace("25.0000\n$2,500.00\n$4,000.00", "31.0000\n$3,100.00\n$4,960.00")
     rec = stage(later, "summary-2026.pdf")                    # the other 31 sold in 2026: the sale only
     assert sum(t.qty for t in st.txns() if t.kind == Kind.ESPP) == 56
@@ -264,7 +266,8 @@ def _stage(st, monkeypatch, text, name):
     from acb.web import store as store_mod
     monkeypatch.setattr(store_mod.pdf_text, "extract_text", lambda path: text)
     rec = st.stage(name, b"%PDF-1.4 " + name.encode(), "")
-    st.accept(rec["id"], [r["row"] for r in rec["rows"] if r["include"]])
+    if rec["status"] == "staged":                                  # "completed" files are applied at upload
+        st.accept(rec["id"], [r["row"] for r in rec["rows"] if r["include"]])
     return rec
 
 
@@ -341,3 +344,17 @@ def test_year_end_vests_are_not_added_twice_and_empty_report_says_nothing_to_add
     rec = Store(tmp_path / "empty").stage("ye-2023.pdf", b"%PDF-1.4 ye-2023", "")      # nothing to accept
     assert rec["outcome"]["kind"] == "read" and rec["outcome"]["title"] == "Year-end report read: nothing to add"
     assert rec["outcome"]["message"].startswith("No ESPP purchase") and "distributed 11" in rec["outcome"]["message"]
+
+
+def test_sale_confirmation_that_only_completes_a_sale_says_so_in_the_upload_box(tmp_path, monkeypatch):
+    from acb.web.store import Store
+    st = Store(tmp_path / "a")
+    _stage(st, monkeypatch, LINES, "summary.pdf")
+    rec = _stage(st, monkeypatch, _sale_conf() + _sale_conf("20", "149.8000", "0.05"), "confs.pdf")
+    out = rec["outcome"]
+    assert out["kind"] == "completed" and rec["status"] == "accepted"
+    assert out["title"] in ("Sale completed", "2 sales completed")
+    assert "filled in" in out["message"] and "fees US$" in out["message"]
+    import pytest
+    with pytest.raises(ValueError):
+        st.accept(rec["id"], [])
