@@ -86,7 +86,8 @@ function uploadResults(problems, waiting, newer = null) {
     p.append(w);
   }
   for (const j of problems) {
-    const it = document.createElement("div"); it.className = "up-item" + (j.kind === "read" ? " up-read" : "");
+    const ok = j.kind === "read" || j.kind === "completed";
+    const it = document.createElement("div"); it.className = "up-item" + (ok ? " up-read" : "");
     it.innerHTML = '<div class="up-title"></div><div class="up-file muted"></div><p class="up-msg"></p><div class="row up-actions">' +
       '<button type="button" class="small" data-act="hand"></button><button type="button" class="small" data-act="remove">Remove it</button>' +
       '<button type="button" class="small primary" data-act="keep">Keep as a document</button></div>';
@@ -102,8 +103,12 @@ function uploadResults(problems, waiting, newer = null) {
       await api("POST", `/api/import/${j.id}/remove`); toast(`${j.filename} removed`); changed = true; it.remove(); finish();
     });
     $("[data-act=keep]", it).addEventListener("click", () => {
-      toast(`${j.filename} kept under Documents`); changed = true; it.remove(); finish();
+      if (j.kind !== "completed") toast(`${j.filename} kept under Documents`);
+      changed = true; it.remove(); finish();
     });
+    if (j.kind === "completed") {             // already applied: nothing to add by hand, nothing to undo here
+      $("[data-act=hand]", it).remove(); $("[data-act=remove]", it).remove(); $("[data-act=keep]", it).textContent = "OK";
+    }
     p.append(it);
   }
   dz.append(p);

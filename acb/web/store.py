@@ -73,6 +73,34 @@ SUPPORTED = {
 }
 
 
+def completed_message(updates: list[tuple[str, dict, str]], proof: list[str], existing: list[Txn]) -> dict:
+    """What a file that only completes transactions already there did, one line per transaction."""
+    by = {x.source: x for x in existing}
+    changed: dict[str, dict] = {}
+    for src, ch, _ in updates:
+        changed.setdefault(src, {}).update(ch)
+    what = {Kind.SELL: "sale", Kind.BUY: "purchase", Kind.VEST: "RSU vest", Kind.ESPP: "ESPP purchase"}
+    lines, kinds = [], set()
+    for src in dict.fromkeys([u[0] for u in updates] + list(proof)):
+        x = by.get(src)
+        if x is None:
+            continue
+        kinds.add(x.kind)
+        c, bits = changed.get(src, {}), []
+        if "price" in c:
+            label = "market value" if x.kind in (Kind.VEST, Kind.ESPP) else "price"
+            bits.append(f"{label} US${Decimal(c['price']).normalize():f}")
+        if "fees" in c:
+            bits.append(f"fees US${Decimal(c['fees']):,.2f}")
+        day = f"{x.date.strftime('%b')} {x.date.day}, {x.date.year}"
+        lines.append(f"{what.get(x.kind, x.kind.value.lower()).capitalize()} of {x.qty.normalize():f} {x.symbol} on {day}: "
+                     + (", ".join(bits) + " filled in." if bits else "already complete."))
+    noun = (what.get(next(iter(kinds)), "transaction") if len(kinds) == 1 else "transaction")
+    title = (f"{noun.capitalize()} completed" if len(lines) == 1 else f"{len(lines)} {noun}s completed")
+    return {"title": title, "message": " ".join(lines) + " Nothing new to add: this file is linked to "
+            + ("it" if len(lines) == 1 else "them") + " as proof."}
+
+
 def upload_outcome(fmt: str | None, ext: str, has_rows: bool, unreadable: str, warnings: list[str]) -> dict:
     """What the upload box says about a file: kind = rows (open the review) | unrecognised | empty | unreadable |
     image, with a plain title and message for the others."""
@@ -497,9 +525,14 @@ class Store:
                 r["why"] = explain[t.source]
             if t.source in vested and r["status"] in ("new", "possible_duplicate"):
                 r.update(status="already_imported", why=vested[t.source], include=False)
-        outcome = upload_outcome(fmt, ext, bool(rows or updates or proof), unreadable, warnings)
+        to_review = [r for r in rows if r["status"] != "already_imported"]
+        if (updates or proof) and not to_review:   # the file only completes rows already there: nothing to review
+            outcome = {"kind": "completed", **completed_message(updates, proof, existing)}
+        else:
+            outcome = upload_outcome(fmt, ext, bool(rows or updates or proof), unreadable, warnings)
+        status = {"rows": "staged", "completed": "accepted"}.get(outcome["kind"], "stored")
         rec = {"id": uuid.uuid4().hex[:10], "filename": _safe_name(filename), "doc": doc_hash, "format": fmt,
-               "created": _now(), "status": "staged" if outcome["kind"] == "rows" else "stored",
+               "created": _now(), "status": status,
                "warnings": warnings, "text": text[:200000], "rows": rows, "added": [], "skipped": 0,
                "outcome": outcome}
         self._write_json(f"staging/{rec['id']}.json", rec)
