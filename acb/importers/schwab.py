@@ -90,9 +90,10 @@ def parse_brokerage(path: Path) -> tuple[list[Txn], list[str]]:
                 txns.append(Txn(kind=Kind.BUY, qty=qty, price=price, fees=fees, **common))
             elif a == "reinvest shares":
                 txns.append(Txn(kind=Kind.DRIP, qty=qty, price=price, fees=fees, **common))
-            elif "dividend" in a or a in ("qual div reinvest", "non-qualified div", "reinvest dividend"):
+            elif "dividend" in a or re.search(r"\bdiv\b", a):   # Qualified Dividend, Pr Yr Cash Div, Special Qual Div...
                 txns.append(Txn(kind=Kind.DIVIDEND, amount=amount, dividend_type="foreign", **common))
-            elif a.startswith("nra tax") or a == "foreign tax paid":
+            elif "nra tax" in a or a == "foreign tax paid":                 # NRA Tax Adj, Pr Yr NRA Tax
+
                 txns.append(Txn(kind=Kind.WITHHOLDING, amount=-amount, **common))
             elif a == "stock plan activity":
                 txns.append(Txn(kind=Kind.TRANSFER, qty=qty,

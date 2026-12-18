@@ -65,3 +65,28 @@ def test_espp_fmv_comes_from_a_nearby_vest_or_is_asked_for():
     txns, _ = fidelity.parse_text(LINES)
     notes = fidelity.fill_espp_fmv(txns, [])
     assert notes and "enter the fair market value" in notes[0]
+
+
+def test_borrowed_espp_value_is_flagged_until_confirmed_or_changed(tmp_path):
+    from fastapi.testclient import TestClient
+    from acb import journal
+    from acb.fx import FixedFx
+    from acb.web.app import create_app
+    from acb.web.store import Store
+    txns, _ = fidelity.parse_text(LINES)
+    vest = Txn(date=date(2024, 9, 16), kind=Kind.VEST, symbol="AVGO", qty=D("10"), price=D("167.69"), source="v1")
+    fidelity.fill_espp_fmv(txns, [vest])
+    espp = [t for t in txns if t.kind == Kind.ESPP][0]
+    assert fidelity.borrowed_fmv(espp) == date(2024, 9, 16)
+    store = Store(tmp_path / "data")
+    journal.write(store.journal_path, [vest, espp])
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    page = c.get("/").text
+    assert "ESPP purchase(s) use the market value of a nearby RSU vest" in page and "The values are right" in page
+    assert "use the market value of a nearby RSU vest" in c.get(f"/years/{espp.date.year}").text
+    assert c.post("/api/espp-values/confirm").json()["updated"] == 1
+    assert "nearby RSU vest" not in c.get("/").text
+    assert fidelity.CONFIRMED_FMV in Store(tmp_path / "data").get(espp.source).note
+    # a price changed by hand isn't the borrowed one any more
+    espp.price = D("170.01")
+    assert fidelity.borrowed_fmv(espp) is None

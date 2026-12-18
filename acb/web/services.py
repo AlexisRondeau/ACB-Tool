@@ -10,7 +10,7 @@ from decimal import Decimal
 from .. import drip as drip_plan
 from ..engine import Options, SecurityResult, compute, fx_date, link_sell_to_cover
 from ..fx import BankOfCanadaFx, FxError
-from ..importers import etrade, splits
+from ..importers import etrade, fidelity, splits
 from ..income import summarize as income_summary
 from ..models import Kind, Txn
 from .store import Store
@@ -38,8 +38,8 @@ def snapshot(store: Store, fx: BankOfCanadaFx) -> Snapshot:
         dates = [t.date for t in txns if t.currency == cur and t.fx is None]
         try:
             fx.prefetch(cur, min(dates), max(dates) + timedelta(days=5))   # settlement dates come later
-        except FxError as e:
-            errors.append(str(e))
+        except FxError:
+            pass    # offline: the saved rates still work, and a rate that's really missing stops `compute` below
     opt = Options(superficial_loss=bool(s["superficial_loss"]), designate_47_3=bool(s["designate_47_3"]),
                   fx_settlement=bool(s["fx_settlement"]))
     try:
@@ -218,18 +218,21 @@ def issue_counts(items: list[dict]) -> dict:
 
 
 _DATA_FILES = ("journal.csv", "imports.json", "quickstart.json", "drip.json", "meta.json", "settings.toml",
-               "locks.json", "years.json", "deleted.json", "documents.json")
+               "locks.json", "years.json", "deleted.json", "documents.json",
+               "fx_cache.json")     # saved only when new rates arrive: a rate error or estimate clears with it
 
 
-def issue_badge(store: Store, snap_fn) -> dict:
+def issue_badge(store: Store, snap_fn, items: list[dict] | None = None) -> dict:
     """Dashboard issue counts, remembered until a data file changes (or the day does: some checks depend on today),
-    so pages other than the dashboard don't recompute the health check for the badge."""
-    stamp = (store._stamp(*_DATA_FILES), date.today())
-    cached = getattr(store, "_issue_cache", None)
-    if cached and cached[0] == stamp:
-        return cached[1]
-    counts = issue_counts(health(store, snap_fn()))
-    store._issue_cache = (stamp, counts)
+    so pages other than the dashboard don't recompute the health check for the badge. items: the dashboard's own
+    health check, remembered as is."""
+    if items is None:
+        cached = getattr(store, "_issue_cache", None)
+        if cached and cached[0] == (store._stamp(*_DATA_FILES), date.today()):
+            return cached[1]
+        items = health(store, snap_fn())
+    counts = issue_counts(items)
+    store._issue_cache = ((store._stamp(*_DATA_FILES), date.today()), counts)   # after any rates it downloaded
     return counts
 
 
@@ -348,6 +351,16 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
             [{"label": "Turn it on", "post": "/api/settings/designate-47-3", "primary": True},
              {"label": "Keep it off", "post": "/api/settings/hide-47-3-hint"},
              {"label": "Settings", "href": "/settings"}])
+    borrowed = borrowed_espp(snap.txns)
+    if borrowed:
+        add("warn", f"{len(borrowed)} ESPP purchase(s) use the market value of a nearby RSU vest",
+            borrowed_detail(borrowed) + " The Fidelity summary doesn't give the market value on the purchase date, "
+            "so the vest's was used. These shares cost their market value on the purchase date: compare with your "
+            "ESPP purchase confirmation and fix any that differ.",
+            [{"label": "Fix this transaction", "edit": borrowed[0][0].source, "primary": True},
+             {"label": "The values are right", "post": "/api/espp-values/confirm",
+              "confirm": f"Mark the market value of these {len(borrowed)} ESPP purchase(s) as checked?"},
+             {"label": "View ESPP purchases", "href": "/transactions?view=rows&kind=ESPP"}])
     if snap.provisional:
         add("warn", f"{len(snap.provisional)} transaction(s) use an estimated exchange rate",
             provisional_detail(snap.provisional), [{"label": "View transactions", "href": "/transactions?view=rows"}])
@@ -356,6 +369,16 @@ def health(store: Store, snap: Snapshot) -> list[dict]:
         add("warn", f"{len(pend)} import(s) waiting for review", ", ".join(p["filename"] for p in pend),
             [{"label": "Review imports", "href": "/import"}])
     return out
+
+
+def borrowed_espp(txns: list[Txn]) -> list[tuple[Txn, date]]:
+    """ESPP purchases still using the market value of a nearby RSU vest (Fidelity summary), with the vest date."""
+    return [(t, v) for t in txns if t.kind == Kind.ESPP and (v := fidelity.borrowed_fmv(t))]
+
+
+def borrowed_detail(items: list[tuple[Txn, date]]) -> str:
+    return ", ".join(f"{t.date} {t.symbol} (value of the {v} vest)" for t, v in items[:5]) + (
+        f" and {len(items) - 5} more" if len(items) > 5 else "") + "."
 
 
 def checklist(store: Store, snap: Snapshot, year: int) -> list[dict]:
@@ -407,6 +430,11 @@ def checklist(store: Store, snap: Snapshot, year: int) -> list[dict]:
             "from the export, which cites both sections and lists each sale."
             + (f" {len(same_day)} of them had another trade the same day as the vest or sale: check its time "
                "against your broker's confirmation." if same_day else ""), f"/years/{year}#sales")
+    borrowed = [(t, v) for t, v in borrowed_espp(snap.txns) if t.date.year == year]
+    if borrowed:
+        add("warn", f"{len(borrowed)} ESPP purchase(s) use the market value of a nearby RSU vest",
+            borrowed_detail(borrowed) + " Compare with your ESPP purchase confirmation (Dashboard: confirm or fix).",
+            "/transactions?year=%d&kind=ESPP&view=rows" % year)
     denied = [(s, d) for s, d in disp if d.denied_loss]
     if denied:
         add("info", f"{len(denied)} superficial loss(es) denied this year",
@@ -456,6 +484,23 @@ def latest_rate(fx, currency: str = "USD") -> dict:
         return {"rate": f"{r:.4f}", "date": d.isoformat()}
     except FxError as e:
         return {"rate": "", "date": "", "error": str(e)}
+
+
+def rate_status(fx) -> list[dict]:
+    """Settings: the newest saved Bank of Canada rate per currency, and when rates were last downloaded."""
+    return fx.status() if hasattr(fx, "status") else []
+
+
+def refresh_rates(fx) -> str:
+    """Look for newly published rates now. Returns what happened, in a sentence; raises FxError when offline."""
+    curs = fx.currencies() if hasattr(fx, "currencies") else []
+    if not curs:
+        return "No rates saved yet: they're downloaded when you add transactions in another currency."
+    added = sum(fx.refresh(cur, force=True) for cur in curs)
+    newest = max(s["date"] for s in fx.status())
+    day = f"{newest:%b} {newest.day}, {newest.year}"
+    return (f"{added} new rate{'s' if added != 1 else ''} saved. Newest: {day}." if added
+            else f"Rates are up to date. Newest: {day}.")
 
 
 def expected_next_acquisition(txns: list[Txn], symbol: str, today: date) -> date | None:

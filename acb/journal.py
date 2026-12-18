@@ -67,6 +67,28 @@ def row_to_txn(r: dict) -> Txn:
         source=_text(r, "source"), note=_text(r, "note"))
 
 
+HELD_KINDS = (Kind.OPENING, Kind.BUY, Kind.SELL, Kind.VEST, Kind.ESPP, Kind.DRIP)
+
+
+def problems(t: Txn) -> list[str]:
+    """Values that can't be right (a minus sign or a zero typed by mistake), in plain words. Checked when a
+    transaction is entered or edited by hand; imported rows and rows already saved aren't refused."""
+    out = []
+    if t.kind in HELD_KINDS and t.qty <= 0:
+        out.append("Quantity must be more than 0" + (" (enter the shares sold without a minus sign)."
+                                                       if t.kind == Kind.SELL else "."))
+    if t.kind == Kind.SPLIT and t.qty <= 0:
+        out.append("The split ratio (Quantity) must be more than 0: 10 for a 10-for-1 split, 0.1 for a 1-for-10 "
+                   "consolidation.")
+    if t.price < 0:
+        out.append("Price per share can't be negative.")
+    if t.fees < 0:
+        out.append("Fees can't be negative.")
+    if t.fx is not None and t.fx <= 0:
+        out.append("The exchange rate must be more than 0, or blank to use the Bank of Canada rate.")
+    return out
+
+
 def txn_to_row(t: Txn) -> dict[str, str]:
     return {c: (t.date.isoformat() if c == "date" else _fmt(getattr(t, c))) for c in COLUMNS}
 

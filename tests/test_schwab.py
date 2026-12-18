@@ -5,7 +5,7 @@ from pathlib import Path
 from acb import journal
 from acb.engine import Options, compute, link_sell_to_cover
 from acb.fx import FixedFx
-from acb.importers import parse
+from acb.importers import parse, schwab
 from acb.models import Kind
 
 FIX = Path(__file__).parent / "fixtures"
@@ -91,3 +91,16 @@ def test_brokerage_rows_before_a_known_split_are_restated(tmp_path):
     assert not any(t.kind == Kind.SPLIT for t in txns)
     assert any("converted to the post-split basis" in w for w in warnings)
     assert any("2 row(s) dated before a stock split" in w for w in warnings)
+
+
+def test_dividend_actions_spelled_div_are_income(tmp_path):
+    f = tmp_path / "Individual_XXX123_Transactions_20250101.csv"
+    f.write_text('"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount"\n'
+                 '"01/15/2025","Pr Yr Cash Div","AVGO","BROADCOM INC","","","","$12.00"\n'
+                 '"01/15/2025","Pr Yr NRA Tax","AVGO","BROADCOM INC","","","","-$1.80"\n'
+                 '"03/31/2025","Special Qual Div","AVGO","BROADCOM INC","","","","$5.25"\n'
+                 '"03/31/2025","NRA Tax Adj","AVGO","BROADCOM INC","","","","$0.79"\n')
+    txns, warnings = schwab.parse_brokerage(f)
+    assert [(t.kind, t.amount) for t in txns] == [(Kind.DIVIDEND, D("12.00")), (Kind.WITHHOLDING, D("1.80")),
+                                                  (Kind.DIVIDEND, D("5.25")), (Kind.WITHHOLDING, D("-0.79"))]
+    assert not any("unrecognized" in w for w in warnings)

@@ -26,7 +26,7 @@ from .. import journal
 from ..journal import JournalError
 from ..engine import fx_date, link_sell_to_cover
 from ..fx import BankOfCanadaFx, FxError
-from ..importers import etrade
+from ..importers import etrade, fidelity
 from ..models import Kind, Txn
 from . import events as events_mod
 from .. import version
@@ -55,6 +55,31 @@ def number(value, what: str = "Value") -> Decimal | None:
     if d is None or not d.is_finite():
         raise HTTPException(400, f"{what}: '{value}' isn't a number (e.g. 192 or 979.50).")
     return d
+
+
+def rate_fraction(value, what: str) -> Decimal:
+    """A rate typed as 0.5331, 53.31, "53.31%" or "53,31 %" -> 0.5331. 400 unless it's between 0% and 100%."""
+    text = str(value if value is not None else "").strip()
+    percent = text.endswith("%")
+    text = text.rstrip("%").strip()
+    if "," in text and "." not in text:
+        text = text.replace(",", ".")                         # 53,31: a decimal comma
+    d = number(text, what)
+    if d is None:
+        raise HTTPException(400, f"{what}: enter a rate, e.g. 53.31%.")
+    if percent or d > 1:
+        d = d / 100
+    if not 0 <= d <= 1:
+        raise HTTPException(400, f"{what}: '{value}' isn't between 0% and 100%.")
+    return d.normalize()
+
+
+def pct(v) -> str:
+    """0.5331 -> 53.31%"""
+    try:
+        return f"{(Decimal(str(v)) * 100).normalize():f}%"
+    except ArithmeticError:
+        return str(v)
 
 
 def held_on(ledger, day) -> Decimal:
@@ -115,7 +140,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     if not browser:
         app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
-    tpl.env.filters.update(money=money, qty=qty, cad=cad, summary=summary_html)
+    tpl.env.filters.update(money=money, qty=qty, cad=cad, summary=summary_html, pct=pct)
     static_version = hashlib.sha256(b"".join((HERE / "static" / f).read_bytes()
                                              for f in ("app.js", "app.css"))).hexdigest()[:10]
     tpl.env.globals.update(icon=icons.icon, sparkline=icons.sparkline, EVENT_ICONS=icons.EVENT_ICONS, KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser, STATIC_VERSION=static_version,
@@ -159,7 +184,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                                "status": ystat.get(str(y), {}).get("status", "Not started"),
                                "issues": [i for i in items if i["level"] in ("error", "warn")]})
         return page(request, "dashboard.html", snap=snap, gains=services.gains_by_year(snap),
-                    has_data=bool(snap.txns), health=(h := services.health(store, snap)), issues=services.issue_counts(h),
+                    has_data=bool(snap.txns), health=(h := services.health(store, snap)),
+                    issues=services.issue_badge(store, lambda: snap, items=h),
                     series=script_json(services.series(snap)), year_cards=year_cards,
                     imports=list(reversed(store.imports()))[:8], settings=snap.settings,
                     usd=services.usd_view(snap, fx), this_year=date.today().year, YEAR_STATUSES=YEAR_STATUSES,
@@ -225,7 +251,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                                             + " ".join(t.note for t in e.children)).lower()]
         evs.reverse()
         docs = {src: {d["sha256"]: d for d in ds} for src, ds in store.documents_by_source().items()}
-        return page(request, "events.html", evs=evs, years=all_years,
+        return page(request, "events.html", snap=snap, evs=evs, years=all_years,
                     symbols=sorted({t.symbol for t in snap.txns}), evdocs=docs,
                     f={"year": year, "symbol": symbol, "q": q, "stc": stc, "transfers": transfers, "ev": ev_kind},
                     alldocs=sorted(store.documents().values(), key=lambda d: d["uploaded_at"], reverse=True))
@@ -238,14 +264,14 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         rows = events_mod.compare(snap, events_mod.events(snap), files, symbol) if files else []
         if only:
             rows = [r for r in rows if r.flag in ("shares", "acb")]
-        return page(request, "compare.html", rows=list(reversed(rows)), files=[p.name.split("-", 1)[1] for p in files],
+        return page(request, "compare.html", snap=snap, rows=list(reversed(rows)), files=[p.name.split("-", 1)[1] for p in files],
                     symbol=symbol.upper(), only=only)
 
     @app.get("/start", response_class=HTMLResponse)
     def start_page(request: Request):
         snap = services.snapshot(store, fx)
         qs = quickstart.status(store, snap)
-        return page(request, "start.html", qs=qs, qs_left=qs["total"] - qs["done"], qs_total=qs["total"])
+        return page(request, "start.html", snap=snap, qs=qs, qs_left=qs["total"] - qs["done"], qs_total=qs["total"])
 
     @app.post("/api/quickstart")
     async def save_quickstart(request: Request):
@@ -290,7 +316,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     def year_page(request: Request, year: int):
         snap = services.snapshot(store, fx)
         g = {x["year"]: x for x in services.gains_by_year(snap)}.get(year)
-        return page(request, "year.html", year=year, g=g, items=services.checklist(store, snap, year),
+        return page(request, "year.html", snap=snap, year=year, g=g, items=services.checklist(store, snap, year),
                     disp=services.dispositions(snap, year), inc=services.income(snap, fx, year),
                     ystat=store.years().get(str(year), {"status": "Not started", "notes": ""}),
                     settings=snap.settings, notes=export.method_notes(snap, year))
@@ -307,7 +333,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             raise HTTPException(404)
         if rec["diff"] == 0 and rec["total"]:
             quickstart.record_check(store, rec["symbol"], rec["total"])
-        return page(request, "holdings.html", rec=rec, broker=broker)
+        return page(request, "holdings.html", snap=snap, rec=rec, broker=broker)
 
     @app.get("/ledger/{symbol}", response_class=HTMLResponse)
     def ledger_page(request: Request, symbol: str):
@@ -320,7 +346,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         rows = [(x, fx.rate_date(x.txn.currency, fx_date(x.txn, settle)) if x.txn.currency != "CAD" and x.txn.fx is None else None)
                 for x in reversed(r.ledger)]
         estimated = {t.source for t, _ in services.provisional_rates([x.txn for x in r.ledger], fx, settle)}
-        return page(request, "ledger.html", sym=symbol.upper(), r=r, rows=rows, docs=docs, estimated=estimated)
+        return page(request, "ledger.html", snap=snap, sym=symbol.upper(), r=r, rows=rows, docs=docs, estimated=estimated)
 
     @app.get("/documents", response_class=HTMLResponse)
     def documents_page(request: Request):
@@ -351,7 +377,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                               "history": shown if differs and shown != changes else []})
         symbols = sorted({t.symbol for t in txns})
         return page(request, "settings.html", s=store.settings(), locks=store.locks(), drip_rows=drip_rows,
-                    drip_symbols=symbols, today=date.today().isoformat(), journal_error=journal_error)
+                    drip_symbols=symbols, today=date.today().isoformat(), journal_error=journal_error,
+                    rates=services.rate_status(fx))
 
     # ---------------- files ----------------
     @app.get("/documents/{doc_hash}")
@@ -408,6 +435,14 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             raise HTTPException(400, f"Missing or invalid field: {name}")
         return v
 
+    def check_typed(row: dict, old: Txn | None = None) -> None:
+        """Refuse a typo (negative or zero shares, a split ratio or exchange rate of 0...) in a transaction typed by
+        hand. On an edit, only a problem the edit adds is refused, so an odd imported row can still be fixed."""
+        new = guard(journal.row_to_txn, {**(journal.txn_to_row(old) if old else {}), **row, "source": "check"})
+        found = [p for p in journal.problems(new) if old is None or p not in journal.problems(old)]
+        if found:
+            raise HTTPException(400, " ".join(found))
+
     def guard(fn, *a, **k):
         try:
             return fn(*a, **k)
@@ -444,7 +479,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/txns")
     async def add_txn(request: Request):
         b = await body(request)
-        t = guard(store.add, need(b, "row", dict), b.get("reason", "manual entry"))
+        check_typed(need(b, "row", dict))
+        t = guard(store.add, b["row"], b.get("reason", "manual entry"))
         if b.get("doc"):
             guard(store.link, b["doc"], [t.source])
         return {"source": t.source}
@@ -452,6 +488,9 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.put("/api/txns/{source:path}")
     async def edit_txn(source: str, request: Request):
         b = await body(request)
+        old = store.get(source)
+        if old is not None:
+            check_typed(need(b, "row", dict), old)
         guard(store.update, source, need(b, "row", dict), b.get("reason", ""))
         return {"ok": True}
 
@@ -509,7 +548,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         sources = {t.source for t in snap.txns}
         dividends = [dict(d, held=held_on(ledger, d["record"]), added=etrade.special_dividend_source(d) in sources)
                      for d in etrade.SPECIAL_DIVIDENDS]
-        return page(request, "vmware.html", held=held, done=done, close=etrade.MERGER_CLOSE, no_value=no_value, p=progress,
+        return page(request, "vmware.html", snap=snap, held=held, done=done, close=etrade.MERGER_CLOSE, no_value=no_value, p=progress,
                     dividends=dividends, has_history=bool(ledger),
                     fmv=etrade.AVGO_FMV_AT_CLOSE, ratio=etrade.STOCK_RATIO, cash_ps=etrade.CASH_PER_SHARE)
 
@@ -535,6 +574,14 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                 reason="RSU release value entered on the VMware merger page")
             done += 1
         return {"ok": True, "updated": done}
+
+    @app.post("/api/espp-values/confirm")
+    def confirm_espp_values():
+        """Dashboard: the market values borrowed from nearby RSU vests were checked against the purchase confirmations."""
+        rows = services.borrowed_espp(store.txns())
+        guard(store.update_many, [(t.source, {"note": t.note.replace(fidelity.CHECK_FMV, fidelity.CONFIRMED_FMV)},
+                                   "ESPP market value confirmed from the dashboard") for t, _ in rows])
+        return {"ok": True, "updated": len(rows)}
 
     @app.post("/api/vmware-dividends")
     def vmware_dividends():
@@ -591,6 +638,14 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     def opening_replace(symbol: str):
         return {"ok": True, "added": guard(store.replace_opening, symbol.upper())}
 
+    @app.post("/api/fx/refresh")
+    def fx_refresh():
+        """Settings → Exchange rates → Refresh rates: look for newly published Bank of Canada rates now."""
+        try:
+            return {"ok": True, "message": services.refresh_rates(fx)}
+        except FxError as e:
+            raise HTTPException(400, f"{e} The saved rates are still used.")
+
     @app.get("/api/fx/{currency}")
     def fx_latest(currency: str):
         return services.latest_rate(fx, currency.upper())
@@ -623,11 +678,9 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/settings")
     async def save_settings(request: Request):
         b = await body(request)
-        try:
-            Decimal(str(b.get("marginal_rate", "0.5")))
-            Decimal(str(b.get("inclusion_rate", "0.5")))
-        except ArithmeticError:
-            raise HTTPException(400, "Rates must be numbers like 0.5331")
+        for key, what in (("marginal_rate", "Marginal tax rate"), ("inclusion_rate", "Capital gains inclusion rate")):
+            if key in b:
+                b[key] = f"{rate_fraction(b[key], what):f}"
         store.save_settings(b)
         return {"ok": True}
 

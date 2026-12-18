@@ -83,8 +83,8 @@ def _docs_by_source(store: Store) -> dict[str, list[str]]:
     return {s: [d["name"] for d in ds] for s, ds in store.documents_by_source().items()}
 
 
-def excel(store: Store, fx, year: int) -> bytes:
-    snap = services.snapshot(store, fx)
+def excel(store: Store, fx, year: int, snap=None) -> bytes:
+    snap = snap or services.snapshot(store, fx)
     gby = {g["year"]: g for g in services.gains_by_year(snap)}.get(year)
     inc_lines = services.income(snap, fx, year)
     docs = _docs_by_source(store)
@@ -190,9 +190,9 @@ def excel(store: Store, fx, year: int) -> bytes:
     return buf.getvalue()
 
 
-def summary_html(store: Store, fx, year: int, autoprint: bool = False) -> str:
+def summary_html(store: Store, fx, year: int, autoprint: bool = False, snap=None) -> str:
     """The one-page summary as HTML (converted to PDF by `pdf`, or printed by the browser edition)."""
-    snap = services.snapshot(store, fx)
+    snap = snap or services.snapshot(store, fx)
     g = {x["year"]: x for x in services.gains_by_year(snap)}.get(year)
     disp = services.dispositions(snap, year)
     inc = services.income(snap, fx, year)
@@ -245,9 +245,9 @@ def summary_html(store: Store, fx, year: int, autoprint: bool = False) -> str:
     return doc
 
 
-def pdf(store: Store, fx, year: int) -> bytes:
+def pdf(store: Store, fx, year: int, snap=None) -> bytes:
     from weasyprint import HTML
-    return HTML(string=summary_html(store, fx, year)).write_pdf()
+    return HTML(string=summary_html(store, fx, year, snap=snap)).write_pdf()
 
 
 def package(store: Store, fx, year: int) -> bytes:
@@ -255,11 +255,11 @@ def package(store: Store, fx, year: int) -> bytes:
     year_sources = {t.source for t in snap.txns if t.date.year <= year}
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(f"ACB_{year}.xlsx", excel(store, fx, year))
+        z.writestr(f"ACB_{year}.xlsx", excel(store, fx, year, snap))
         try:
-            z.writestr(f"ACB_{year}_summary.pdf", pdf(store, fx, year))
+            z.writestr(f"ACB_{year}_summary.pdf", pdf(store, fx, year, snap))
         except ImportError:                      # browser edition: no PDF engine, include the printable page
-            z.writestr(f"ACB_{year}_summary.html", summary_html(store, fx, year))
+            z.writestr(f"ACB_{year}_summary.html", summary_html(store, fx, year, snap=snap))
         z.write(store.journal_path, "data/journal.csv")
         if (store.root / "audit.jsonl").exists():
             z.write(store.root / "audit.jsonl", "data/audit.jsonl")
