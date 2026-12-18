@@ -702,6 +702,10 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         except FxError as e:
             raise HTTPException(400, f"{e} Enter the exchange rate yourself.")
 
+    @app.post("/api/fix-duplicates")
+    async def fix_duplicates():
+        return {"ok": True, "fixed": guard(services.fix_duplicates, store)}
+
     @app.post("/api/reset")
     async def reset(request: Request):
         b = await body(request)

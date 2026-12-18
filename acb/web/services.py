@@ -8,6 +8,7 @@ from functools import cached_property
 from datetime import date, timedelta
 from decimal import Decimal
 
+from .. import dedupe
 from .. import drip as drip_plan
 from ..engine import Options, SecurityResult, compute, fx_date, link_sell_to_cover
 from ..fx import FIRST_DAILY_SERIES_DATE, BankOfCanadaFx, FxError
@@ -339,6 +340,13 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
 
     for p in rate_problems(snap):
         add("error", p["title"], p["detail"], p["actions"])
+    dup = duplicates(store.txns())
+    if dup:
+        add("error", f"{len(dup)} transaction(s) counted twice", " ".join(dup)
+            + " Each one adds shares (and cost) or sales that didn't happen, which makes your gains wrong.",
+            [{"label": "Fix: remove the duplicates", "post": "/api/fix-duplicates", "primary": True,
+              "confirm": f"Fix these {len(dup)} duplicate(s)? Each change is kept in the change log."},
+             {"label": "View transactions", "href": "/transactions?view=rows"}])
     for sym, r in snap.results.items():
         if r.missing_shares:
             add("error", f"{sym}: {r.missing_shares.normalize():f} share(s) sold that were never bought",
@@ -465,6 +473,43 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
         add("warn", f"{len(pend)} import(s) waiting for review", ", ".join(p["filename"] for p in pend),
             [{"label": "Review imports", "href": "/import"}])
     return out
+
+
+def _q(x: Decimal) -> str:
+    return f"{x.normalize():f}"
+
+
+def duplicates(txns: list[Txn]) -> list[str]:
+    """One line per real-world event that the journal holds twice: Schwab's copy of a vest from another broker, and
+    Fidelity summary sales that still count shares their trade confirmations count too."""
+    out = [f"{c.symbol} vest of {_q(dedupe.received(c))} shares on {o.date}: in from {dedupe.broker_of(o)} and again "
+           f"from Schwab's copy of the plan history ({c.date})." for c, o in dedupe.copied_vests(txns, txns)]
+    for s, confs in dedupe.summary_overlaps(txns):
+        q = sum((c.qty for c in confs), Decimal(0))
+        out.append(f"{s.symbol} sale on {s.date}: the Fidelity summary's {_q(s.qty)} shares and trade confirmation(s) "
+                   f"for {_q(q)} of them are both counted.")
+    return out
+
+
+def fix_duplicates(store: Store) -> int:
+    """Remove what duplicates() lists: Schwab's copies go, summary sales keep only the shares no confirmation has."""
+    txns = store.txns()
+    n = 0
+    for c, o in dedupe.copied_vests(txns, txns):
+        store.delete(c.source, f"Schwab's copy of a vest that happened at {dedupe.broker_of(o)} ({o.source})")
+        n += 1
+    changes = []
+    for s, confs in dedupe.summary_overlaps(txns):
+        ch = dedupe.remainder(s, confs)
+        if ch is None:
+            store.delete(s.source, "Fidelity summary sale fully covered by trade confirmations of the same day")
+        else:
+            changes.append((s.source, ch, "Part of this summary sale is in trade confirmations of the same day"))
+        n += 1
+    store.update_many(changes)
+    if n:
+        store.log("fix.duplicates", count=n)
+    return n
 
 
 def borrowed_espp(txns: list[Txn]) -> list[tuple[Txn, date]]:

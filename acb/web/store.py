@@ -24,6 +24,7 @@ from pathlib import Path
 
 from .. import drip as drip_plan
 from .. import journal
+from .. import dedupe
 from ..importers import PARSERS, acbca, schwab
 from ..importers import etrade, fidelity, pdf_text, questrade, td
 from ..models import Kind, Txn
@@ -339,12 +340,21 @@ class Store:
         updates: list[tuple[str, dict, str]] = []   # rows already in the journal that this file fills in
         proof: list[str] = []             # rows already in the journal that this file is linked to as proof
         vested: dict[str, str] = {}       # Fidelity vests already in the journal from another source: why skipped
+        replaces: dict[str, str] = {}     # vest added -> Schwab's copy of it in the journal, removed on accept
         unreadable = ""
         try:
             if ext == ".csv":
                 fmt = "adjustedcostbase.ca" if acbca.detect(path) else schwab.detect(path)
                 if fmt:
                     txns, warnings = PARSERS[fmt](path)
+                    if fmt == "schwab-eac":
+                        copies = dedupe.copied_vests(txns, existing)
+                        for c, o in copies:
+                            vested[c.source] = dedupe.copy_why(o)
+                        if copies:
+                            warnings.append(f"{len(copies)} vest(s) in this file are Schwab's copy of your earlier "
+                                            "plan history (they happened at another broker and are already in your "
+                                            "transactions from there): not added again.")
                 else:
                     warnings.append("Unrecognized CSV layout. Supported: Schwab brokerage, Schwab Equity Awards, "
                                     "AdjustedCostBase.ca. Use manual entry with the file open beside it.")
@@ -455,11 +465,31 @@ class Store:
                     if matched:
                         warnings.append(f"{len(matched)} sale(s) already imported from the Fidelity summary got their "
                                         "exact price and fees from this confirmation, which is linked to them as proof.")
+                    used = {x.source for x, _ in matched}
+                    day: dict[tuple, list[Txn]] = {}
+                    for t in txns:
+                        day.setdefault((t.symbol, t.date), []).append(t)
+                    for (sym, d), confs in day.items():   # part of a summary line that holds several orders
+                        s = next((x for x in existing if dedupe.is_summary_sale(x) and x.source not in used
+                                  and x.symbol == sym and x.date == d
+                                  and x.qty > sum((c.qty for c in confs), Decimal(0))), None)
+                        if s is None:
+                            continue
+                        ch = dedupe.remainder(s, confs)
+                        updates.append((s.source, ch, f"{sum((c.qty for c in confs), Decimal(0)).normalize():f} "
+                                        f"shares now from trade confirmation {_safe_name(filename)}"))
+                        proof.append(s.source)
+                        warnings.append(f"The Fidelity summary's sale of {s.qty.normalize():f} shares on {d} holds "
+                                        "several orders: this confirmation is one of them, so the summary row now "
+                                        f"keeps only the other {Decimal(ch['qty']).normalize():f} shares (nothing "
+                                        "counted twice).")
                 elif fidelity.detect_rsu_confirmation(text):
                     fmt = "fidelity-rsu-confirmation"
                     txns, warnings = fidelity.parse_rsu_confirmation(text, _safe_name(filename))
                     have = {x.source for x in existing}
-                    for t in fidelity.already_vested([t for t in txns if t.source not in have], existing):
+                    warnings += self._replace_copies(txns, existing, replaces)
+                    for t in fidelity.already_vested([t for t in txns if t.source not in have | set(replaces)],
+                                                     [x for x in existing if x.source not in replaces.values()]):
                         vested[t.source] = ("This vest is already in your transactions (added by hand or from another "
                                             "export: same date within a few days, same shares), so it isn't added again.")
                 elif fidelity.detect_year_end(text):
@@ -471,7 +501,9 @@ class Store:
                     warnings += notes + fidelity.rsu_check(rsu, existing)
                     vests = fidelity.parse_year_end_vests(text, _safe_name(filename))
                     have = {x.source for x in existing}
-                    for t in fidelity.already_vested([t for t in vests if t.source not in have], existing):
+                    warnings += self._replace_copies(vests, existing, replaces)
+                    for t in fidelity.already_vested([t for t in vests if t.source not in have | set(replaces)],
+                                                     [x for x in existing if x.source not in replaces.values()]):
                         vested[t.source] = ("This vest is already in your transactions (from a confirmation, by hand or "
                                             "another export: same date within a few days, same shares), so it isn't "
                                             "added again.")
@@ -487,6 +519,15 @@ class Store:
                         txns = [t for t in txns if id(t) not in confirmed]
                         warnings.append(f"{len(confirmed)} sale(s) skipped: already imported from Fidelity trade "
                                         "confirmations (same day, stock and shares).")
+                    for t, confs in dedupe.summary_overlaps(txns + [x for x in existing if dedupe.is_confirmation(x)]):
+                        ch = dedupe.remainder(t, confs)
+                        if ch is None:
+                            txns = [x for x in txns if x is not t]
+                            continue
+                        warnings.append(f"Sale of {t.qty.normalize():f} shares on {t.date}: "
+                                        f"{(t.qty - Decimal(ch['qty'])).normalize():f} of them are already in from trade "
+                                        f"confirmations, so this row keeps the other {Decimal(ch['qty']).normalize():f}.")
+                        t.qty, t.price, t.note = Decimal(ch["qty"]), Decimal(ch["price"]), ch["note"]
                     done = {id(t) for t in fidelity.covered_by_year_end(txns, existing)}
                     if done:
                         txns = [t for t in txns if id(t) not in done]
@@ -538,7 +579,7 @@ class Store:
         rec = {"id": uuid.uuid4().hex[:10], "filename": _safe_name(filename), "doc": doc_hash, "format": fmt,
                "created": _now(), "status": status,
                "warnings": warnings, "text": text[:200000], "rows": rows, "added": [], "skipped": 0,
-               "outcome": outcome}
+               "outcome": outcome, "replaces": replaces}
         self._write_json(f"staging/{rec['id']}.json", rec)
         summary = {k: v for k, v in rec.items() if k not in ("rows", "text")}
         summary["proposed"] = len(rows)
@@ -549,6 +590,18 @@ class Store:
 
     def deleted(self) -> list[dict]:
         return self._read_json("deleted.json", [])
+
+    @staticmethod
+    def _replace_copies(vests: list[Txn], existing: list[Txn], replaces: dict[str, str]) -> list[str]:
+        """Vests from the broker where they happened that Schwab's copy of the plan history already put in the
+        journal: they are added, and the copy is removed when they are accepted."""
+        pairs = dedupe.copied_vests(existing, vests)
+        for c, o in pairs:
+            replaces[o.source] = c.source
+        if not pairs:
+            return []
+        return [f"{len(pairs)} vest(s) here were already in your transactions from Schwab's copy of your plan history: "
+                "they're added from this file, where they happened, and Schwab's copy is removed when you accept."]
 
     def classify(self, txns: list[Txn], existing: list[Txn] | None = None) -> list[dict]:
         """Decide, for each proposed row, whether it's already in the journal. Matching is one-to-one:
@@ -679,6 +732,11 @@ class Store:
         self._save(txns)
         if added:
             self.link(rec["doc"], added)
+        gone = {t.source for t in txns}
+        for src in added:
+            copy = rec.get("replaces", {}).get(src)
+            if copy and copy in gone:
+                self.delete(copy, f"Schwab's copy of a vest that happened at another broker: replaced by {rec['filename']}")
         rec.update(status="accepted", added=added, skipped=len(rec["rows"]) - len(added), accepted_at=_now(),
                    late_duplicates=late_dupes)
         self._write_json(f"staging/{import_id}.json", rec)
