@@ -81,3 +81,14 @@ def test_newer_year_end_vest_table_through_the_browser_reader(tmp_path):
     for text in _both(_pdf(tmp_path / "ye25.pdf", lines)):
         vests = fidelity.parse_year_end_vests(text, "ye25.pdf")
         assert [(t.date, t.qty, t.price) for t in vests] == [(date(2025, 3, 14), D(37), D(150)), (date(2025, 3, 14), D(46), D(150))]
+
+
+def test_newer_etrade_trade_confirmation_through_the_browser_reader(tmp_path):
+    from acb.importers import etrade
+    from test_etrade import _conf_ms
+    words = _conf_ms("12/11/2023", "12/13/2023", "52", "999.00", "9.95", "0.42").split()
+    lines = [words[i:i + 8] for i in range(0, len(words), 8)]
+    for text in _both(_pdf(tmp_path / "conf.pdf", lines)):
+        assert etrade.detect_trade_confirmation(text)
+        (t,), _ = etrade.parse_trade_confirmation(text, "conf.pdf")
+        assert (t.date, t.qty, t.price, t.fees) == (date(2023, 12, 11), D(520), D("99.900"), D("10.37"))

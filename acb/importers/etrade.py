@@ -322,10 +322,47 @@ _TRADE = re.compile(r"(\d{2}/\d{2}/\d{2}) (\d{2}/\d{2}/\d{2}) (?:\d+ ){0,3}([A-Z
 _CHARGE = re.compile(r"\b(COMMISSION|(?:[A-Z]+ )?FEE)S? \$([\d,]+\.\d{2})")
 
 
+# Newer layout (E*TRADE from Morgan Stanley, late 2023 on): a table per trade, then its details.
+_TRADE_MS = re.compile(r"Trade Date Settlement Date Quantity Price Settlement Amount (\d{2}/\d{2}/\d{4}) ?(\d{2}/\d{2}/\d{4}) ?"
+                       r"([\d,]+(?:\.\d+)?) ([\d,]+\.\d+) .*?Transaction Type: ?(Sold|Bought|Sell|Buy)\b.*?"
+                       r"Symbol / CUSIP / ISIN: ?([A-Z][A-Z.]{0,6}) ?/")
+_MS_PRINCIPAL = re.compile(r"Principal \$?([\d,]+\.\d{2})")
+_MS_NET = re.compile(r"Net Amount \$?([\d,]+\.\d{2})")
+_MS_CHARGE = re.compile(r"((?:Supplemental )?(?:Transaction |Service |Handling |Regulatory )?(?:Commission|Fee)) "
+                        r"\$([\d,]+\.\d{2})")
+
+
 def detect_trade_confirmation(text: str) -> bool:
-    flat = re.sub(r"\s+", " ", text).upper()
-    return "TRADE CONFIRMATION" in flat and "NET AMOUNT" in flat and "E*TRADE" in flat and bool(_TRADE.search(
-        re.sub(r"\s+", " ", text)))
+    flat = re.sub(r"\s+", " ", text)
+    up = flat.upper()
+    old = "TRADE CONFIRMATION" in up and "NET AMOUNT" in up and "E*TRADE" in up and bool(_TRADE.search(flat))
+    return old or ("E*TRADE" in up and "NET AMOUNT" in up and bool(_TRADE_MS.search(flat)))
+
+
+def _parse_ms(flat: str, plan: bool) -> list[Txn]:
+    """The newer layout: fees = the difference between principal and net amount (commission and every fee)."""
+    found = list(_TRADE_MS.finditer(flat))
+    txns = []
+    for i, m in enumerate(found):
+        block = flat[m.end(): found[i + 1].start() if i + 1 < len(found) else len(flat)]
+        d = datetime.strptime(m.group(1), "%m/%d/%Y").date()
+        settle = datetime.strptime(m.group(2), "%m/%d/%Y").date()
+        qty, price = _n(m.group(3)), _n(m.group(4))
+        kind = Kind.SELL if m.group(5) in ("Sold", "Sell") else Kind.BUY
+        principal = _n(p.group(1)) if (p := _MS_PRINCIPAL.search(block)) else (qty * price).quantize(Decimal("0.01"))
+        net = _n(n.group(1)) if (n := _MS_NET.search(block.split("Trade Date Settlement Date", 1)[0])) else principal
+        fees = abs(principal - net)
+        charges = [(name, _n(v)) for name, v in _MS_CHARGE.findall(block.split("Net Amount", 1)[0])]
+        sym = _symbol(m.group(6), d)
+        t = Txn(date=d, kind=kind, symbol=sym, qty=qty, price=price, fees=fees, currency="USD",
+                account=ACCOUNT if plan else "E*TRADE",
+                source=CONF_PREFIX + _src("conf", sym, d, kind.value, qty, price, fees)[len("etrade:"):],
+                note=f"E*TRADE trade confirmation: {kind.value.lower()} {qty.normalize():f} @ US${price.normalize():f}, "
+                     f"settled {settle}" + "".join(f", {n.lower()} US${v:,.2f}" for n, v in charges))
+        if splits.factor(t.symbol, t.date) != 1:
+            splits.restate(t)
+        txns.append(t)
+    return txns
 
 
 def parse_trade_confirmation(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
@@ -353,6 +390,8 @@ def parse_trade_confirmation(text: str, filename: str = "") -> tuple[list[Txn], 
         if splits.factor(t.symbol, t.date) != 1:
             splits.restate(t)
         txns.append(t)
+    if not found:
+        txns = _parse_ms(flat, True)               # the E*TRADE files the app reads are the stock plan account's
     warnings = [f"{filename}: {len(txns)} trade(s) read." if txns else
                 f"{filename}: no trade found in this confirmation."]
     return txns, warnings
