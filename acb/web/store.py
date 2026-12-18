@@ -90,6 +90,11 @@ def upload_outcome(fmt: str | None, ext: str, has_rows: bool, unreadable: str, w
         return {"kind": "image", "title": "Screenshot stored",
                 "message": "Pictures aren't read automatically. Add the transactions by hand: the picture is shown "
                            "beside the form, and each one you add is linked to it."}
+    if fmt == "fidelity-year-end":
+        found = [w.split(": ", 1)[-1] for w in warnings if w.startswith(("RSU check", "ESPP purchase of")) or w.endswith(
+            fidelity.NO_ESPP)]
+        return {"kind": "read", "title": "Year-end report read: nothing to add",
+                "message": " ".join(w[:1].upper() + w[1:] for w in found) + " The report is kept under Documents as proof."}
     if fmt in FORMAT_LABELS:
         why = next((w for w in warnings if w.startswith(("Cash-only rows", "Rows not imported"))), "")
         return {"kind": "empty", "title": "No transactions found in this file",
@@ -432,6 +437,16 @@ class Store:
                     updates += ups
                     proof += confirmed
                     warnings += notes + fidelity.rsu_check(rsu, existing)
+                    vests = fidelity.parse_year_end_vests(text, _safe_name(filename))
+                    have = {x.source for x in existing}
+                    for t in fidelity.already_vested([t for t in vests if t.source not in have], existing):
+                        vested[t.source] = ("This vest is already in your transactions (from a confirmation, by hand or "
+                                            "another export: same date within a few days, same shares), so it isn't "
+                                            "added again.")
+                    txns += vests
+                    if vests:
+                        warnings.append(f"{len(vests)} RSU vest(s) read from the report, each with its market value "
+                                        "and the shares withheld for tax.")
                 elif fidelity.detect(text):
                     fmt = "fidelity-netbenefits"
                     txns, warnings = fidelity.parse_text(text, _safe_name(filename))

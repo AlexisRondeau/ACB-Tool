@@ -86,7 +86,7 @@ function uploadResults(problems, waiting) {
     p.append(w);
   }
   for (const j of problems) {
-    const it = document.createElement("div"); it.className = "up-item";
+    const it = document.createElement("div"); it.className = "up-item" + (j.kind === "read" ? " up-read" : "");
     it.innerHTML = '<div class="up-title"></div><div class="up-file muted"></div><p class="up-msg"></p><div class="row up-actions">' +
       '<button type="button" class="small" data-act="hand"></button><button type="button" class="small" data-act="remove">Remove it</button>' +
       '<button type="button" class="small primary" data-act="keep">Keep as a document</button></div>';
