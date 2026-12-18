@@ -285,11 +285,12 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         secs = events_mod.acbca_securities(files, {t.symbol for t in snap.txns})
         held = lambda k: snap.results[k].shares if k in snap.results else ZERO
         symbol = symbol.upper() or max(secs, key=held, default="") or max(snap.results, key=held, default="")
-        rows = events_mod.compare(snap, events_mod.events(snap), files, symbol) if symbol in secs else []
+        rec = events_mod.reconcile(snap, files, symbol) if symbol in secs else None
+        rows = list(reversed(rec.pairs)) if rec else []
         if only:
-            rows = [r for r in rows if r.flag in ("shares", "acb")]
+            rows = [p for p in rows if p.status in ("differs", "theirs_only", "ours_only")]
         used = set(secs.get(symbol, {}))
-        return page(request, "compare.html", snap=snap, rows=list(reversed(rows)), symbol=symbol, only=only,
+        return page(request, "compare.html", snap=snap, rows=rows, rec=rec, symbol=symbol, only=only,
                     symbols=sorted(secs), files=[p.name.split("-", 1)[1] for p in files],
                     used=sorted(used))
 
