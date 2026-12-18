@@ -212,6 +212,27 @@ ACQUIRE_NAMES = {Kind.OPENING: "opening balance", Kind.BUY: "purchase", Kind.VES
                  Kind.ESPP: "ESPP purchase", Kind.DRIP: "reinvested dividend"}
 
 
+def issue_counts(items: list[dict]) -> dict:
+    """{'error': n, 'warn': n} for the side-menu badge: things to fix, not tips."""
+    return {lvl: sum(1 for i in items if i["level"] == lvl) for lvl in ("error", "warn")}
+
+
+_DATA_FILES = ("journal.csv", "imports.json", "quickstart.json", "drip.json", "meta.json", "settings.toml",
+               "locks.json", "years.json", "deleted.json", "documents.json")
+
+
+def issue_badge(store: Store, snap_fn) -> dict:
+    """Dashboard issue counts, remembered until a data file changes (or the day does: some checks depend on today),
+    so pages other than the dashboard don't recompute the health check for the badge."""
+    stamp = (store._stamp(*_DATA_FILES), date.today())
+    cached = getattr(store, "_issue_cache", None)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    counts = issue_counts(health(store, snap_fn()))
+    store._issue_cache = (stamp, counts)
+    return counts
+
+
 def health(store: Store, snap: Snapshot) -> list[dict]:
     """Whole-history data problems, each with a way to fix it. Empty list = healthy."""
     out = []

@@ -17,8 +17,11 @@
 <aside class="sidebar" aria-label="Main menu">
   <a class="brand" href="/"><span class="logo">{{ icon("trend", 18) }}</span>
     <span>ACB Tracker<small><span class="vtag" title="Version {{ APP.version }}{% if APP.updated %} · updated {{ APP.updated }}{% endif %} · see what's new"{% if APP.updated %} data-updated="{{ APP.updated }}"{% endif %}>v{{ APP.version.split("-")[0] }}</span></small></span></a>
+  {% macro issue_text(i) %}{% set parts = [] %}{% if i.error %}{% set _ = parts.append(i.error ~ " error" ~ ("s" if i.error != 1 else "")) %}{% endif %}{% if i.warn %}{% set _ = parts.append(i.warn ~ " warning" ~ ("s" if i.warn != 1 else "")) %}{% endif %}{{ parts|join(", ") }} to fix{% endmacro %}
   <nav class="side-nav">
-    {{ nav("/", "Dashboard", "dashboard") }}
+    {% set n_issues = (issues.error + issues.warn) if issues else 0 %}
+    {% call nav("/", "Dashboard", "dashboard") %}{% if n_issues %} <span class="badge issues {{ 'error' if issues.error else 'warn' }}"
+      title="{{ issue_text(issues) }}" aria-label="{{ issue_text(issues) }}">{{ n_issues }}</span>{% endif %}{% endcall %}
     {% call nav("/start", "Quick start", "start") %}{% if qs_left %} <span class="badge qs-left" title="{{ qs_left }} of {{ qs_total }} steps left" aria-label="{{ qs_left }} of {{ qs_total }} steps left">{{ qs_left }}</span>{% endif %}{% endcall %}
     {{ nav("/transactions", "Transactions", "list") }}
     {% call nav("/import", "Import", "import") %}{% if pending %} <span class="badge">{{ pending }}</span>{% endif %}{% endcall %}
