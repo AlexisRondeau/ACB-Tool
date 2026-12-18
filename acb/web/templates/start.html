@@ -43,7 +43,11 @@
 <p class="muted" style="margin-top:0">Download everything <b>from your first vest or purchase to today</b>, then drop the files
   below. Overlapping files are fine: duplicates are skipped.</p>
 {% for b in qs.broker_files %}
-<details class="howto qs-howto"{% if not b.done %} open{% endif %}><summary>{{ status("ok" if b.done else "info", b.label) }}</summary>
+{% set needed = b.files|selectattr("needed")|list %}
+<details class="howto qs-howto"><summary>{{ status("ok" if b.done else "info", b.label) }}
+  {%- if needed %} <span class="muted qs-left">· {{ needed|selectattr("state", "equalto", "added")|list|length }} of
+  {{ needed|length }} file{{ "s" if needed|length != 1 }} imported{% set w = b.files|selectattr("state", "equalto", "waiting")|list|length %}{% if w %}, {{ w }} waiting for review{% endif %}</span>{% endif %}
+  <span class="muted qs-open">how to download</span></summary>
   {{ howto(b.key) }}</details>
 {% endfor %}
 <div class="grid g2" style="margin-top:10px; align-items:start">
