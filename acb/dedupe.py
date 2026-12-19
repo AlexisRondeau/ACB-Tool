@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 
@@ -83,6 +84,36 @@ def remainder(summary: Txn, confirmed: list[Txn]) -> dict | None:
     price = (gross / left).quantize(Decimal("0.000001"))
     note = f"{summary.note} | {q.normalize():f} {REDUCED}, {left.normalize():f} left in this row"
     return {"qty": str(left), "price": str(price), "note": note}
+
+
+LEFT = re.compile(r" \| ([\d.]+) " + re.escape(REDUCED) + r", ([\d.]+) left in this row")
+PROCEEDS = re.compile(r"proceeds US\$([\d,]+(?:\.\d+)?)")
+
+
+def lost_confirmations(txns: list[Txn]) -> list[tuple[Txn, Decimal, dict]]:
+    """Summary sales cut down for trade confirmations that aren't in the journal (left out at import): their shares
+    are counted nowhere. (summary sale, shares missing, changes that restore it from the summary's own proceeds)."""
+    confs: dict[tuple[str, date], list[Txn]] = {}
+    for t in txns:
+        if is_confirmation(t):
+            confs.setdefault((t.symbol, t.date), []).append(t)
+    out = []
+    for t in txns:
+        m = LEFT.search(t.note) if is_summary_sale(t) else None
+        p = PROCEEDS.search(t.note) if m else None
+        if not p:
+            continue
+        cut, left = Decimal(m.group(1)), Decimal(m.group(2))
+        have = confs.get((t.symbol, t.date), [])
+        missing = cut - sum((c.qty for c in have), Decimal(0))
+        if missing <= 0:
+            continue
+        whole = Txn(date=t.date, kind=t.kind, symbol=t.symbol, qty=cut + left, currency=t.currency,
+                    price=Decimal(p.group(1).replace(",", "")) / (cut + left), note=LEFT.sub("", t.note))
+        ch = remainder(whole, have) if have else {"qty": str(whole.qty), "price": str(whole.price.quantize(
+            Decimal("0.000001"))), "note": whole.note}
+        out.append((t, missing, ch))
+    return out
 
 
 def summary_overlaps(txns: list[Txn]) -> list[tuple[Txn, list[Txn]]]:

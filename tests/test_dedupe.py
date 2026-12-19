@@ -161,3 +161,36 @@ def test_schwab_checks_missing_file_and_vest_without_deposit(tmp_path):
     st = _schwab_store(tmp_path / "c", [EAC, BRK])
     (check,) = schwab_checks(st.txns())        # June: 10 deposited for a sell-to-cover vest (ok); Sept: nothing
     assert check[1].startswith("1 Schwab vest(s)") and "Sep 15, 2025: 4 shares received, nothing deposited" in check[2]
+
+
+def _summary60(st):
+    return st.add({"date": "2024-08-13", "kind": "SELL", "symbol": "AVGO", "qty": "60", "price": "220.768667",
+                   "currency": "USD", "account": "Fidelity Stock Plan", "source": "fidelity:k:60",
+                   "note": "Fidelity sale: 4 lot(s), proceeds US$13,246.12"})
+
+
+def test_confirmation_for_half_of_a_summary_sale_is_kept(tmp_path, monkeypatch):
+    from acb.web.store import Store
+    st = Store(tmp_path / "d")
+    _summary60(st)
+    rec = _stage(st, monkeypatch, _sale_conf("30", "220.0000", "0.19"), "c.pdf")
+    assert [r["status"] for r in rec["rows"]] == ["new"], rec["rows"]
+    sells = sorted(t.qty for t in st.txns() if t.kind == Kind.SELL)
+    assert sells == [D(30), D(30)]
+
+
+def test_lost_confirmation_is_found_and_repaired(tmp_path, monkeypatch):
+    from acb.web.services import duplicates, fix_duplicates
+    from acb.web.store import Store
+    st = Store(tmp_path / "d")
+    st.add({"date": "2024-08-13", "kind": "SELL", "symbol": "AVGO", "qty": "30", "price": "221.537333",
+            "currency": "USD", "account": "Fidelity Stock Plan", "source": "fidelity:k:60",
+            "note": "Fidelity sale: 4 lot(s), proceeds US$13,246.12 | 30 shares of this day are in trade "
+                    "confirmations, 30 left in this row"})            # what an earlier version left behind
+    (line,) = duplicates(st.txns())
+    assert "30 sold shares are counted nowhere" in line
+    assert fix_duplicates(st) == 1
+    (s,) = st.txns()
+    assert s.qty == 60 and abs(s.qty * s.price - D("13246.12")) < D("0.01") and "left in this row" not in s.note
+    _stage(st, monkeypatch, _sale_conf("30", "220.0000", "0.19"), "c.pdf")    # the confirmation, imported again
+    assert sorted(t.qty for t in st.txns()) == [D(30), D(30)] and duplicates(st.txns()) == []

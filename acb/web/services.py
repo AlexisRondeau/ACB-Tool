@@ -342,8 +342,8 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
         add("error", p["title"], p["detail"], p["actions"])
     dup = duplicates(store.txns())
     if dup:
-        add("error", f"{len(dup)} transaction(s) counted twice", " ".join(dup)
-            + " Each one adds shares (and cost) or sales that didn't happen, which makes your gains wrong.",
+        add("error", f"{len(dup)} transaction(s) counted twice or left out", " ".join(dup)
+            + " Each one adds or removes shares (and cost) or sales, which makes your gains wrong.",
             [{"label": "Fix: remove the duplicates", "post": "/api/fix-duplicates", "primary": True,
               "confirm": f"Fix these {len(dup)} duplicate(s)? Each change is kept in the change log."},
              {"label": "View transactions", "href": "/transactions?view=rows"}])
@@ -490,6 +490,9 @@ def duplicates(txns: list[Txn]) -> list[str]:
         q = sum((c.qty for c in confs), Decimal(0))
         out.append(f"{s.symbol} sale on {s.date}: the Fidelity summary's {_q(s.qty)} shares and trade confirmation(s) "
                    f"for {_q(q)} of them are both counted.")
+    for s, missing, _ in dedupe.lost_confirmations(txns):
+        out.append(f"{s.symbol} sale on {s.date}: {_q(missing)} sold shares are counted nowhere (the Fidelity summary "
+                   "row was cut down for a trade confirmation that isn't in your transactions).")
     return out
 
 
@@ -538,6 +541,9 @@ def fix_duplicates(store: Store) -> int:
             store.delete(s.source, "Fidelity summary sale fully covered by trade confirmations of the same day")
         else:
             changes.append((s.source, ch, "Part of this summary sale is in trade confirmations of the same day"))
+        n += 1
+    for s, _, ch in dedupe.lost_confirmations(txns):
+        changes.append((s.source, ch, "Restore the shares of a trade confirmation that isn't in the transactions"))
         n += 1
     store.update_many(changes)
     if n:
