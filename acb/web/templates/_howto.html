@@ -21,9 +21,12 @@
     <li>Save it as PDF (Download, or Print → Save as PDF).</li>
     <li>Repeat for every year you had shares there (e.g. 2023, 2024, 2025, 2026).</li>
   </ol>
-  <p class="muted">The app reads the sales lot by lot and rebuilds ESPP purchases from them; RSU vests come from the
-    distribution confirmations below (or your Equity Awards file, if your vests are at Schwab).</p>
-  <h3>Plus the trade confirmations: RSU vests and sales</h3>
+  <p class="muted">The app reads the sales lot by lot and rebuilds ESPP purchases from them. RSU vests come from the
+    year-end report below (2025 on) and, if your plan moved to Schwab, from Schwab's Equity Awards file: Schwab copies
+    your Fidelity vest history, and the app keeps each vest once.</p>
+  <h3>Optional: trade confirmations (RSU vests and sales)</h3>
+  <p class="muted"><b>Not needed if you import Schwab's Equity Awards file and the year-end reports.</b> Only useful
+    for Fidelity vests before 2025 that aren't in a Schwab file, or for the exact fee of each sale (a few cents).</p>
   <ol>
     <li>On netbenefits.com → <b>Statements &amp; records</b> → <b>Trade confirmations</b>, save each confirmation as PDF.
       There are two kinds, both named "trade confirmation": <b>RSU distributions</b> ("… shares were distributed") and
@@ -32,14 +35,14 @@
   <p class="muted">An RSU distribution gives the vest date, the shares netted to cover the tax and the market value per
     share (your cost): the app adds the shares you received at that value. A sale gives the exact price and fees: it
     completes the sale from your transaction summary, or adds it if it isn't there yet. Nothing is added twice.</p>
-  <h3>Plus the year-end investment report, for ESPP</h3>
+  <h3>Plus the year-end investment report, for ESPP and RSU vests</h3>
   <ol>
     <li>On netbenefits.com → <b>Statements &amp; records</b>, open the <b>Year-end investment report</b> of each year you
-      bought ESPP shares, and save it as PDF.</li>
+      had shares there, and save it as PDF.</li>
   </ol>
   <p class="muted">It gives each ESPP purchase's market value on the purchase date (your cost for tax) and all the shares
-    bought, including those you haven't sold. It also shows the RSU units Fidelity distributed that year, which the
-    review compares with the vests in the app.</p>
+    bought, including those you haven't sold. From 2025 it lists each RSU vest (date, shares withheld for tax, market
+    value); older reports give the year's total of RSU units, which the review compares with the vests in the app.</p>
 {% elif key == "etrade" %}
   <h3>E*TRADE (VMware plan): Excel files + PDFs</h3>
   <p class="muted">Former VMware employee? The <a href="/vmware">VMware merger page</a> has a 6-step checklist that

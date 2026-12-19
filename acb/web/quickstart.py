@@ -19,10 +19,11 @@ BROKERS = {
         {"format": "schwab-eac", "label": "Equity Award Center transaction history (CSV)", "needed": True}]},
     "fidelity": {"label": "Fidelity NetBenefits", "short": "Fidelity", "files": [
         {"format": "fidelity-netbenefits", "label": "Custom transaction summary (PDF), one per year", "needed": True},
-        {"format": "fidelity-year-end", "label": "Year-end investment report (PDF), each year you bought ESPP shares",
+        {"format": "fidelity-year-end", "label": "Year-end investment report (PDF), each year: ESPP purchases and RSU vests",
          "needed": False},
         {"format": "fidelity-rsu-confirmation", "alt": "fidelity-trade-confirmation",
-         "label": "Trade confirmations (PDF): RSU distributions, plus sales for their fees", "needed": False}]},
+         "label": "Optional: trade confirmations (PDF). Not needed if you import Schwab's Equity Awards file and the "
+                  "year-end reports", "needed": False}]},
     "etrade": {"label": "E*TRADE / VMware", "short": "E*TRADE / VMware", "files": [
         {"format": "etrade-benefit-history", "label": "Benefit History (Excel)", "needed": True,
          "alt": "adjustedcostbase.ca"},
