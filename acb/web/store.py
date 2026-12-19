@@ -341,6 +341,7 @@ class Store:
         proof: list[str] = []             # rows already in the journal that this file is linked to as proof
         vested: dict[str, str] = {}       # Fidelity vests already in the journal from another source: why skipped
         replaces: dict[str, str] = {}     # vest added -> Schwab's copy of it in the journal, removed on accept
+        reduced: list[str] = []           # summary sales cut down to make room for this file's confirmations
         unreadable = ""
         try:
             if ext == ".csv":
@@ -479,6 +480,7 @@ class Store:
                         updates.append((s.source, ch, f"{sum((c.qty for c in confs), Decimal(0)).normalize():f} "
                                         f"shares now from trade confirmation {_safe_name(filename)}"))
                         proof.append(s.source)
+                        reduced.append(s.source)
                         warnings.append(f"The Fidelity summary's sale of {s.qty.normalize():f} shares on {d} holds "
                                         "several orders: this confirmation is one of them, so the summary row now "
                                         f"keeps only the other {Decimal(ch['qty']).normalize():f} shares (nothing "
@@ -564,7 +566,10 @@ class Store:
             existing = self.txns()
         if proof:
             self.link(doc_hash, proof)
-        rows = self._mark_other_securities(self.classify(txns, existing), txns, existing)
+        # a confirmation is not a duplicate of the summary row just cut down to make room for it (same day, and
+        # maybe the same shares: 30 of 60)
+        rows = self._mark_other_securities(self.classify(txns, [x for x in existing if x.source not in reduced]),
+                                           txns, existing)
         for r, t in zip(rows, txns):
             if t.source in explain and r["status"] == "already_imported":
                 r["why"] = explain[t.source]
@@ -579,7 +584,7 @@ class Store:
         rec = {"id": uuid.uuid4().hex[:10], "filename": _safe_name(filename), "doc": doc_hash, "format": fmt,
                "created": _now(), "status": status,
                "warnings": warnings, "text": text[:200000], "rows": rows, "added": [], "skipped": 0,
-               "outcome": outcome, "replaces": replaces}
+               "outcome": outcome, "replaces": replaces, "reduced": reduced}
         self._write_json(f"staging/{rec['id']}.json", rec)
         summary = {k: v for k, v in rec.items() if k not in ("rows", "text")}
         summary["proposed"] = len(rows)
@@ -716,7 +721,8 @@ class Store:
         # Rows the user accepted as "new" are re-checked against the journal *now*: another import may
         # have added them since this file was staged. Rows the user ticked despite a duplicate warning
         # are an explicit override and are kept.
-        fresh = self.classify([journal.row_to_txn(r) for r in cleaned], txns)
+        cut = set(rec.get("reduced", []))
+        fresh = self.classify([journal.row_to_txn(r) for r in cleaned], [t for t in txns if t.source not in cut])
         for r, f in zip(cleaned, fresh):
             status = r.pop("_status")
             if r["source"] in have:
