@@ -194,3 +194,41 @@ def test_lost_confirmation_is_found_and_repaired(tmp_path, monkeypatch):
     assert s.qty == 60 and abs(s.qty * s.price - D("6120.30")) < D("0.01") and "left in this row" not in s.note
     _stage(st, monkeypatch, _sale_conf("30", "100.0000", "0.19"), "c.pdf")    # the confirmation, imported again
     assert sorted(t.qty for t in st.txns()) == [D(30), D(30)] and duplicates(st.txns()) == []
+
+
+def _two_files(st, monkeypatch):
+    """Schwab's copy (Dec 16, sell-to-cover) and Fidelity's confirmation (Dec 15) of the same two vests, both
+    uploaded before either is accepted."""
+    from acb.web import store as store_mod
+    head = EAC.read_text().splitlines()[0]
+
+    def lapse(qty, award, sold, net):
+        r = ["12/16/2024", "Lapse", "ACME", "Restricted Stock Lapse", qty] + [""] * 20
+        d = [""] * 8 + ["01/15/2024", award, "$100.00", "$100.00", sold, net, "$1.00"] + [""] * 10
+        return ",".join(f'"{x}"' for x in r) + "\n" + ",".join(f'"{x}"' for x in d)
+    csv = "\n".join([head, lapse("80", "A1", "43", "37"), lapse("200", "A2", "108", "92")]) + "\n"
+    pdf = _rsu_conf("80", "43", day="DEC/15/2024", fmv="$100.00", grant="G1") + \
+        _rsu_conf("200", "108", day="DEC/15/2024", fmv="$100.00", grant="G2")
+    monkeypatch.setattr(store_mod.pdf_text, "extract_text", lambda path: pdf)
+    a = st.stage("EquityAwardsCenter_Transactions_1.csv", csv.encode(), "")
+    b = st.stage("rsu.pdf", b"%PDF-1.4 rsu", "")
+    return a, b
+
+
+def test_copy_and_real_vest_waiting_together_are_flagged_and_counted_once_in_either_order(tmp_path, monkeypatch):
+    from acb.web.services import duplicates
+    from acb.web.store import Store
+    for first in (0, 1):
+        st = Store(tmp_path / f"d{first}")
+        recs = _two_files(st, monkeypatch)
+        flagged = [r for r in recs[1]["rows"] if r.get("also_pending")]
+        assert len(flagged) == 2 and all("Also in EquityAwardsCenter" in r["why"] for r in flagged)
+        assert any("waiting for review" in w for w in recs[1]["warnings"])
+        earlier = [r for r in st.staged(recs[0]["id"])["rows"] if r.get("also_pending")]
+        assert len(earlier) == 2 and all("Also in rsu.pdf" in r["why"] for r in earlier)
+        for rec in (recs[first], recs[1 - first]):
+            rec = st.staged(rec["id"])
+            _accept(st, rec)
+        vests = _vests(st)
+        assert [(v[1], v[3]) for v in vests] == [(D(37), "fidelity"), (D(92), "fidelity")], vests
+        assert duplicates(st.txns()) == []

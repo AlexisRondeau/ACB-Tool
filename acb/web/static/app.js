@@ -272,7 +272,10 @@ function initReview() {
     cb.addEventListener("change", () => tr.classList.toggle("skip", !cb.checked)); c0.append(cb); tr.append(c0);
     const cs = document.createElement("td"); const pill = document.createElement("span");
     const [cls, label] = STATUS[r.status] || ["gray", r.status]; pill.className = "pill " + cls; pill.textContent = label;
-    pill.title = r.why || ""; cs.append(pill); tr.append(cs);
+    pill.title = r.why || ""; cs.append(pill);
+    if (r.also_pending) { const p2 = document.createElement("span"); p2.className = "pill warn"; p2.style.marginLeft = "4px";
+      p2.textContent = "Also in another upload"; p2.title = r.why || ""; cs.append(p2); }
+    tr.append(cs);
     for (const c of cols) {
       const td = document.createElement("td"), val = r.row[c] ?? "";
       const opts = c === "kind" ? kinds : c === "currency" ? ["USD", "CAD"] : null;

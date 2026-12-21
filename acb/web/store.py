@@ -584,6 +584,7 @@ class Store:
                 r["why"] = explain[t.source]
             if t.source in vested and r["status"] in ("new", "possible_duplicate"):
                 r.update(status="already_imported", why=vested[t.source], include=False)
+        self._mark_pending_copies(rows, txns, warnings, _safe_name(filename))
         to_review = [r for r in rows if r["status"] != "already_imported"]
         if (updates or proof) and not to_review:   # the file only completes rows already there: nothing to review
             outcome = {"kind": "completed", **completed_message(updates, proof, existing)}
@@ -604,6 +605,45 @@ class Store:
 
     def deleted(self) -> list[dict]:
         return self._read_json("deleted.json", [])
+
+    @staticmethod
+    def _pending_why(name: str, copy: bool) -> str:
+        return f"Also in {name}, waiting for review. " + (
+            "This row is Schwab's copy of that vest: whichever file you accept second, the copy is left out."
+            if copy else "That row is Schwab's copy of this vest: whichever file you accept second, the copy is left out.")
+
+    def _mark_pending_copies(self, rows: list[dict], txns: list[Txn], warnings: list[str], filename: str) -> None:
+        """Vests that another upload waiting for review also has (Schwab's copy on one side, the vest where it
+        happened on the other): flagged, since accept leaves the copy out whichever file is accepted second."""
+        hits = {}
+        for rec in self.pending_imports():
+            try:
+                other = self.staged(rec["id"])
+            except Exception:
+                continue
+            theirs = [journal.row_to_txn(r["row"]) for r in other.get("rows", []) if r["row"].get("kind") == "VEST"]
+            mine = [t for t, r in zip(txns, rows) if t.kind == Kind.VEST and r["status"] != "already_imported"]
+            ours = {t.source for t in mine}
+            back = {}                             # the same flag on the other upload's row
+            for c, o in dedupe.copied_vests(mine, theirs) + dedupe.copied_vests(theirs, mine):
+                hits[c.source if c.source in ours else o.source] = (other["filename"], c.source in ours)
+                back[o.source if c.source in ours else c.source] = c.source not in ours
+            for r in other.get("rows", []):
+                if r["row"].get("source") in back and not r.get("also_pending"):
+                    r["why"] = ((r.get("why") + " ") if r.get("why") else "") + self._pending_why(
+                        filename, back[r["row"]["source"]])
+                    r["also_pending"] = filename
+            if back:
+                self._write_json(f"staging/{other['id']}.json", other)
+        for r, t in zip(rows, txns):
+            if t.source in hits:
+                name, copy = hits[t.source]
+                r["why"] = ((r.get("why") + " ") if r.get("why") else "") + self._pending_why(name, copy)
+                r["also_pending"] = name
+        if hits:
+            names = sorted({n for n, _ in hits.values()})
+            warnings.append(f"{len(hits)} vest(s) here are also in {', '.join(names)} (waiting for review): one is "
+                            "Schwab's copy of the other. Accept both files in any order: the copy is left out.")
 
     @staticmethod
     def _replace_copies(vests: list[Txn], existing: list[Txn], replaces: dict[str, str]) -> list[str]:
@@ -744,14 +784,24 @@ class Store:
             txns.append(t)
             have.add(t.source)
             added.append(t.source)
+        # Schwab's copy of a vest and the vest where it happened, from two files waiting for review at the same
+        # time: each was checked before the other was in. Whichever comes second, the copy is left out.
+        new = set(added)
+        late_copies = []
+        for c, o in dedupe.copied_vests(txns, txns):
+            if c.source in new:                   # the copy is in this file: the real vest is already there
+                txns.remove(c)
+                added.remove(c.source)
+                late_dupes += 1
+            elif o.source in new:                 # the real vest is in this file: the copy goes
+                late_copies.append((c.source, o.source))
         self._save(txns)
         if added:
             self.link(rec["doc"], added)
         gone = {t.source for t in txns}
-        for src in added:
-            copy = rec.get("replaces", {}).get(src)
-            if copy and copy in gone:
-                self.delete(copy, f"Schwab's copy of a vest that happened at another broker: replaced by {rec['filename']}")
+        copies = {rec.get("replaces", {}).get(src) for src in added} | {c for c, _ in late_copies}
+        for copy in sorted(c for c in copies if c and c in gone):
+            self.delete(copy, f"Schwab's copy of a vest that happened at another broker: replaced by {rec['filename']}")
         rec.update(status="accepted", added=added, skipped=len(rec["rows"]) - len(added), accepted_at=_now(),
                    late_duplicates=late_dupes)
         self._write_json(f"staging/{import_id}.json", rec)

@@ -26,8 +26,8 @@ BROKERS = {   # needed: every user of that broker must import it (why: what it g
          "why": "each ESPP purchase at market value with all shares bought, and RSU vests (listed one by one from 2025)"},
         {"format": "fidelity-rsu-confirmation", "alt": ("fidelity-trade-confirmation", "fidelity-espp-confirmation"),
          "label": "Trade confirmations (PDF)", "needed": False,
-         "only_if": "only for Fidelity vests before 2025 that aren't in a Schwab Equity Awards file, or a sale's exact "
-                    "fees"}]},
+         "only_if": "only for a sale's exact fees. Skip the RSU ones if you import Schwab's Equity Awards file: it "
+                    "already lists your Fidelity vests (importing both is fine, the copy is left out)"}]},
     "etrade": {"label": "E*TRADE / VMware", "short": "E*TRADE / VMware", "files": [
         {"format": "etrade-benefit-history", "label": "Benefit History (Excel)", "needed": True,
          "alt": "adjustedcostbase.ca", "why": "your ESPP purchases and RSU releases with their values"},
