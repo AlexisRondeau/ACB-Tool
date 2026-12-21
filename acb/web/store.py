@@ -342,6 +342,7 @@ class Store:
         proof: list[str] = []             # rows already in the journal that this file is linked to as proof
         vested: dict[str, str] = {}       # Fidelity vests already in the journal from another source: why skipped
         replaces: dict[str, str] = {}     # vest added -> Schwab's copy of it in the journal, removed on accept
+        copy_dates: dict[str, str] = {}   # vest added -> the date on Schwab's copy (noted on the vest on accept)
         reduced: list[str] = []           # summary sales cut down to make room for this file's confirmations
         unreadable = ""
         try:
@@ -353,6 +354,8 @@ class Store:
                         copies = dedupe.copied_vests(txns, existing)
                         for c, o in copies:
                             vested[c.source] = dedupe.copy_why(o)
+                        self.note_copies([(o, c.date) for c, o in copies])
+                        existing = self.txns()
                         if copies:
                             warnings.append(f"{len(copies)} vest(s) in this file are Schwab's copy of your earlier "
                                             "plan history (they happened at another broker and are already in your "
@@ -497,7 +500,7 @@ class Store:
                     fmt = "fidelity-rsu-confirmation"
                     txns, warnings = fidelity.parse_rsu_confirmation(text, _safe_name(filename))
                     have = {x.source for x in existing}
-                    warnings += self._replace_copies(txns, existing, replaces)
+                    warnings += self._replace_copies(txns, existing, replaces, copy_dates)
                     for t in fidelity.already_vested([t for t in txns if t.source not in have | set(replaces)],
                                                      [x for x in existing if x.source not in replaces.values()]):
                         vested[t.source] = ("This vest is already in your transactions (added by hand or from another "
@@ -511,7 +514,7 @@ class Store:
                     warnings += notes + fidelity.rsu_check(rsu, existing)
                     vests = fidelity.parse_year_end_vests(text, _safe_name(filename))
                     have = {x.source for x in existing}
-                    warnings += self._replace_copies(vests, existing, replaces)
+                    warnings += self._replace_copies(vests, existing, replaces, copy_dates)
                     for t in fidelity.already_vested([t for t in vests if t.source not in have | set(replaces)],
                                                      [x for x in existing if x.source not in replaces.values()]):
                         vested[t.source] = ("This vest is already in your transactions (from a confirmation, by hand or "
@@ -594,7 +597,7 @@ class Store:
         rec = {"id": uuid.uuid4().hex[:10], "filename": _safe_name(filename), "doc": doc_hash, "format": fmt,
                "created": _now(), "status": status,
                "warnings": warnings, "text": text[:200000], "rows": rows, "added": [], "skipped": 0,
-               "outcome": outcome, "replaces": replaces, "reduced": reduced}
+               "outcome": outcome, "replaces": replaces, "copy_dates": copy_dates, "reduced": reduced}
         self._write_json(f"staging/{rec['id']}.json", rec)
         summary = {k: v for k, v in rec.items() if k not in ("rows", "text")}
         summary["proposed"] = len(rows)
@@ -605,6 +608,13 @@ class Store:
 
     def deleted(self) -> list[dict]:
         return self._read_json("deleted.json", [])
+
+    def note_copies(self, pairs: list[tuple[Txn, date]]) -> None:
+        """(vest kept, date on Schwab's copy of it): say on the kept vest when Schwab lists it on another day."""
+        changes = [(o.source, {"note": n}, "Schwab's copy of this vest has another date")
+                   for o, d in pairs if (n := dedupe.with_copy_note(o.note, o.date, d)) is not None]
+        if changes:
+            self.update_many(changes)
 
     @staticmethod
     def _pending_why(name: str, copy: bool) -> str:
@@ -646,12 +656,14 @@ class Store:
                             "Schwab's copy of the other. Accept both files in any order: the copy is left out.")
 
     @staticmethod
-    def _replace_copies(vests: list[Txn], existing: list[Txn], replaces: dict[str, str]) -> list[str]:
+    def _replace_copies(vests: list[Txn], existing: list[Txn], replaces: dict[str, str],
+                        copy_dates: dict[str, str]) -> list[str]:
         """Vests from the broker where they happened that Schwab's copy of the plan history already put in the
         journal: they are added, and the copy is removed when they are accepted."""
         pairs = dedupe.copied_vests(existing, vests)
         for c, o in pairs:
             replaces[o.source] = c.source
+            copy_dates[o.source] = c.date.isoformat()
         if not pairs:
             return []
         return [f"{len(pairs)} vest(s) here were already in your transactions from Schwab's copy of your plan history: "
@@ -787,7 +799,7 @@ class Store:
         # Schwab's copy of a vest and the vest where it happened, from two files waiting for review at the same
         # time: each was checked before the other was in. Whichever comes second, the copy is left out.
         new = set(added)
-        late_copies = []
+        late_copies, noted = [], []
         for c, o in dedupe.copied_vests(txns, txns):
             if c.source in new:                   # the copy is in this file: the real vest is already there
                 txns.remove(c)
@@ -795,6 +807,7 @@ class Store:
                 late_dupes += 1
             elif o.source in new:                 # the real vest is in this file: the copy goes
                 late_copies.append((c.source, o.source))
+            noted.append((o, c.date))
         self._save(txns)
         if added:
             self.link(rec["doc"], added)
@@ -802,6 +815,10 @@ class Store:
         copies = {rec.get("replaces", {}).get(src) for src in added} | {c for c, _ in late_copies}
         for copy in sorted(c for c in copies if c and c in gone):
             self.delete(copy, f"Schwab's copy of a vest that happened at another broker: replaced by {rec['filename']}")
+        by_src = {t.source: t for t in txns}
+        noted += [(by_src[s], date.fromisoformat(d)) for s, d in rec.get("copy_dates", {}).items()
+                  if s in added and s in by_src]
+        self.note_copies(noted)
         rec.update(status="accepted", added=added, skipped=len(rec["rows"]) - len(added), accepted_at=_now(),
                    late_duplicates=late_dupes)
         self._write_json(f"staging/{import_id}.json", rec)

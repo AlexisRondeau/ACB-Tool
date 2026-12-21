@@ -538,9 +538,11 @@ def fix_duplicates(store: Store) -> int:
     """Remove what duplicates() lists: Schwab's copies go, summary sales keep only the shares no confirmation has."""
     txns = store.txns()
     n = 0
-    for c, o in dedupe.copied_vests(txns, txns):
+    pairs = dedupe.copied_vests(txns, txns)
+    for c, o in pairs:
         store.delete(c.source, f"Schwab's copy of a vest that happened at {dedupe.broker_of(o)} ({o.source})")
         n += 1
+    store.note_copies([(o, c.date) for c, o in pairs])
     changes = []
     for s, confs in dedupe.summary_overlaps(txns):
         ch = dedupe.remainder(s, confs)

@@ -196,17 +196,21 @@ def test_lost_confirmation_is_found_and_repaired(tmp_path, monkeypatch):
     assert sorted(t.qty for t in st.txns()) == [D(30), D(30)] and duplicates(st.txns()) == []
 
 
-def _two_files(st, monkeypatch):
-    """Schwab's copy (Dec 16, sell-to-cover) and Fidelity's confirmation (Dec 15) of the same two vests, both
-    uploaded before either is accepted."""
-    from acb.web import store as store_mod
+def _eac_csv():
+    """Schwab's copy (Monday Dec 16, sell-to-cover) of two vests that Fidelity dates Sunday Dec 15."""
     head = EAC.read_text().splitlines()[0]
 
     def lapse(qty, award, sold, net):
         r = ["12/16/2024", "Lapse", "ACME", "Restricted Stock Lapse", qty] + [""] * 20
         d = [""] * 8 + ["01/15/2024", award, "$100.00", "$100.00", sold, net, "$1.00"] + [""] * 10
         return ",".join(f'"{x}"' for x in r) + "\n" + ",".join(f'"{x}"' for x in d)
-    csv = "\n".join([head, lapse("80", "A1", "43", "37"), lapse("200", "A2", "108", "92")]) + "\n"
+    return "\n".join([head, lapse("80", "A1", "43", "37"), lapse("200", "A2", "108", "92")]) + "\n"
+
+
+def _two_files(st, monkeypatch):
+    """Schwab's copy and Fidelity's confirmation of the same two vests, both uploaded before either is accepted."""
+    from acb.web import store as store_mod
+    csv = _eac_csv()
     pdf = _rsu_conf("80", "43", day="DEC/15/2024", fmv="$100.00", grant="G1") + \
         _rsu_conf("200", "108", day="DEC/15/2024", fmv="$100.00", grant="G2")
     monkeypatch.setattr(store_mod.pdf_text, "extract_text", lambda path: pdf)
@@ -232,3 +236,45 @@ def test_copy_and_real_vest_waiting_together_are_flagged_and_counted_once_in_eit
         vests = _vests(st)
         assert [(v[1], v[3]) for v in vests] == [(D(37), "fidelity"), (D(92), "fidelity")], vests
         assert duplicates(st.txns()) == []
+
+
+def test_kept_vest_says_when_schwab_lists_it_on_another_day(tmp_path, monkeypatch):
+    from acb.web.store import Store
+    for first in (0, 1):
+        st = Store(tmp_path / f"n{first}")
+        recs = _two_files(st, monkeypatch)
+        for rec in (recs[first], recs[1 - first]):
+            _accept(st, st.staged(rec["id"]))
+        notes = [t.note for t in st.txns() if t.kind == Kind.VEST]
+        assert len(notes) == 2 and all(n.count("Schwab lists this vest on Dec 16, 2024 (Monday, the next business "
+                                               "day)") == 1 for n in notes), notes
+
+
+def test_kept_vest_note_one_after_the_other_and_from_the_dashboard_fix(tmp_path, monkeypatch):
+    from acb.web.services import duplicates, fix_duplicates
+    from acb.web.store import Store
+    st = Store(tmp_path / "a")                        # Fidelity accepted first: the Schwab copy is skipped at upload
+    a, b = _two_files(st, monkeypatch)
+    st.remove_upload(a["id"])
+    _accept(st, st.staged(b["id"]))
+    _accept(st, st.stage("EquityAwardsCenter_Transactions_2.csv", _eac_csv().encode() + b"\n", ""))
+    notes = [t.note for t in st.txns() if t.kind == Kind.VEST]
+    assert len(notes) == 2 and all("Schwab lists this vest on Dec 16, 2024" in n for n in notes), notes
+
+    st2 = Store(tmp_path / "b")                       # both already in (from before this fix): the dashboard fix
+    for src, day, qty, stc, acct in (("fidelity:rsu:x", "2024-12-15", "37", "0", "Fidelity Stock Plan"),
+                                     ("schwab-eac:y", "2024-12-16", "80", "43", "Schwab Equity Awards")):
+        st2.add({"date": day, "kind": "VEST", "symbol": "ACME", "qty": qty, "sell_to_cover_qty": stc,
+                 "price": "100.00", "currency": "USD", "account": acct, "source": src})
+    assert fix_duplicates(st2) == 1 and duplicates(st2.txns()) == []
+    (v,) = [t for t in st2.txns() if t.kind == Kind.VEST]
+    assert v.source == "fidelity:rsu:x" and "Schwab lists this vest on Dec 16, 2024" in v.note
+
+
+def test_no_note_when_both_brokers_use_the_same_day():
+    from datetime import date as d
+    from acb import dedupe
+    assert dedupe.with_copy_note("x", d(2024, 12, 16), d(2024, 12, 16)) is None
+    n = dedupe.with_copy_note("", d(2024, 12, 13), d(2024, 12, 16))
+    assert "Monday)" in n and "business day" not in n
+    assert dedupe.with_copy_note(n, d(2024, 12, 13), d(2024, 12, 16)) is None     # never twice

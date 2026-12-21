@@ -59,6 +59,27 @@ def copied_vests(candidates: list[Txn], originals: list[Txn], days: int = DAYS) 
     return out
 
 
+COPY_NOTE = "Schwab lists this vest on"
+
+
+def copy_note(kept: date, copy: date) -> str:
+    """Note for the vest kept when Schwab's copy has another date (Fidelity dates a weekend vest on the day itself,
+    Schwab on the next business day). Empty when the dates are the same."""
+    if kept == copy:
+        return ""
+    why = ", the next business day" if kept.weekday() >= 5 and 0 < (copy - kept).days <= 2 else ""
+    return (f"{COPY_NOTE} {copy:%b} {copy.day}, {copy.year} ({copy:%A}{why}): same vest, counted once from here, "
+            "Schwab's copy left out")
+
+
+def with_copy_note(note: str, kept: date, copy: date) -> str | None:
+    """The kept vest's note with copy_note added, or None if there's nothing to add."""
+    extra = copy_note(kept, copy)
+    if not extra or COPY_NOTE in (note or ""):
+        return None
+    return f"{note} | {extra}" if note else extra
+
+
 def copy_why(original: Txn) -> str:
     d = original.date
     return COPY_WHY.format(broker=broker_of(original), day=f"{d:%b} {d.day}, {d.year}",
