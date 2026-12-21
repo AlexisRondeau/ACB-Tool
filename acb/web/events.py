@@ -38,6 +38,7 @@ class Event:
     stc: bool = False
     notes: list[str] = field(default_factory=list)
     rates: str = ""               # the exchange rate(s) used, filled in by the page
+    holding: Decimal | None = None  # shares of the security after the event, as the calculation counts them
 
     @property
     def sources(self) -> list[str]:
@@ -55,10 +56,11 @@ def _usd(v: Decimal, cur: str = "USD") -> str:
 
 def events(snap) -> list[Event]:
     """snap: services.Snapshot (its txns are already linked for sell-to-cover)."""
-    ledger = {}
+    ledger, order = {}, {}
     for r in snap.results.values():
-        for row in r.ledger:
+        for i, row in enumerate(r.ledger):
             ledger[row.txn.source] = row
+            order[row.txn.source] = i
     txns = sorted(snap.txns, key=lambda t: (t.date, t.symbol))
     used: set[str] = set()
     out: list[Event] = []
@@ -66,6 +68,9 @@ def events(snap) -> list[Event]:
     def ev(kind, title, summary, rows, **kw):
         e = Event(rows[0].date, rows[0].symbol, kind, title, summary,
                   sorted({t.account for t in rows if t.account}), list(rows), **kw)
+        last = max((t.source for t in rows if t.source in order), key=order.get, default=None)
+        if last is not None:
+            e.holding = ledger[last].shares_after
         for t in rows:
             used.add(t.source)
             lr = ledger.get(t.source)

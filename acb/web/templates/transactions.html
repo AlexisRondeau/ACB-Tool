@@ -17,18 +17,18 @@
 </form>
 
 <div class="tablewrap"><table>
-  <tr><th>Date</th><th>Type</th><th>Symbol</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Fees</th>
+  <tr><th>Date</th><th>Type</th><th>Symbol</th><th class="n">Qty</th><th class="n" title="Shares of this security after the row, as the calculation counts them (whole history, whatever the filters)">Holding after</th><th class="n">Price</th><th class="n">Fees</th>
     <th class="n">Amount</th><th>Cur.</th><th>Account</th><th>Note</th><th>Docs</th><th></th></tr>
   {% for t in txns %}
   <tr><td>{{ t.date }}</td><td>{{ t.kind.value }}{% if t.superficial %} <span class="pill info" title="Superficial loss flag">SL</span>{% endif %}
     {% if t.source in stc_sell %}<div><span class="pill info" title="Shares sold to pay the tax on the vest of {{ stc_sell[t.source] }}">Sell-to-cover · vest {{ stc_sell[t.source] }}</span></div>{% endif %}
     {% if t.kind.value == "VEST" and t.sell_to_cover_qty %}<div><span class="pill gray">{{ t.sell_to_cover_qty|qty }} sold to cover</span></div>{% endif %}</td>
-    <td>{{ t.symbol }}</td><td class="n">{{ t.qty|qty if t.qty else "" }}</td><td class="n">{{ t.price|money if t.price else "" }}</td>
+    <td>{{ t.symbol }}</td><td class="n">{{ t.qty|qty if t.qty else "" }}</td><td class="n">{{ holding.get(t.source)|qty if holding.get(t.source) is not none else "—" }}</td><td class="n">{{ t.price|money if t.price else "" }}</td>
     <td class="n">{{ t.fees|money if t.fees else "" }}</td><td class="n">{{ t.amount|money if t.amount else "" }}</td>
     <td>{{ t.currency }}</td><td>{{ t.account }}</td><td style="max-width:340px; font-size:12px">{{ t.note }}{% if deposited[t.source] %}<div class="muted">→ {{ deposited[t.source] }}</div>{% endif %}</td>
     <td>{% for d in linked.get(t.source, []) %}<a href="/documents/{{ d.sha256 }}" target="_blank" title="{{ d.name }}" class="doc-link">{{ icon("file", 15, d.name) }}</a>{% else %}<span class="muted">—</span>{% endfor %}</td>
     <td><button class="small" onclick="openTxn({{ t.source|tojson|forceescape }})">Edit</button></td></tr>
-  {% else %}<tr><td colspan="12" class="muted">No transactions match.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="13" class="muted">No transactions match.</td></tr>{% endfor %}
 </table></div>
 
 <p class="muted" style="font-size:12px">To attach a supporting document (broker confirmation, statement, screenshot): upload it on the <a href="/import">Import</a> page, then <b>Edit</b> the transaction, pick it under "Supporting document" and Save. Files are stored unchanged with a SHA-256 fingerprint.</p>

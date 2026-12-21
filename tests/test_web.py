@@ -867,3 +867,17 @@ def test_reconcile_prefers_the_pairing_that_matches_every_grant(tmp_path):
     rc = events.reconcile(services.snapshot(st, FixedFx("1.35")), [f], "ACME")
     assert [p.status for p in rc.pairs] == ["match", "match"]
     assert sorted((p.their_qty, p.ours[0].qty) for p in rc.pairs) == [(D(22), D(25)), (D(25), D(28))]
+
+
+def test_holding_after_each_transaction_counts_the_whole_history(client):
+    c, data = client
+    from acb.web.store import Store
+    st = Store(data)
+    for d, k, q in (("2024-01-05", "BUY", "10"), ("2025-02-03", "BUY", "5"), ("2025-03-03", "SELL", "3")):
+        st.add({"date": d, "kind": k, "symbol": "ACME", "qty": q, "price": "20", "currency": "CAD"})
+    import re
+    cells = lambda html: re.findall(r'<td class="n">(\d+(?:\.\d+)?)</td>', html)
+    rows = c.get("/transactions?view=rows&year=2025").text      # the 2024 purchase is filtered out, still counted
+    assert "Holding after" in rows and cells(rows)[:2] == ["3", "12"] and cells(rows)[3:5] == ["5", "15"]
+    evs = c.get("/transactions?year=2025").text
+    assert "Holding after" in evs and ">12<" in evs and ">15<" in evs

@@ -257,6 +257,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             folded = {dep.source for ds in deposited.values() for dep in ds}
             txns = [t for t in txns if t.source not in folded]
         deposited = {k: deposits.deposited_text(v) for k, v in deposited.items()}
+        snap = services.snapshot(store, fx)   # holding after each row, as the calculation counts it (whole history)
+        holding = {row.txn.source: row.shares_after for r in snap.results.values() for row in r.ledger}
         if q:
             ql = q.lower()
             txns = [t for t in txns if ql in " ".join((t.symbol, t.kind.value, t.note, t.account, t.source)).lower()]
@@ -264,7 +266,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                     years=sorted({t.date.year for t in all_txns}, reverse=True),
                     symbols=sorted({t.symbol for t in all_txns}),
                     f={"year": year, "symbol": symbol, "kind": kind, "undocumented": undocumented, "q": q, "stc": stc},
-                    stc_sell=stc_sell, deposited=deposited,
+                    stc_sell=stc_sell, deposited=deposited, holding=holding,
                     docs=sorted(store.documents().values(), key=lambda d: d["uploaded_at"], reverse=True))
 
     def events_page(request, year, symbol, q, stc, transfers, ev_kind):
