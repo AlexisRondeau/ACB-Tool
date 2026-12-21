@@ -339,6 +339,45 @@ OUR_KIND = {Kind.BUY: "acquire", Kind.VEST: "acquire", Kind.ESPP: "acquire", Kin
             Kind.SELL: "sell", Kind.SPLIT: "split", Kind.RCGD: "rcgd", Kind.ROC: "roc", Kind.OPENING: "acquire"}
 DAYS = 7                                    # rows up to a week apart can be the same event (trade vs settlement…)
 SAME = Decimal("0.0005")
+PRICE_SAME = Decimal("0.005")               # prices within 0.5% are the same price (rounding, cents)
+# AdjustedCostBase.ca calls every acquisition "Buy": words in its Memo say which kind it was
+MEMO_KINDS = [(re.compile(r"\bespp\b|employee (stock|share) purchase", re.I), Kind.ESPP),
+              (re.compile(r"\brsus?\b|\bvest(ed|ing)?\b|\brelease[ds]?\b|\blapse[ds]?\b|restricted", re.I), Kind.VEST),
+              (re.compile(r"\bdrip\b|reinvest", re.I), Kind.DRIP)]
+KIND_NAMES = {Kind.ESPP: "an ESPP purchase", Kind.VEST: "an RSU vest", Kind.DRIP: "a dividend reinvestment",
+              Kind.BUY: "a purchase", Kind.OPENING: "an opening balance"}
+
+
+def memo_kind(r: dict) -> Kind | None:
+    """The kind of acquisition their Memo names (RSU/vest, ESPP, DRIP), if any."""
+    for rx, k in MEMO_KINDS:
+        if rx.search(r.get("memo") or ""):
+            return k
+    return None
+
+
+def their_price(r: dict, currency: str) -> Decimal | None:
+    """Their price per share in the transaction's currency: the foreign amount for a foreign-currency row, else
+    the CAD amount. None when it can't be compared (no shares, or not the same currency)."""
+    if not r.get("qty"):
+        return None
+    if r.get("fx"):
+        return r["foreign"] / r["qty"] if currency != "CAD" and r.get("foreign") else None
+    return r["amount"] / r["qty"] if currency == "CAD" and r.get("amount") else None
+
+
+def price_score(r: dict, t: Txn) -> int:
+    """0 = same price per share, 1 = can't tell, 2 = another price."""
+    p = their_price(r, t.currency)
+    if p is None or not t.price:
+        return 1
+    return 0 if abs(p - t.price) / t.price <= PRICE_SAME else 2
+
+
+def memo_score(r: dict, t: Txn) -> int:
+    """0 = their Memo names this kind, 1 = it names none, 2 = it names another kind."""
+    k = memo_kind(r)
+    return 1 if k is None else 0 if k == t.kind else 2
 
 
 @dataclass
@@ -437,14 +476,17 @@ def reconcile(snap, files: list[Path], symbol: str) -> Reconciliation:
             else:
                 ok = any(abs(q - r["qty"]) <= SAME for q in qtys(t))
             if ok:
-                cands.append((abs((t.date - r["date"]).days), 0 if t.qty == r["qty"] else 1, i, t.source, t))
-    # as many pairs as possible (a vest's gross count can equal another grant's net count the same day), preferring
-    # the closest dates: augmenting paths over the candidates in order of preference
+                rank = (price_score(r, t), memo_score(r, t), abs((t.date - r["date"]).days), 0 if t.qty == r["qty"] else 1)
+                cands.append((rank, i, t.source, t))
+    # as many pairs as possible (a vest's gross count can equal another grant's net count the same day). Among the
+    # rows that fit (same kind of event, shares, within a week), prefer the same price per share (a "Buy" at the
+    # vest's market value is the vest, at the price paid a purchase), then the kind their Memo names, then the
+    # closest date: augmenting paths over the candidates in order of preference
     options = defaultdict(list)
     by_src = {}
-    for c in sorted(cands, key=lambda c: c[:2]):
-        options[c[2]].append(c[3])
-        by_src[c[3]] = c[4]
+    for c in sorted(cands, key=lambda c: c[0]):
+        options[c[1]].append(c[2])
+        by_src[c[2]] = c[3]
     owner: dict[str, int] = {}
 
     def augment(i: int, seen: set) -> bool:
@@ -555,6 +597,14 @@ def _explain(p: Pair, ledger: dict, stc: dict, qtys) -> None:
                          f"{_day(odates[0])}): usually settlement or deposit date vs trade or vest date. Normal.")
     if kind == "split" or kind in ("rcgd", "roc"):
         return
+    named = {memo_kind(r) for r in p.theirs} - {None}
+    kinds = {t.kind for t in p.ours}
+    if named and not named & kinds:
+        p.status = "differs"
+        p.reasons.append(f"Their memo says {KIND_NAMES.get(next(iter(named)), 'another kind')}, but this row pairs "
+                         f"with {' and '.join(sorted(KIND_NAMES.get(k, k.value.lower()) for k in kinds))} in the app "
+                         "(same day and shares). Check which it is: AdjustedCostBase.ca records every acquisition "
+                         "as \"Buy\".")
     if len(p.ours) > 1 or len(p.theirs) > 1:
         p.reasons.append(f"{len(p.theirs)} AdjustedCostBase.ca row{'s' if len(p.theirs) != 1 else ''} for "
                          f"{len(p.ours)} app row{'s' if len(p.ours) != 1 else ''} (e.g. grants recorded together).")

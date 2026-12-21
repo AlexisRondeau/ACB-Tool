@@ -905,3 +905,48 @@ def test_pre_split_counts_beside_the_split_adjusted_ones(client):
     sales = list(wb["Sales (Sched 3-G)"].iter_rows(values_only=True))
     col = sales[0].index("Shares on broker slip (before split)")
     assert [r[col] for r in sales[1:3]] in ([2, None], [None, 2])
+
+
+def _recon_custom(tmp_path, ours, theirs):
+    """ours: app rows; theirs: (date 'YYYY-Mon-DD', shares, US$ price, memo) Buy rows at rate 0.75 (C$ = US$/0.75)."""
+    from acb.web import events, services
+    from acb.web.store import Store
+    st = Store(tmp_path / "data")
+    for r in ours:
+        st.add({"symbol": "ACME", "currency": "USD", "fx": "1.3333", **r}, "test")
+    head = (FIX / "AdjustedCostBase.ca.Acme.2026-01-01.csv").read_text().split('"2024-Jan-10"')[0]
+    body, bal, acb = "", D(0), D(0)
+    for d, q, p, memo in theirs:
+        usd = D(q) * D(p)
+        cad = (usd / D("0.75")).quantize(D("0.01"))
+        bal += D(q); acb += cad
+        body += (f'"{d}","Buy","{cad}","{q}","{cad / D(q):.2f}","","","{bal}","{cad}","{acb}","{acb / bal:.2f}",'
+                 f'"{memo}","Yes","0.75","{usd:.2f}",,\n')
+    f = tmp_path / "AdjustedCostBase.ca.Acme.2026-01-01.csv"
+    f.write_text(head + body)
+    return events.reconcile(services.snapshot(st, FixedFx("1.35")), [f], "ACME")
+
+
+def test_reconcile_uses_the_price_to_tell_a_vest_from_an_espp_purchase(tmp_path):
+    rc = _recon_custom(tmp_path, [
+        {"date": "2025-09-15", "kind": "VEST", "qty": "25", "price": "364.09"},
+        {"date": "2025-09-12", "kind": "ESPP", "qty": "25", "price": "359.87"}],
+        [("2025-Sep-13", "25", "364.09", ""),          # closer to the ESPP purchase, but at the vest's market value
+         ("2025-Sep-16", "25", "359.87", "")])         # closer to the vest, but at the ESPP market value
+    got = sorted((p.theirs[0]["date"].day, p.ours[0].kind.value) for p in rc.pairs)
+    assert got == [(13, "VEST"), (16, "ESPP")] and all(p.status == "match" for p in rc.pairs), \
+        [(p.status, p.reasons) for p in rc.pairs]
+
+
+def test_reconcile_reads_their_memo_and_warns_when_it_disagrees(tmp_path):
+    rc = _recon_custom(tmp_path / "a", [
+        {"date": "2025-03-14", "kind": "ESPP", "qty": "10", "price": "100"},
+        {"date": "2025-03-14", "kind": "VEST", "qty": "10", "price": "100"}],
+        [("2025-Mar-14", "10", "100", "RSU release")])
+    (m,) = [p for p in rc.pairs if p.theirs]
+    assert m.status == "match" and m.ours[0].kind == Kind.VEST
+    rc = _recon_custom(tmp_path / "b", [{"date": "2025-12-15", "kind": "BUY", "qty": "20", "price": "100"}],
+                       [("2025-Dec-15", "20", "100", "ESPP")])
+    (p,) = rc.pairs
+    assert p.status == "differs" and "Their memo says an ESPP purchase, but this row pairs with a purchase" in \
+        " ".join(p.reasons)
