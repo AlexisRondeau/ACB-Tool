@@ -5,7 +5,9 @@
 Everything the app needs is bundled in the output, so it loads only from its own address: no CDN or
 PyPI at run time (blockers, work networks and outages can't stop it, and no third party sees who uses
 it). Downloads made at build time are checked against published SHA-256 hashes and cached in
-web/.cache.
+web/.cache. The Pyodide core files and the libraries are pinned to fixed SHA-256 checksums (the Pyodide files
+were checked against the official pyodide npm package): a file that differs by one byte stops the build, so a
+tampered download can't be published. Changing a version means updating its checksums here.
 
 Output: index.html, bridge.js, app.js, app.css, acb.zip (the Python package with its templates),
 pyodide/ (Python for the browser + the packages it needs), wheels/ (pure-Python libraries), .nojekyll.
@@ -26,10 +28,24 @@ CACHE = ROOT / "web" / ".cache"
 
 PYODIDE_VERSION = "0.28.3"
 PYODIDE_CDN = f"https://cdn.jsdelivr.net/pyodide/v{PYODIDE_VERSION}/full/"
-PYODIDE_CORE = ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]
+PYODIDE_CORE = {      # pyodide-lock.json lists the checksum of every package file, so pinning it covers those too
+    "pyodide.js": "24a458425dcb4ea9836eb5ce26701d18cb769374e2b79247602ba605bf093278",
+    "pyodide.asm.js": "b22e5831eade9ff10e6fe2c811c68688cd91f10154377b4f80debcf5bafa1e56",
+    "pyodide.asm.wasm": "5effb6a1a6cc4a1a85bec4622701aa797c031e1de923cbbaf2ad47abdc4ab325",
+    "python_stdlib.zip": "71fee17f88a6260ec8c9c7c063533ee59c021fdc88a1ce76247378d3c4a35f4c",
+    "pyodide-lock.json": "f6e6f42f451f42affbbcddb00e8c9a3278dcbf399f57aab9f3f568839a7ff4a6",
+}
 PYODIDE_PACKAGES = ["micropip", "jinja2", "pydantic", "ssl"]   # + their dependencies, from the lock file
-WHEELS = [("fastapi", "0.115.12"), ("starlette", "0.46.2"), ("anyio", "4.9.0"), ("sniffio", "1.3.1"),
-          ("idna", "3.10"), ("openpyxl", "3.1.5"), ("et-xmlfile", "2.0.0"), ("pypdf", "5.4.0")]
+WHEELS = [   # (name, version, SHA-256 of its py3-none-any wheel)
+    ("fastapi", "0.115.12", "e94613d6c05e27be7ffebdd6ea5f388112e5e430c8f7d6494a9d1d88d43e814d"),
+    ("starlette", "0.46.2", "595633ce89f8ffa71a015caed34a5b2dc1c0cdb3f0f1fbd1e69339cf2abeec35"),
+    ("anyio", "4.9.0", "9f76d541cad6e36af7beb62e978876f3b41e3e04f2c1fbf0884604c0a9c4d93c"),
+    ("sniffio", "1.3.1", "2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2"),
+    ("idna", "3.10", "946d195a0d259cbba61165e88e65941f16e9b36ea6ddb97f00452bae8b1287d3"),
+    ("openpyxl", "3.1.5", "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2"),
+    ("et-xmlfile", "2.0.0", "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa"),
+    ("pypdf", "5.4.0", "db994ab47cadc81057ea1591b90e5b543e2b7ef2d0e31ef41a9bfe763c119dab"),
+]
 
 
 def download(url: str, cache_name: str, sha256: str | None = None) -> bytes:
@@ -41,7 +57,9 @@ def download(url: str, cache_name: str, sha256: str | None = None) -> bytes:
         print(f"  downloading {url}")
         with urllib.request.urlopen(url, timeout=120) as r:
             data = r.read()
-    if sha256 and hashlib.sha256(data).hexdigest() != sha256:
+    if not sha256:
+        raise SystemExit(f"No checksum for {url}: every download must be pinned")
+    if hashlib.sha256(data).hexdigest() != sha256:
         cached.unlink(missing_ok=True)
         raise SystemExit(f"Checksum mismatch for {url}")
     cached.write_bytes(data)
@@ -51,8 +69,8 @@ def download(url: str, cache_name: str, sha256: str | None = None) -> bytes:
 def bundle_pyodide(out: Path) -> None:
     dest = out / "pyodide"
     dest.mkdir()
-    for name in PYODIDE_CORE:
-        (dest / name).write_bytes(download(PYODIDE_CDN + name, f"pyodide-{PYODIDE_VERSION}-{name}"))
+    for name, sha in PYODIDE_CORE.items():
+        (dest / name).write_bytes(download(PYODIDE_CDN + name, f"pyodide-{PYODIDE_VERSION}-{name}", sha))
     lock = json.loads((dest / "pyodide-lock.json").read_text())
     norm = lambda n: re.sub(r"[-_.]+", "-", n).lower()
     packages = {norm(k): v for k, v in lock["packages"].items()}
@@ -71,11 +89,13 @@ def bundle_wheels(out: Path) -> list[str]:
     dest = out / "wheels"
     dest.mkdir()
     names = []
-    for name, version in WHEELS:
+    for name, version, sha in WHEELS:
         with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=60) as r:
             meta = json.load(r)
         wheel = next(u for u in meta["urls"] if u["filename"].endswith("-none-any.whl"))
-        (dest / wheel["filename"]).write_bytes(download(wheel["url"], wheel["filename"], wheel["digests"]["sha256"]))
+        if wheel["digests"]["sha256"] != sha:
+            raise SystemExit(f"PyPI lists another checksum for {wheel['filename']} than the one pinned here")
+        (dest / wheel["filename"]).write_bytes(download(wheel["url"], wheel["filename"], sha))
         names.append(f"wheels/{wheel['filename']}")
     return names
 

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_tests_use_the_pdf_reader_version_of_the_browser_edition():
     import pypdf
-    bundled = re.search(r'\("pypdf", "([\d.]+)"\)', (ROOT / "scripts" / "build_web.py").read_text()).group(1)
+    bundled = re.search(r'\("pypdf", "([\d.]+)"', (ROOT / "scripts" / "build_web.py").read_text()).group(1)
     pinned = re.search(r'"pypdf==([\d.]+)"', (ROOT / "pyproject.toml").read_text()).group(1)
     assert bundled == pinned == pypdf.__version__, "keep pyproject's dev pin, build_web.py and the installed pypdf equal"
 
