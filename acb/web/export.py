@@ -15,6 +15,7 @@ from openpyxl.utils import get_column_letter
 from .. import journal
 from ..engine import fx_date
 from ..fx import FIRST_DAILY_SERIES_DATE
+from ..importers import splits
 from ..models import Kind
 from . import services
 from .store import Store
@@ -160,13 +161,13 @@ def excel(store: Store, fx, year: int, snap=None) -> bytes:
         return [t.currency, info["rate"] if info else None, info["date"] if info and info["date"] else "",
                 info["source"] if info else "no rate"]
     _sheet(wb, "Sales (Sched 3-G)",
-           ["Security", "Shares", "Trade date", "Settlement date", "Proceeds", "ACB", "Outlays (selling fees)", "Gain/(loss) before SL",
+           ["Security", "Shares", "Shares on broker slip (before split)", "Trade date", "Settlement date", "Proceeds", "ACB", "Outlays (selling fees)", "Gain/(loss) before SL",
             "Superficial loss denied", "Reported gain/(loss)", "s.47(3) designated", "Type", "Notes",
             "Currency", "FX rate (to CAD)", "FX date used", "Rate source"],
-           [[s, d.qty, d.trade_date, d.settle_date, d.proceeds, d.acb, d.outlays, d.raw_gain, d.denied_loss, d.gain,
+           [[s, d.qty, splits.broker_qty(s, d.trade_date, d.qty), d.trade_date, d.settle_date, d.proceeds, d.acb, d.outlays, d.raw_gain, d.denied_loss, d.gain,
              "yes, s.47(3)/s.7(1.31)" if d.designated_47_3 else "", d.kind, " | ".join(d.warnings)] + sale_rate(s, d)
             for s, d in disp]
-           + ([["Total", sum(d.qty for _, d in disp), None, None]
+           + ([["Total", sum(d.qty for _, d in disp), None, None, None]
                + [sum(getattr(d, a) for _, d in disp) for a in ("proceeds", "acb", "outlays", "raw_gain",
                                                                "denied_loss", "gain")]
                + ["", "", ""]] if disp else []),
@@ -237,7 +238,9 @@ def summary_html(store: Store, fx, year: int, autoprint: bool = False, snap=None
     e = html.escape
     m = lambda v: f"{v:,.2f}"
     rows = "".join(
-        f"<tr><td>{e(s)}</td><td>{d.trade_date}</td><td>{d.settle_date}</td><td class=n>{d.qty.normalize():f}</td>"
+        f"<tr><td>{e(s)}</td><td>{d.trade_date}</td><td>{d.settle_date}</td><td class=n>{d.qty.normalize():f}"
+        + (f"<br><small>{b.normalize():f} before split</small>" if (b := splits.broker_qty(s, d.trade_date, d.qty)) else "")
+        + "</td>"
         f"<td class=n>{m(d.proceeds)}</td><td class=n>{m(d.acb)}</td><td class=n>{m(d.outlays)}</td>"
         f"<td class=n>{m(d.denied_loss) if d.denied_loss else ''}</td><td class=n><b>{m(d.gain)}</b></td>"
         f"<td>{'s.47(3) / s.7(1.31)' if d.designated_47_3 else ''}</td></tr>" for s, d in disp)

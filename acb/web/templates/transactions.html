@@ -19,11 +19,16 @@
 <div class="tablewrap"><table>
   <tr><th>Date</th><th>Type</th><th>Symbol</th><th class="n">Qty</th><th class="n" title="Shares of this security after the row, as the calculation counts them (whole history, whatever the filters)">Holding after</th><th class="n">Price</th><th class="n">Fees</th>
     <th class="n">Amount</th><th>Cur.</th><th>Account</th><th>Note</th><th>Docs</th><th></th></tr>
+  {% set ns = namespace(marks="") %}
   {% for t in txns %}
+  {% for mk in marks if mk.date > t.date and mk.symbol ~ mk.label not in ns.marks %}{% set ns.marks = ns.marks ~ "|" ~ mk.symbol ~ mk.label %}
+  <tr class="split-row"><td colspan="13"><span class="pill info">Split</span> <b>{{ mk.symbol }} {{ mk.ratio }}-for-1 split · {{ mk.label }}</b>
+    <span class="muted">Rows below are before the split: shares are on today's basis (×{{ mk.ratio }}), with your broker's count at the time beside them. ACB and gains are the same either way.</span></td></tr>{% endfor %}
   <tr><td>{{ t.date }}</td><td>{{ t.kind.value }}{% if t.superficial %} <span class="pill info" title="Superficial loss flag">SL</span>{% endif %}
     {% if t.source in stc_sell %}<div><span class="pill info" title="Shares sold to pay the tax on the vest of {{ stc_sell[t.source] }}">Sell-to-cover · vest {{ stc_sell[t.source] }}</span></div>{% endif %}
     {% if t.kind.value == "VEST" and t.sell_to_cover_qty %}<div><span class="pill gray">{{ t.sell_to_cover_qty|qty }} sold to cover</span></div>{% endif %}</td>
-    <td>{{ t.symbol }}</td><td class="n">{{ t.qty|qty if t.qty else "" }}</td><td class="n">{{ holding.get(t.source)|qty if holding.get(t.source) is not none else "—" }}</td><td class="n">{{ t.price|money if t.price else "" }}</td>
+    <td>{{ t.symbol }}</td><td class="n">{{ t.qty|qty if t.qty else "" }}{% set b = presplit(t.qty, t.symbol, t.date) if t.qty else "" %}{% if b %}<div class="muted presplit">{{ b }}</div>{% endif %}</td>
+    <td class="n">{% set h = holding.get(t.source) %}{{ h|qty if h is not none else "—" }}{% set b = presplit(h, t.symbol, t.date) if h else "" %}{% if b %}<div class="muted presplit">{{ b }}</div>{% endif %}</td><td class="n">{{ t.price|money if t.price else "" }}</td>
     <td class="n">{{ t.fees|money if t.fees else "" }}</td><td class="n">{{ t.amount|money if t.amount else "" }}</td>
     <td>{{ t.currency }}</td><td>{{ t.account }}</td><td style="max-width:340px; font-size:12px">{{ t.note }}{% if deposited[t.source] %}<div class="muted">→ {{ deposited[t.source] }}</div>{% endif %}</td>
     <td>{% for d in linked.get(t.source, []) %}<a href="/documents/{{ d.sha256 }}" target="_blank" title="{{ d.name }}" class="doc-link">{{ icon("file", 15, d.name) }}</a>{% else %}<span class="muted">—</span>{% endfor %}</td>

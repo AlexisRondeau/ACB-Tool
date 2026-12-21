@@ -881,3 +881,27 @@ def test_holding_after_each_transaction_counts_the_whole_history(client):
     assert "Holding after" in rows and cells(rows)[:2] == ["3", "12"] and cells(rows)[3:5] == ["5", "15"]
     evs = c.get("/transactions?year=2025").text
     assert "Holding after" in evs and ">12<" in evs and ">15<" in evs
+
+
+def test_pre_split_counts_beside_the_split_adjusted_ones(client):
+    c, data = client
+    from acb.web.store import Store
+    st = Store(data)
+    for d, k, q, p in (("2023-12-01", "BUY", "520", "99.88"), ("2024-03-01", "SELL", "20", "120"),
+                       ("2024-12-02", "SELL", "100", "170")):
+        st.add({"date": d, "kind": k, "symbol": "AVGO", "qty": q, "price": p, "currency": "CAD"})
+    rows = c.get("/transactions?view=rows").text
+    assert "AVGO 10-for-1 split · Jul 15, 2024" in rows
+    assert rows.index("split · Jul 15, 2024") < rows.index("2024-03-01")      # the marker sits above pre-split rows
+    assert rows.index("2024-12-02") < rows.index("split · Jul 15, 2024")
+    assert "52 before split" in rows and "50 before split" in rows and "2 before split" in rows   # qty and holding
+    evs = c.get("/transactions").text
+    assert "AVGO 10-for-1 split" in evs and "52 before split" in evs
+    year = c.get("/years/2024").text
+    assert "2 before split (on your slip)" in year and year.count("before split (on your slip)") == 1
+    from openpyxl import load_workbook
+    import io
+    wb = load_workbook(io.BytesIO(c.get("/export/2024.xlsx").content))
+    sales = list(wb["Sales (Sched 3-G)"].iter_rows(values_only=True))
+    col = sales[0].index("Shares on broker slip (before split)")
+    assert [r[col] for r in sales[1:3]] in ([2, None], [None, 2])

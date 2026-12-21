@@ -36,7 +36,7 @@
   <tr><th>Security</th><th>Trade date</th><th>Settled</th><th class="n">Shares</th><th class="n">Proceeds</th><th class="n">ACB</th>
     <th class="n" title="Commissions and fees paid to sell (Schedule 3: outlays and expenses); they reduce the gain">Selling fees (outlays)</th><th class="n">Before SL</th><th class="n">Superficial denied</th><th class="n">Reported gain</th><th>Flags</th></tr>
   {% for s, d in disp %}<tr>
-    <td><a href="/ledger/{{ s }}">{{ s }}</a></td><td>{{ d.trade_date }}</td><td>{{ d.settle_date }}</td><td class="n">{{ d.qty|qty }}</td>
+    <td><a href="/ledger/{{ s }}">{{ s }}</a></td><td>{{ d.trade_date }}</td><td>{{ d.settle_date }}</td><td class="n">{{ d.qty|qty }}{% set b = presplit(d.qty, s, d.trade_date) %}{% if b %}<div class="muted presplit" title="Your broker's slip (T5008) shows the shares before the later split; proceeds and ACB are the same">{{ b }} (on your slip)</div>{% endif %}</td>
     <td class="n">{{ d.proceeds|money }}</td><td class="n">{{ d.acb|money }}</td><td class="n">{{ d.outlays|money }}</td>
     <td class="n {{ 'neg' if d.raw_gain < 0 }}">{{ d.raw_gain|money }}</td><td class="n" {% if d.denied_loss %}title="Added to the ACB of the shares you kept"{% endif %}>{{ d.denied_loss|money if d.denied_loss else "" }}</td>
     <td class="n {{ 'neg' if d.gain < 0 }}"><b>{{ d.gain|money }}</b></td>

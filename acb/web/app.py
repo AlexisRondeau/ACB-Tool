@@ -27,7 +27,7 @@ from .. import dedupe, deposits
 from ..journal import JournalError
 from ..engine import fx_date, link_sell_to_cover
 from ..fx import BankOfCanadaFx, FxError
-from ..importers import etrade, fidelity
+from ..importers import etrade, fidelity, splits
 from ..models import ZERO, Kind, Txn
 from . import events as events_mod
 from .. import version
@@ -116,6 +116,28 @@ def qty(v) -> str:
     return format(d.normalize(), "f") if d else "0"
 
 
+def presplit(v, symbol: str, day) -> str:
+    """" · 52 before split" for a count dated before a later split (the broker's number back then)."""
+    if v is None or v == "":
+        return ""
+    b = splits.broker_qty(symbol, day, Decimal(str(v)))
+    return "" if b is None else f"{qty(b)} before split"
+
+
+def split_marks(items) -> list[dict]:
+    """The known splits inside the dates listed, per security: a marker line on the page explains the jump."""
+    span: dict[str, list] = {}
+    for d, sym in items:
+        lo_hi = span.setdefault(sym, [d, d])
+        lo_hi[0], lo_hi[1] = min(lo_hi[0], d), max(lo_hi[1], d)
+    out = []
+    for sym, (lo, hi) in span.items():
+        for when, ratio in splits.splits_in(sym, lo, hi):
+            out.append({"date": when, "symbol": sym, "ratio": f"{ratio.normalize():f}",
+                        "label": f"{when:%b} {when.day}, {when.year}"})
+    return sorted(out, key=lambda m: m["date"], reverse=True)
+
+
 _TAX_PART = re.compile(r"withheld for tax$|sold to cover\b")
 _KEPT_PART = re.compile(r"\bkept$")
 
@@ -159,6 +181,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.filters.update(money=money, qty=qty, cad=cad, summary=summary_html, pct=pct)
+    tpl.env.globals.update(presplit=presplit)
     static_version = hashlib.sha256(b"".join((HERE / "static" / f).read_bytes()
                                              for f in ("app.js", "app.css"))).hexdigest()[:10]
     tpl.env.globals.update(icon=icons.icon, sparkline=icons.sparkline, EVENT_ICONS=icons.EVENT_ICONS, KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser, STATIC_VERSION=static_version,
@@ -267,6 +290,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                     symbols=sorted({t.symbol for t in all_txns}),
                     f={"year": year, "symbol": symbol, "kind": kind, "undocumented": undocumented, "q": q, "stc": stc},
                     stc_sell=stc_sell, deposited=deposited, holding=holding,
+                    marks=split_marks((t.date, t.symbol) for t in txns),
                     docs=sorted(store.documents().values(), key=lambda d: d["uploaded_at"], reverse=True))
 
     def events_page(request, year, symbol, q, stc, transfers, ev_kind):
@@ -290,6 +314,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             e.rates = services.event_rates(e, fx, snap)
         docs = {src: {d["sha256"]: d for d in ds} for src, ds in store.documents_by_source().items()}
         return page(request, "events.html", snap=snap, evs=evs, years=all_years,
+                    marks=split_marks((e.date, e.symbol) for e in evs if e.symbol),
                     symbols=sorted({t.symbol for t in snap.txns}), evdocs=docs,
                     f={"year": year, "symbol": symbol, "q": q, "stc": stc, "transfers": transfers, "ev": ev_kind},
                     alldocs=sorted(store.documents().values(), key=lambda d: d["uploaded_at"], reverse=True))

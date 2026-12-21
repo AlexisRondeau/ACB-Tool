@@ -34,8 +34,11 @@
 <div class="tablewrap"><table class="events">
   <tr><th style="width:9%">Date</th><th style="width:19%">Event</th><th>What happened</th><th class="n">Shares</th><th class="n" title="Shares of this security after the event, as the calculation counts them (whole history, whatever the filters)">Holding after</th><th class="n">ACB Δ (CAD)</th>
     <th class="n">Gain (CAD)</th><th class="n">Proof</th></tr>
-  {% set ns = namespace(month="") %}
+  {% set ns = namespace(month="", marks="") %}
   {% for e in evs %}
+  {% for mk in marks if mk.date > e.date and mk.symbol ~ mk.label not in ns.marks %}{% set ns.marks = ns.marks ~ "|" ~ mk.symbol ~ mk.label %}
+  <tr class="split-row"><td colspan="8"><span class="pill info">Split</span> <b>{{ mk.symbol }} {{ mk.ratio }}-for-1 split · {{ mk.label }}</b>
+    <span class="muted">Rows below are before the split: shares are on today's basis (×{{ mk.ratio }}), with your broker's count at the time beside them. ACB and gains are the same either way.</span></td></tr>{% endfor %}
   {% set m = e.date.strftime("%B %Y") %}{% if m != ns.month %}{% set ns.month = m %}
   <tr class="month-row"><th colspan="8" scope="colgroup">{{ m }}</th></tr>{% endif %}
   <tr class="ev-row" onclick="this.nextElementSibling.hidden = !this.nextElementSibling.hidden" style="cursor:pointer">
@@ -46,8 +49,8 @@
     <td>{{ e.summary|summary }}
       <div class="muted" style="font-size:12px">{{ e.accounts|join(" · ") }} · {{ e.children|length }} broker row{{ "s" if e.children|length != 1 }} ▸</div>
       {% for n in e.notes %}<div><span class="pill warn" title="{{ n }}">Denied loss → added to ACB</span> <span class="muted" style="font-size:12px">{{ n }}</span></div>{% endfor %}</td>
-    <td class="n {{ 'pos' if e.shares_delta > 0 else 'neg' if e.shares_delta < 0 }}">{{ ("+" if e.shares_delta > 0 else "") ~ e.shares_delta|qty if e.shares_delta else "—" }}</td>
-    <td class="n">{{ e.holding|qty if e.holding is not none else "—" }}</td>
+    <td class="n {{ 'pos' if e.shares_delta > 0 else 'neg' if e.shares_delta < 0 }}">{{ ("+" if e.shares_delta > 0 else "") ~ e.shares_delta|qty if e.shares_delta else "—" }}{% set b = presplit(e.shares_delta|abs, e.symbol, e.date) if e.shares_delta and e.symbol else "" %}{% if b %}<div class="muted presplit">{{ b }}</div>{% endif %}</td>
+    <td class="n">{{ e.holding|qty if e.holding is not none else "—" }}{% set b = presplit(e.holding, e.symbol, e.date) if e.holding and e.symbol else "" %}{% if b %}<div class="muted presplit">{{ b }}</div>{% endif %}</td>
     <td class="n">{{ e.acb_delta|money if e.acb_delta else "—" }}
       {% if e.rates %}<div class="muted ev-fx">{% for r in e.rates.split(" | ") %}<div>{{ r }}</div>{% endfor %}</div>{% endif %}</td>
     <td class="n {{ 'neg' if e.gain is not none and e.gain < 0 else 'pos' if e.gain }}"><b>{{ (("+" if e.gain > 0 else "") ~ e.gain|money) if e.gain is not none else "—" }}</b></td>

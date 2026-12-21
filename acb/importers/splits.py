@@ -48,5 +48,16 @@ def restate(t: Txn) -> Txn:
     return t
 
 
+def broker_qty(symbol: str, day: date, qty: Decimal) -> Decimal | None:
+    """The share count the broker showed on `day`, before the later split(s): None when no split came after."""
+    f = factor(symbol, day)
+    return None if f == 1 or not qty else qty / f
+
+
+def splits_in(symbol: str, start: date, end: date) -> list[tuple[date, Decimal]]:
+    """Known splits of the security between two days (first day on the new basis, ratio)."""
+    return [(when, ratio) for when, ratio in KNOWN.get(symbol, []) if start < when <= end]
+
+
 def is_known_split(symbol: str, day: date, window_days: int = 10) -> bool:
     return any(abs((day - when).days) <= window_days for when, _ in KNOWN.get(symbol, []))
