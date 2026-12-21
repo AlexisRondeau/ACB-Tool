@@ -349,6 +349,13 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
              {"label": "View transactions", "href": "/transactions?view=rows"}])
     for level, title, detail, actions in schwab_checks(snap.txns):
         add(level, title, detail, actions)
+    gaps = [g for g in coverage(snap.txns) if g["espp"] and "borrowed" not in g["text"]]
+    if gaps:
+        add("error", f"{len(gaps)} ESPP purchase(s) without their market value",
+            " ".join(f"{g['text']} {g['fix']}." for g in gaps[:5]) + (f" And {len(gaps) - 5} more." if len(gaps) > 5 else "")
+            + " Using the price paid as the cost reports the discount twice: once as salary, again as a capital gain.",
+            [{"label": "What's missing", "href": "/start#missing", "primary": True}]
+            + ([{"label": "Fix this transaction", "edit": gaps[0]["source"]}] if len(gaps) == 1 else []))
     for sym, r in snap.results.items():
         if r.missing_shares:
             add("error", f"{sym}: {r.missing_shares.normalize():f} share(s) sold that were never bought",
@@ -549,6 +556,53 @@ def fix_duplicates(store: Store) -> int:
     if n:
         store.log("fix.duplicates", count=n)
     return n
+
+
+def _broker(t: Txn) -> str:
+    a, s = (t.account or "").lower(), t.source.lower()
+    return ("fidelity" if "fidelity" in a or s.startswith("fidelity") else "schwab" if "schwab" in a or s.startswith("schwab")
+            else "etrade" if "e*trade" in a or s.startswith("etrade") else "")
+
+
+def _fix(t: Txn, what: str) -> tuple[str, str]:
+    """(the one file that fixes this ESPP purchase or vest, where to import it)."""
+    b, y = _broker(t), t.date.year
+    if b == "fidelity":
+        if t.kind == Kind.VEST and y < 2025:
+            return ("Import Schwab's Equity Awards file (it has your Fidelity vests), or this vest's Fidelity trade "
+                    "confirmation", "/import?broker=schwab")
+        return f"Import the Fidelity year-end investment report for {y}", "/import?broker=fidelity"
+    if b == "schwab":
+        return "Import the Schwab Equity Award Center file", "/import?broker=schwab"
+    if b == "etrade":
+        if t.kind == Kind.VEST:
+            return "Import the E*TRADE release confirmation (PDF) for this vest", "/import?broker=etrade"
+        return "Import the E*TRADE Benefit History (Excel)", "/import?broker=etrade"
+    return f"Enter the {what} in Price (Edit the transaction)", ""
+
+
+def coverage(txns: list[Txn]) -> list[dict]:
+    """Every ESPP purchase and RSU vest without its market value (your cost), with the one file that fixes it:
+    [{"year", "date", "text", "fix", "href", "source", "espp"}], oldest first."""
+    out = []
+    for t in sorted(txns, key=lambda t: t.date):
+        text = ""
+        if t.kind == Kind.ESPP:
+            paid = t.amount / t.qty if t.amount and t.qty else None
+            if (v := fidelity.borrowed_fmv(t)):
+                text = f"ESPP purchase of {t.date}: market value borrowed from the RSU vest of {v}, not confirmed."
+            elif fidelity.ESPP_FMV_NOTE in (t.note or ""):
+                text = f"ESPP purchase of {t.date}: no market value, only the price paid (rebuilt from your sales)."
+            elif paid is not None and t.price and abs(paid - t.price) <= Decimal("0.01"):
+                text = (f"ESPP purchase of {t.date}: valued at the price paid (${paid:.2f}/share), not the market value "
+                        "on the purchase date. The discount is taxed as salary, so your cost is the market value.")
+        elif t.kind == Kind.VEST and (not t.price or etrade.RELEASE_FMV_NOTE in (t.note or "")):
+            text = f"RSU vest of {t.date} ({_q(t.qty)} shares): no market value, so these shares count as costing $0."
+        if text:
+            fix, href = _fix(t, "market value per share on that day")
+            out.append({"year": t.date.year, "date": t.date, "text": text, "fix": fix, "href": href,
+                        "source": t.source, "espp": t.kind == Kind.ESPP})
+    return out
 
 
 def borrowed_espp(txns: list[Txn]) -> list[tuple[Txn, date]]:

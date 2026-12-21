@@ -93,15 +93,23 @@
 {% endmacro %}
 
 {# The chosen brokers' files and whether each one is in the app yet. #}
-{% macro file_list(broker_files) %}
-<ul class="filecheck">
-{% for b in broker_files %}{% for f in b.files %}
+{% macro file_row(b, f) %}
   <li class="{{ f.state }}">{{ icon("check" if f.state == "added" else "alert" if f.state == "waiting" else "file", 16) }}
-    <span><b>{{ b.label }}</b> · {{ f.label }}{% if not f.needed %} <span class="muted">(if you have it)</span>{% endif %}
-    · <span class="state">{% if f.state == "added" %}added{% if f.added > 1 %} ({{ f.added }} files){% endif %}{% elif f.state == "waiting" %}<a href="/import#history">waiting for review</a>{% else %}not imported yet{% endif %}</span></span></li>
-{% endfor %}{% if b.key == "other" %}
+    <span><b>{{ b.label }}</b> · {{ f.label }}
+    · <span class="state">{% if f.state == "added" %}added{% if f.added > 1 %} ({{ f.added }} files){% endif %}{% elif f.state == "waiting" %}<a href="/import#history">waiting for review</a>{% else %}not imported yet{% endif %}</span>
+    {% if f.why or f.only_if %}<div class="muted" style="font-size:12px">{{ ("Gives " ~ f.why) if f.needed else f.only_if|capitalize }}</div>{% endif %}</span></li>
+{% endmacro %}
+{% macro file_list(broker_files) %}
+<p class="filecheck-head"><b>Must have</b></p>
+<ul class="filecheck">
+{% for b in broker_files %}{% for f in b.files if f.needed %}{{ file_row(b, f) }}{% endfor %}{% if b.key == "other" %}
   <li class="{{ 'added' if b.done else 'missing' }}">{{ icon("check" if b.done else "file", 16) }}
     <span><b>{{ b.label }}</b> · <span class="state">{{ "transactions in the app" if b.done else "nothing added yet" }}</span></span></li>
 {% endif %}{% endfor %}
 </ul>
+{% set extra = [] %}{% for b in broker_files %}{% for f in b.files if not f.needed %}{% set _ = extra.append((b, f)) %}{% endfor %}{% endfor %}
+{% if extra %}<details class="filecheck-extra"{% if extra|selectattr("1.state", "ne", "missing")|list %} open{% endif %}>
+  <summary><b>Only if…</b> <span class="muted">{{ extra|length }} file{{ "s" if extra|length != 1 }} that only some people need</span></summary>
+  <ul class="filecheck">{% for b, f in extra %}{{ file_row(b, f) }}{% endfor %}</ul>
+</details>{% endif %}
 {% endmacro %}

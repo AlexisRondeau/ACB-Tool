@@ -13,26 +13,33 @@ from ..importers import etrade
 from ..models import Kind
 
 # What to import from each broker. needed=False: only some people have it (e.g. Gains & Losses if they sold).
-BROKERS = {
+BROKERS = {   # needed: every user of that broker must import it (why: what it gives); others say when they're needed
     "schwab": {"label": "Schwab", "short": "Schwab", "files": [
-        {"format": "schwab-brokerage", "label": "Brokerage transaction history (CSV)", "needed": True},
-        {"format": "schwab-eac", "label": "Equity Award Center transaction history (CSV)", "needed": True}]},
+        {"format": "schwab-eac", "label": "Equity Award Center transaction history (CSV)", "needed": True,
+         "why": "your RSU vests and ESPP purchases at market value (your cost)"},
+        {"format": "schwab-brokerage", "label": "Brokerage (Individual) transaction history (CSV)", "needed": True,
+         "why": "your sales and dividends"}]},
     "fidelity": {"label": "Fidelity NetBenefits", "short": "Fidelity", "files": [
-        {"format": "fidelity-netbenefits", "label": "Custom transaction summary (PDF), one per year", "needed": True},
-        {"format": "fidelity-year-end", "label": "Year-end investment report (PDF), each year: ESPP purchases and RSU vests",
-         "needed": False},
+        {"format": "fidelity-netbenefits", "label": "Custom transaction summary (PDF), one per year", "needed": True,
+         "why": "your sales"},
+        {"format": "fidelity-year-end", "label": "Year-end investment report (PDF), one per year", "needed": True,
+         "why": "each ESPP purchase at market value with all shares bought, and RSU vests (listed one by one from 2025)"},
         {"format": "fidelity-rsu-confirmation", "alt": ("fidelity-trade-confirmation", "fidelity-espp-confirmation"),
-         "label": "Optional: trade confirmations (PDF). Not needed if you import Schwab's Equity Awards file and the "
-                  "year-end reports", "needed": False}]},
+         "label": "Trade confirmations (PDF)", "needed": False,
+         "only_if": "only for Fidelity vests before 2025 that aren't in a Schwab Equity Awards file, or a sale's exact "
+                    "fees"}]},
     "etrade": {"label": "E*TRADE / VMware", "short": "E*TRADE / VMware", "files": [
         {"format": "etrade-benefit-history", "label": "Benefit History (Excel)", "needed": True,
-         "alt": "adjustedcostbase.ca"},
-        {"format": "etrade-gains-losses", "label": "Gains & Losses (Excel), each year you sold", "needed": False},
-        {"format": "etrade-trade-confirmation", "label": "Trade confirmations (PDF), for each sale's fees", "needed": False},
-        {"format": "etrade-merger-statement", "label": "Oct–Nov 2023 statement, if you held VMware at the merger",
-         "needed": False}]},
+         "alt": "adjustedcostbase.ca", "why": "your ESPP purchases and RSU releases with their values"},
+        {"format": "etrade-gains-losses", "label": "Gains & Losses (Excel), one per year", "needed": False,
+         "only_if": "only for the years you sold at E*TRADE"},
+        {"format": "etrade-merger-statement", "label": "Oct–Nov 2023 statement", "needed": False,
+         "only_if": "only if you held VMware shares at the Broadcom merger"},
+        {"format": "etrade-trade-confirmation", "label": "Trade confirmations (PDF)", "needed": False,
+         "only_if": "only for each sale's exact fees"}]},
     "questrade": {"label": "Questrade", "short": "Questrade", "files": [
-        {"format": "questrade-activities", "label": "Account activities (Excel), non-registered accounts", "needed": True}]},
+        {"format": "questrade-activities", "label": "Account activities (Excel), non-registered accounts", "needed": True,
+         "why": "your trades, dividends and tax withheld"}]},
     "other": {"label": "Other broker, by hand or from an opening balance", "short": "Other", "files": []},
 }
 ORDER = list(BROKERS)
@@ -107,9 +114,10 @@ def files(store, brokers: list[str] | None = None) -> list[dict]:
             # Benefit History values releases itself; a release confirmation is listed only for a release left without one
             n = sum(1 for t in store.txns() if t.kind == Kind.VEST and etrade.RELEASE_FMV_NOTE in (t.note or ""))
             if n:
-                spec_files.insert(1, {"format": "etrade-release-confirmation", "needed": False,
+                spec_files.insert(1, {"format": "etrade-release-confirmation", "needed": True,
                                       "label": f"Release confirmation (PDF) for the {n} RSU release{'s' if n != 1 else ''} "
-                                               "without a value"})
+                                               "without a value",
+                                      "why": "the market value of those releases (your cost)"})
         rows = [dict(f, **_file_state(imports, f["format"], f.get("alt"))) for f in spec_files]
         out.append({"key": b, "label": spec["label"], "files": rows,
                     "done": all(r["state"] != "missing" for r in rows if r["needed"])})

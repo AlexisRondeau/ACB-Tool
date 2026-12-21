@@ -58,6 +58,21 @@
   </div>
   <div>{{ file_list(qs.broker_files) }}</div>
 </div>
+{% if missing %}
+<div id="missing" class="missing-box">
+  <b>What's missing: {{ missing|length }} purchase{{ "s" if missing|length != 1 }} or vest{{ "s" if missing|length != 1 }} without their market value</b>
+  <p class="muted" style="margin:4px 0 6px">Your cost for ESPP shares and RSU vests is their market value on that day, not the price you paid.
+    Each line names the one file that fills it in.</p>
+  {% for y, gs in missing|groupby("year") %}
+  <div style="margin-top:6px"><b>{{ y }}</b>
+    <ul>
+    {% for g in gs %}<li>{{ g.text }} <b>{% if g.href %}<a href="{{ g.href }}">{{ g.fix }}</a>{% else %}{{ g.fix }}{% endif %}.</b></li>{% endfor %}
+    </ul></div>
+  {% endfor %}
+</div>
+{% elif snap.txns %}
+<p id="missing" class="muted" style="margin-top:12px">✓ Every ESPP purchase and RSU vest has its market value.</p>
+{% endif %}
 {% endif %}
 {% endcall %}
 

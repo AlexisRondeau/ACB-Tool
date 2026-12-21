@@ -339,7 +339,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     def start_page(request: Request):
         snap = services.snapshot(store, fx)
         qs = quickstart.status(store, snap, lock_state(request))
-        return page(request, "start.html", snap=snap, qs=qs, qs_left=qs["total"] - qs["done"], qs_total=qs["total"])
+        return page(request, "start.html", snap=snap, qs=qs, missing=services.coverage(snap.txns), qs_left=qs["total"] - qs["done"], qs_total=qs["total"])
 
     @app.post("/api/quickstart")
     async def save_quickstart(request: Request):

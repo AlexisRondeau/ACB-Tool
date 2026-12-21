@@ -330,3 +330,9 @@ dialog.pass-dialog { width: min(480px, 96vw); }
 button.linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
 button.linkish:hover { color: var(--accent-hover); }
 .qs-skip { margin: 10px 0 0; font-size: 13px; }
+.filecheck-head { margin: 0 0 2px; }
+.filecheck-extra { margin-top: 10px; }
+.filecheck-extra > summary { cursor: pointer; font-weight: 600; }
+.filecheck .why { display: block; font-size: 12px; color: var(--text-2); }
+.missing-box { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--warn-bg); border: 1px solid var(--border); }
+.missing-box ul { margin: 2px 0 0 18px; padding: 0; } .missing-box li { margin: 2px 0; }
