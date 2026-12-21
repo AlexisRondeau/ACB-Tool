@@ -63,6 +63,7 @@ FORMAT_LABELS = {
     "td-statement": "TD Direct Investing statement", "fidelity-netbenefits": "Fidelity custom transaction summary",
     "fidelity-year-end": "Fidelity year-end report",
     "fidelity-rsu-confirmation": "Fidelity RSU distribution confirmation",
+    "fidelity-espp-confirmation": "Fidelity ESPP purchase confirmation",
     "fidelity-trade-confirmation": "Fidelity trade confirmation", "questrade-activities": "Questrade account activities"}
 SUPPORTED = {
     ".csv": "CSV files the app reads: Schwab brokerage and Equity Awards transaction history, and AdjustedCostBase.ca "
@@ -446,6 +447,13 @@ class Store:
                 elif td.detect(text):
                     fmt = "td-statement"
                     txns, warnings = td.parse_text(text, _safe_name(filename))
+                elif fidelity.detect_espp_confirmation(text):
+                    fmt = "fidelity-espp-confirmation"
+                    found, warnings = fidelity.parse_espp_confirmation(text, _safe_name(filename))
+                    ups, txns, confirmed, notes = fidelity.match_year_end(found, existing, fidelity.ESPP_CONF)
+                    updates += ups
+                    proof += confirmed
+                    warnings += notes
                 elif fidelity.detect_sale_confirmation(text):
                     fmt = "fidelity-trade-confirmation"
                     txns, warnings = fidelity.parse_sale_confirmation(text, _safe_name(filename))
@@ -534,7 +542,8 @@ class Store:
                     if done:
                         txns = [t for t in txns if id(t) not in done]
                         warnings.append(f"{len(done)} ESPP purchase(s) in these sales are already complete from your "
-                                        "Fidelity year-end report (all shares bought, with their market value), so they "
+                                        "Fidelity year-end report or purchase confirmation (all shares bought, with their "
+                                        "market value), so they "
                                         "aren't rebuilt from the sales again.")
                     warnings += fidelity.fill_espp_fmv(txns, existing)
                 else:

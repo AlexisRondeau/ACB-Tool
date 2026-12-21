@@ -92,3 +92,11 @@ def test_newer_etrade_trade_confirmation_through_the_browser_reader(tmp_path):
         assert etrade.detect_trade_confirmation(text)
         (t,), _ = etrade.parse_trade_confirmation(text, "conf.pdf")
         assert (t.date, t.qty, t.price, t.fees) == (date(2023, 12, 11), D(520), D("99.900"), D("10.37"))
+
+
+def test_espp_confirmation_through_the_browser_reader(tmp_path):
+    from test_fidelity import _espp_conf
+    for text in _both(_pdf(tmp_path / "espp.pdf", [[c] for c in _espp_conf().split("\n") if c])):
+        assert fidelity.detect_espp_confirmation(text)
+        (t,), _ = fidelity.parse_espp_confirmation(text, "espp.pdf")
+        assert (t.date, t.qty, t.price, t.amount) == (date(2025, 3, 14), D(40), D("195.54"), D("5576.80"))

@@ -24,16 +24,19 @@
   <p class="muted">The app reads the sales lot by lot and rebuilds ESPP purchases from them. RSU vests come from the
     year-end report below (2025 on) and, if your plan moved to Schwab, from Schwab's Equity Awards file: Schwab copies
     your Fidelity vest history, and the app keeps each vest once.</p>
-  <h3>Optional: trade confirmations (RSU vests and sales)</h3>
+  <h3>Optional: trade confirmations (RSU vests, ESPP purchases and sales)</h3>
   <p class="muted"><b>Not needed if you import Schwab's Equity Awards file and the year-end reports.</b> Only useful
     for Fidelity vests before 2025 that aren't in a Schwab file, or for the exact fee of each sale (a few cents).</p>
   <ol>
     <li>On netbenefits.com → <b>Statements &amp; records</b> → <b>Trade confirmations</b>, save each confirmation as PDF.
-      There are two kinds, both named "trade confirmation": <b>RSU distributions</b> ("… shares were distributed") and
-      <b>sales</b> ("You sold … at …"). Drop them all at once: the app tells them apart.</li>
+      There are three kinds, all named "trade confirmation": <b>RSU distributions</b> ("… shares were distributed"),
+      <b>ESPP purchases</b> ("You purchased … at … purchase price") and <b>sales</b> ("You sold … at …"). Drop them all
+      at once: the app tells them apart.</li>
   </ol>
   <p class="muted">An RSU distribution gives the vest date, the shares netted to cover the tax and the market value per
-    share (your cost): the app adds the shares you received at that value. A sale gives the exact price and fees: it
+    share (your cost): the app adds the shares you received at that value. An ESPP purchase gives the shares bought, the
+    price paid and the market value (your cost): it completes the purchase if it's already there (year-end report or
+    rebuilt from your sales), or adds it. A sale gives the exact price and fees: it
     completes the sale from your transaction summary, or adds it if it isn't there yet. Nothing is added twice.</p>
   <h3>Plus the year-end investment report, for ESPP and RSU vests</h3>
   <ol>

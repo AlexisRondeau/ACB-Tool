@@ -358,3 +358,73 @@ def test_sale_confirmation_that_only_completes_a_sale_says_so_in_the_upload_box(
     import pytest
     with pytest.raises(ValueError):
         st.accept(rec["id"], [])
+
+
+def _espp_conf(qty="40", paid="139.4200", market="7,821.60", contrib="5,576.80", gain="2,244.80", day="MAR/14/2025",
+               symbol="ACME"):
+    """Made-up Fidelity ESPP purchase confirmation, laid out as the PDF text comes out (amounts before their labels)."""
+    return f"""Confirmation of purchase made through your
+EXAMPLE CORP ESPP on {day}.
+YOU PURCHASED {qty} AT ${paid} PURCHASE PRICE
+SECURITY DESCRIPTION
+SYMBOL: {symbol}
+EXAMPLE CORP COM
+${market}
+${contrib}
+${gain}
+${contrib}
+{qty}
+PLEASE RETAIN THIS STATEMENT FOR YOUR RECORDS
+Market Value at Purchase
+Accumulated Contributions
+Gain
+PURCHASE INFORMATION
+JANE SAMPLE
+FIDELITY STOCK PLAN SERVICES, LLC
+Offering period: SEP/15/2024 - {day}
+"""
+
+
+def test_espp_confirmation_gives_market_value_and_price_paid():
+    text = _espp_conf()
+    assert fidelity.detect_espp_confirmation(text)
+    assert not (fidelity.detect_sale_confirmation(text) or fidelity.detect_rsu_confirmation(text)
+                or fidelity.detect_year_end(text) or fidelity.detect(text))
+    (t,), warnings = fidelity.parse_espp_confirmation(text, "e.pdf")
+    assert (t.date, t.kind, t.symbol, t.qty, t.price, t.amount) == (
+        date(2025, 3, 14), Kind.ESPP, "ACME", D(40), D("195.54"), D("5576.80")) and warnings == []
+    # before the 10-for-1 split: today's basis, same cost
+    (t,), _ = fidelity.parse_espp_confirmation(_espp_conf("4", "1394.2000", "7,821.60", day="MAR/14/2024",
+                                                          symbol="AVGO"), "e.pdf")
+    assert (t.qty, t.price) == (D(40), D("195.54")) and "split-adjusted x10" in t.note
+    # no market value that adds up: not guessed
+    txns, warnings = fidelity.parse_espp_confirmation(_espp_conf(market="9,999.99"), "e.pdf")
+    assert txns == [] and "market value" in warnings[0]
+
+
+def test_espp_confirmation_completes_the_purchase_and_never_duplicates(tmp_path, monkeypatch):
+    from acb.web.store import Store
+    st = Store(tmp_path / "a")                                     # nothing there yet: added
+    rec = _stage(st, monkeypatch, _espp_conf(), "e.pdf")
+    assert rec["format"] == "fidelity-espp-confirmation"
+    assert [(t.qty, t.price) for t in st.txns() if t.kind == Kind.ESPP] == [(D(40), D("195.54"))]
+    rec = _stage(st, monkeypatch, _espp_conf(), "e-again.pdf")      # the same file again: nothing added
+    assert len([t for t in st.txns() if t.kind == Kind.ESPP]) == 1
+
+    st = Store(tmp_path / "b")                                     # 25 rebuilt from sales, market value borrowed
+    st.add({"date": "2025-03-14", "kind": "ESPP", "symbol": "ACME", "qty": "25", "price": "190", "amount": "3485.50",
+            "currency": "USD", "account": "Fidelity Stock Plan", "source": "fidelity:espp-rebuilt",
+            "note": f"ESPP purchase rebuilt from Fidelity sale lots: paid US$139.42/sh; FMV US$190 taken from the RSU "
+                    f"vest of 2025-03-17: {fidelity.CHECK_FMV}"})
+    rec = _stage(st, monkeypatch, _espp_conf(), "e.pdf")
+    espp = sorted((t.qty, t.price) for t in st.txns() if t.kind == Kind.ESPP)
+    assert espp == [(D(15), D("195.54")), (D(25), D("195.54"))]    # exact value filled in, unsold 15 added
+    rebuilt = next(t for t in st.txns() if t.source == "fidelity:espp-rebuilt")
+    assert fidelity.borrowed_fmv(rebuilt) is None and fidelity.ESPP_CONF in rebuilt.note
+    assert {d["name"] for d in st.documents_for("fidelity:espp-rebuilt")} >= {"e.pdf"}
+
+    st = Store(tmp_path / "c")                                     # already complete from the year-end report
+    st.add({"date": "2025-03-14", "kind": "ESPP", "symbol": "ACME", "qty": "40", "price": "195.54",
+            "currency": "USD", "source": "fidelity:ye:abc:0", "note": f"ESPP purchase, {fidelity.YEAR_END} 2025"})
+    rec = _stage(st, monkeypatch, _espp_conf(), "e.pdf")
+    assert rec["outcome"]["kind"] == "completed" and len(st.txns()) == 1

@@ -21,7 +21,7 @@ BROKERS = {
         {"format": "fidelity-netbenefits", "label": "Custom transaction summary (PDF), one per year", "needed": True},
         {"format": "fidelity-year-end", "label": "Year-end investment report (PDF), each year: ESPP purchases and RSU vests",
          "needed": False},
-        {"format": "fidelity-rsu-confirmation", "alt": "fidelity-trade-confirmation",
+        {"format": "fidelity-rsu-confirmation", "alt": ("fidelity-trade-confirmation", "fidelity-espp-confirmation"),
          "label": "Optional: trade confirmations (PDF). Not needed if you import Schwab's Equity Awards file and the "
                   "year-end reports", "needed": False}]},
     "etrade": {"label": "E*TRADE / VMware", "short": "E*TRADE / VMware", "files": [
@@ -86,8 +86,9 @@ def record_check(store, symbol: str, shares: Decimal) -> None:
     store.log("broker.check", symbol=symbol, shares=str(shares), result="match")
 
 
-def _file_state(imports: list[dict], fmt: str, alt: str | None = None) -> dict:
-    mine = [i for i in imports if i.get("format") in (fmt, alt) and i.get("status") in ("accepted", "staged")]
+def _file_state(imports: list[dict], fmt: str, alt: str | tuple | None = None) -> dict:
+    fmts = {fmt, *(alt if isinstance(alt, tuple) else (alt,))}
+    mine = [i for i in imports if i.get("format") in fmts and i.get("status") in ("accepted", "staged")]
     added = [i for i in mine if i["status"] == "accepted"]
     return {"added": len(added), "waiting": len(mine) - len(added),
             "state": "added" if added else "waiting" if mine else "missing"}

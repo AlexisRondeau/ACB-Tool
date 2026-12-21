@@ -163,17 +163,20 @@ def parse_year_end_vests(text: str, filename: str = "") -> list[Txn]:
 
 
 def _completed(t: Txn) -> bool:
-    return t.source.startswith(YE_PREFIX) or YEAR_END in (t.note or "")
+    """An ESPP purchase already complete (all shares bought, market value) from a year-end report or a purchase
+    confirmation."""
+    note = t.note or ""
+    return t.source.startswith((YE_PREFIX, ESPP_PREFIX)) or YEAR_END in note or ESPP_CONF in note
 
 
-def match_year_end(found: list[Txn], existing: list[Txn]) -> tuple[list[tuple[str, dict, str]], list[Txn], list[str],
-                                                                       list[str]]:
-    """How the report's ESPP purchases meet the transactions already there.
-    Returns (updates to existing rows, rows still to add, sources of rows it confirms, notes for the review)."""
+def match_year_end(found: list[Txn], existing: list[Txn], label: str = YEAR_END
+                   ) -> tuple[list[tuple[str, dict, str]], list[Txn], list[str], list[str]]:
+    """How the ESPP purchases of a year-end report (or purchase confirmation: `label`) meet the transactions already
+    there. Returns (updates to existing rows, rows still to add, sources of rows it confirms, notes for the review)."""
     updates, add, proof, notes = [], [], [], []
     for t in found:
         rows = [x for x in existing if x.kind == Kind.ESPP and x.symbol == t.symbol and x.date == t.date]
-        mine = f"{YEAR_END}: {t.qty.normalize():f} sh bought, market value US${t.price.normalize():f}/sh"
+        mine = f"{label}: {t.qty.normalize():f} sh bought, market value US${t.price.normalize():f}/sh"
         if any(_completed(x) for x in rows):
             proof += [x.source for x in rows]
             notes.append(f"ESPP purchase of {t.date}: already complete in your transactions.")
@@ -182,7 +185,7 @@ def match_year_end(found: list[Txn], existing: list[Txn]) -> tuple[list[tuple[st
         for x in rows:                                  # rebuilt from the shares sold: right market value now
             note = BORROWED.sub("", x.note or "").replace(ESPP_FMV_NOTE, "").strip().rstrip(";:").strip()
             updates.append((x.source, {"price": str(t.price), "note": note.rstrip("; ") + f" | {mine}"},
-                            "market value from the Fidelity year-end report"))
+                            f"market value from the {label}"))
             proof.append(x.source)
         if rows and have >= t.qty:
             notes.append(f"ESPP purchase of {t.date}: market value US${t.price.normalize():f}/sh filled in on the "
@@ -201,6 +204,64 @@ def match_year_end(found: list[Txn], existing: list[Txn]) -> tuple[list[tuple[st
             t.qty, t.amount = rest, (rest * paid).quantize(Decimal("0.01"))
         add.append(t)
     return updates, add, proof, notes
+
+
+# ---------------------------------------------------------------- ESPP purchase confirmation
+ESPP_CONF = "Fidelity ESPP purchase confirmation"
+ESPP_PREFIX = "fidelity:espp:"
+_ESPP_START = "Confirmation of purchase made through your"
+_ESPP_DATE = re.compile(r"ESPP on ([A-Z]{3}/\d{2}/\d{4})")
+_ESPP_BOUGHT = re.compile(r"YOU PURCHASED ([\d,]+(?:\.\d+)?) AT \$([\d,]+\.\d+) PURCHASE PRICE")
+_ESPP_PERIOD = re.compile(r"Offering period: ?([A-Z]{3}/\d{2}/\d{4}) ?- ?([A-Z]{3}/\d{2}/\d{4})")
+_AMOUNT = re.compile(r"\$([\d,]+\.\d{2})")
+
+
+def _mon(s: str) -> date:
+    """"MAR/14/2025" -> date."""
+    return datetime.strptime(s.title(), "%b/%d/%Y").date()
+
+
+def detect_espp_confirmation(text: str) -> bool:
+    flat = " ".join(text.split())
+    return _ESPP_START in flat and bool(_ESPP_BOUGHT.search(flat)) and "FIDELITY STOCK PLAN SERVICES" in flat
+
+
+def parse_espp_confirmation(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
+    """One ESPP purchase per confirmation: date, shares, price paid, and the market value at purchase (the ACB in
+    Canada: the discount is taxed as employment income). The market value is the largest amount of the "Purchase
+    information" box, checked against price paid + gain. Shares and prices are put on today's split basis."""
+    flat = " ".join(text.split())
+    starts = [m.start() for m in re.finditer(re.escape(_ESPP_START), flat)] + [len(flat)]
+    txns, warnings = [], []
+    for a, b in zip(starts, starts[1:]):
+        block = flat[a:b]
+        d, bought, sym = _ESPP_DATE.search(block), _ESPP_BOUGHT.search(block), _RSU_SYMBOL.search(block)
+        if not (d and bought and sym):
+            warnings.append(f"{filename}: an ESPP purchase couldn't be read in full (date, shares or symbol): enter it "
+                            "by hand.")
+            continue
+        day, symbol = _mon(d.group(1)), sym.group(1)
+        qty, paid = _m(bought.group(1)), _m(bought.group(2))
+        contributions = (qty * paid).quantize(Decimal("0.01"))
+        amounts = sorted({_m(x) for x in _AMOUNT.findall(block)})
+        market = amounts[-1] if amounts else Decimal(0)
+        if not market or market < contributions or not any(abs(market - contributions - g) <= Decimal("0.02")
+                                                            for g in amounts + [Decimal(0)]):
+            warnings.append(f"{filename}: the market value of the ESPP purchase of {day} wasn't found: enter it by hand "
+                            "(Market Value at Purchase ÷ shares).")
+            continue
+        fmv = (market / qty).quantize(Decimal("0.0001"))
+        period = _ESPP_PERIOD.search(block)
+        f = splits.factor(symbol, day)
+        note = (f"{ESPP_CONF}: {qty.normalize():f} sh bought, paid US${paid.normalize():f}/sh, market value "
+                f"US${fmv.normalize():f}/sh on the purchase date"
+                + (f"; offering period {_mon(period.group(1))} to {_mon(period.group(2))}" if period else ""))
+        if f != 1:
+            note += f" (split-adjusted x{f.normalize():f})"
+        key = hashlib.sha1(f"espp|{symbol}|{day}|{qty}|{fmv}".encode()).hexdigest()[:12]
+        txns.append(Txn(date=day, kind=Kind.ESPP, symbol=symbol, qty=qty * f, price=fmv / f, amount=contributions,
+                        currency="USD", account="Fidelity Stock Plan", source=f"{ESPP_PREFIX}{key}", note=note))
+    return txns, warnings
 
 
 def covered_by_year_end(txns: list[Txn], existing: list[Txn]) -> list[Txn]:
