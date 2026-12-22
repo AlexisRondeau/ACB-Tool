@@ -29,6 +29,7 @@ from .. import dedupe
 from ..importers import PARSERS, acbca, schwab
 from ..importers import etrade, fidelity, pdf_text, questrade, td
 from ..models import Kind, Txn
+from . import quickstart
 
 DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": "0.5331",
                     "province": "QC", "inclusion_rate": "0.5"}
@@ -482,6 +483,7 @@ class Store:
         rec = {"id": uuid.uuid4().hex[:10], "filename": _safe_name(filename), "doc": doc_hash, "format": fmt,
                "created": _now(), "status": status,
                "warnings": warnings, "text": text[:200000], "rows": rows, "added": [], "skipped": 0,
+               "years": quickstart.years_of(fmt or "", rows, text, _safe_name(filename)),
                "outcome": outcome, "replaces": replaces, "copy_dates": copy_dates, "reduced": m.reduced,
                "known": m.known, "seen": sorted(x.source for x in existing)}
         self._write_json(f"staging/{rec['id']}.json", rec)

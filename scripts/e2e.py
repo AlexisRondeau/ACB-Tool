@@ -173,11 +173,8 @@ def browser_edition(p) -> None:
         pg.check("#qs-brokers input[value=schwab]")
         pg.click("#qs-brokers button")
         pg.wait_for_selector("text=1 of 7 done", timeout=30_000)
-        check(not pg.is_visible("text=Schwab: two CSV files") and pg.is_visible(".qs-howto summary >> text=0 of 2 files"),
-              "quick start: broker steps start closed, with the files left")
-        pg.click(".qs-howto summary")
-        check(pg.is_visible("text=Schwab: two CSV files") and pg.locator("#dropzone").count() == 1,
-              "quick start: choosing a broker shows its download steps and a drop zone")
+        check(pg.is_visible("text=Equity Awards history") and pg.is_visible(".need.must") and pg.locator("#dropzone").count() == 1
+              and pg.locator(".filecheck li.added").count() == 0, "quick start: choosing a broker lists its files and a drop zone")
         pg.set_input_files("#fileinput", str(FIXTURE))
         pg.wait_for_selector("#accept-btn", timeout=60_000)
         check("5 rows" in pg.inner_text(".card b"), "upload proposes the file's rows for review")

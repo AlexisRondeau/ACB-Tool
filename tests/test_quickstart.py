@@ -48,12 +48,12 @@ def test_guide_ticks_steps_off_as_the_data_comes_in(client):
     assert c.post("/api/quickstart", json={"brokers": ["fidelity", "schwab"]}).json()["brokers"] == ["schwab", "fidelity"]
     assert json.loads((data / "quickstart.json").read_text())["brokers"] == ["schwab", "fidelity"]
     page = c.get("/start").text
-    assert "1 of 6 done" in page and "Equity Award Center transaction history" in page and "not imported yet" in page
+    assert "1 of 6 done" in page and "Equity Awards history" in page and '<li class="missing">' in page
 
     # Schwab's two files: waiting for review, then added. Fidelity still missing, so the files step stays open.
     iid = import_accept(c, EAC)
     page = c.get("/start").text
-    assert "waiting for review" in page and f'href="/import/{iid}?from=start"' in page
+    assert "1 to review" in page and f'href="/import/{iid}?from=start"' in page
     accept(c, data, iid)
     accept(c, data, import_accept(c, BRK))
     s = steps(data)
@@ -87,10 +87,10 @@ def test_import_page_has_broker_tabs_and_the_files_still_missing(client):
     c, _ = client
     page = c.get("/import").text
     assert 'data-tabs="broker"' in page and 'data-tab="fidelity"' in page and 'data-panel="etrade"' in page
-    assert "Not sure which files you need?" in page and 'href="/start"' in page
+    assert "Which files do I need?" in page and 'href="/start"' in page
     c.post("/api/quickstart", json={"brokers": ["fidelity"]})
     page = c.get("/import").text
-    assert 'data-tab="fidelity" aria-selected="true"' in page and "Custom transaction summary (PDF)" in page
+    assert 'data-tab="fidelity" aria-selected="true"' in page and "Custom transaction summary</b>" in page
     assert 'data-tab="schwab" aria-selected="true"' in c.get("/import?broker=schwab").text
 
 
@@ -125,7 +125,7 @@ def test_etrade_lists_release_confirmations_only_for_releases_without_a_value(tm
     assert not any("Release confirmation" in l for l in labels())
     st._save([Txn(date=date(2022, 2, 1), kind=Kind.VEST, symbol="VMW", qty=Decimal(9), currency="USD", source="x",
                   note=f"E*TRADE RSU release; {etrade.RELEASE_FMV_NOTE} (on the release confirmation)")])
-    assert "Release confirmation (PDF) for the 1 RSU release without a value" in labels()
+    assert "Release confirmation for the 1 RSU release without a value" in labels()
 
 
 def test_step_4_can_be_skipped_and_asks_again_for_a_new_security(tmp_path):
@@ -172,12 +172,71 @@ def test_browser_edition_suggests_the_passphrase_lock_as_an_optional_step(tmp_pa
     assert "Your data in this browser is encrypted" in html and left(html) == before - 1
 
 
-def test_broker_procedures_start_closed(client):
-    import re
+def test_one_list_of_files_per_broker_on_both_pages(client):
     c, _ = client
     c.post("/api/quickstart", json={"brokers": ["schwab", "questrade"]})
-    start = c.get("/start").text
-    assert '<details class="howto qs-howto">' in start and "qs-howto\" open" not in start
-    assert re.search(r"0 of\s+2 files imported", start) and re.search(r"0 of\s+1 file imported", start)
-    assert '<details class="card howto" id="howto">' in c.get("/import").text          # closed
-    assert '<details class="card howto" id="howto" open>' in c.get("/import?broker=etrade").text   # a link to a broker
+    start, imp = c.get("/start").text, c.get("/import?broker=etrade").text
+    for page in (start, imp):
+        assert "Equity Awards history" in page and "Must have" in page and "<details class=\"more\">" in page
+    assert 'data-tab="fidelity"' not in start and 'data-tab="fidelity"' in imp       # the guide: only the chosen brokers
+    assert 'data-tab="etrade" aria-selected="true"' in imp
+
+
+def _imports(st, *recs):
+    st._write_json("imports.json", [{"id": str(n), "doc": "d", "created": f"2026-01-{n + 1:02d}T10:00:00", "added": [], "proposed": 1,
+                                     "warnings": [], **r} for n, r in enumerate(recs)])
+
+
+def test_years_in_and_missing(tmp_path, monkeypatch):
+    from acb.web import quickstart as q
+    from acb.web.store import Store
+    from datetime import date
+
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 6, 1)
+    monkeypatch.setattr(q, "date", Today)
+    st = Store(tmp_path / "d")
+    summary = lambda y, **k: {"format": "fidelity-netbenefits", "filename": "s.pdf", "status": "accepted", "years": [y] if y else [], **k}
+    report = lambda y: summary(y, format="fidelity-year-end")
+    files = lambda: {f["format"]: f for f in q.files(st, ["fidelity"])[0]["files"]}
+    _imports(st, summary(2023), summary(2026, status="staged"), summary(2024), report(2024))
+    f = files()
+    assert f["fidelity-netbenefits"]["years"] == [2023, 2024, 2026] and f["fidelity-netbenefits"]["gap_years"] == [2025]
+    assert f["fidelity-netbenefits"]["waiting_years"] == [2026] and not f["fidelity-netbenefits"]["complete"]
+    assert f["fidelity-year-end"]["gap_years"] == [2023, 2025]                         # 2026's isn't out yet
+    _imports(st, summary(2023), summary(2026), summary(None))                          # one can't be placed: no guess
+    assert "gap_years" not in files()["fidelity-netbenefits"] and "gap_years" not in files()["fidelity-year-end"]
+    assert not files()["fidelity-rsu-confirmation"]["skip"]
+    _imports(st, {"format": "schwab-eac", "filename": "e.csv", "status": "accepted", "years": [2025]})
+    assert files()["fidelity-rsu-confirmation"]["skip"]
+
+
+def test_the_year_of_a_file():
+    from acb.web.quickstart import years_of
+    sale, buy = ({"row": {"kind": k, "date": d}} for k, d in (("SELL", "2024-08-20"), ("ESPP", "2022-09-15")))
+    assert years_of("fidelity-netbenefits", [buy, sale], "", "x.pdf") == [2024]
+    assert years_of("fidelity-netbenefits", [], "", "2025-Custom transaction summary.pdf") == [2025]
+    assert years_of("fidelity-netbenefits", [], "", "summary 12345678.pdf") == []
+    assert years_of("fidelity-year-end", [buy], "2023 YEAR-END INVESTMENT REPORT January 1, 2023 - December 31, 2023", "x.pdf") == [2023]
+    assert years_of("schwab-brokerage", [buy, sale], "", "2026.csv") == [2024]
+
+
+def test_files_to_review_come_first_then_move_to_their_place(client):
+    from acb.web.store import Store
+    c, data = client
+    base = {"format": "fidelity-netbenefits", "status": "accepted"}
+    _imports(Store(data), dict(base, filename="f2023.pdf", years=[2023]), dict(base, filename="f2025.pdf", years=[2025]),
+             {"format": "schwab-eac", "filename": "eac.csv", "status": "accepted", "years": [2026]},
+             dict(base, filename="f2024.pdf", years=[2024], status="staged"))
+    page = c.get("/import").text
+    at = page.index
+    assert 'id="to-review"' in page and at("1 file waiting for your review") < at("f2024.pdf") < at('id="dropzone"')
+    assert at('id="dropzone"') < at("eac.csv") < at("f2025.pdf") < at("f2023.pdf")
+    st = Store(data)
+    recs = st.imports()
+    recs[3]["status"] = "accepted"
+    st._write_json("imports.json", recs)
+    page = c.get("/import").text
+    assert 'id="to-review"' not in page and page.index("f2025.pdf") < page.index("f2024.pdf") < page.index("f2023.pdf")

@@ -6,40 +6,52 @@ backup made after the last import. The brokers chosen are kept in quickstart.jso
 """
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 
-from ..importers import etrade
+from ..importers import etrade, fidelity
 from ..models import Kind
 
-# What to import from each broker. needed=False: only some people have it (e.g. Gains & Losses if they sold).
-BROKERS = {   # needed: every user of that broker must import it (why: what it gives); others say when they're needed
-    "schwab": {"label": "Schwab", "short": "Schwab", "files": [
-        {"format": "schwab-eac", "label": "Equity Award Center transaction history (CSV)", "needed": True,
-         "why": "your RSU vests and ESPP purchases at market value (your cost)"},
-        {"format": "schwab-brokerage", "label": "Brokerage (Individual) transaction history (CSV)", "needed": True,
-         "why": "your sales and dividends"}]},
-    "fidelity": {"label": "Fidelity NetBenefits", "short": "Fidelity", "files": [
-        {"format": "fidelity-netbenefits", "label": "Custom transaction summary (PDF), one per year", "needed": True,
-         "why": "your sales"},
-        {"format": "fidelity-year-end", "label": "Year-end investment report (PDF), one per year", "needed": True,
-         "why": "each ESPP purchase at market value with all shares bought, and RSU vests (listed one by one from 2025)"},
+# For each broker, its files: what each one gives (why), where to click (path), and for a file that only some people
+# need, when (only_if). yearly: one file per year ("gaps": a year without one is worth asking about).
+BROKERS = {
+    "schwab": {"label": "Schwab", "short": "Schwab", "login": "Log in at schwab.com. Export each account separately.", "files": [
+        {"format": "schwab-eac", "label": "Equity Awards history", "type": "CSV", "needed": True,
+         "why": "RSU vests and ESPP purchases",
+         "path": ["Accounts", "Transaction History", "account Equity Award Center", "widest date range", "Export"]},
+        {"format": "schwab-brokerage", "label": "Individual account history", "type": "CSV", "needed": True,
+         "why": "sales and dividends",
+         "path": ["Accounts", "Transaction History", "account Individual", "widest date range", "Export"]}]},
+    "fidelity": {"label": "Fidelity NetBenefits", "short": "Fidelity", "login": "Log in at netbenefits.com, then open Stock plans.",
+                 "files": [
+        {"format": "fidelity-netbenefits", "label": "Custom transaction summary", "type": "PDF", "needed": True,
+         "yearly": True, "gaps": True, "none": "skip it if you sold nothing that year", "why": "sales",
+         "path": ["Statements & records", "Custom transaction summary", "pick a year", "View transactions", "save as PDF"]},
+        {"format": "fidelity-year-end", "label": "Year-end investment report", "type": "PDF", "needed": True,
+         "yearly": True, "gaps": True, "none": "skip it if you had no shares there that year",
+         "why": "ESPP purchases, and RSU vests from 2025",
+         "path": ["Statements & records", "Year-end investment report", "save as PDF"]},
         {"format": "fidelity-rsu-confirmation", "alt": ("fidelity-trade-confirmation", "fidelity-espp-confirmation"),
-         "label": "Trade confirmations (PDF)", "needed": False,
-         "only_if": "only for a sale's exact fees. Skip the RSU ones if you import Schwab's Equity Awards file: it "
-                    "already lists your Fidelity vests (importing both is fine, the copy is left out)"}]},
-    "etrade": {"label": "E*TRADE / VMware", "short": "E*TRADE / VMware", "files": [
-        {"format": "etrade-benefit-history", "label": "Benefit History (Excel)", "needed": True,
-         "alt": "adjustedcostbase.ca", "why": "your ESPP purchases and RSU releases with their values"},
-        {"format": "etrade-gains-losses", "label": "Gains & Losses (Excel), one per year", "needed": False,
-         "only_if": "only for the years you sold at E*TRADE"},
-        {"format": "etrade-merger-statement", "label": "Oct–Nov 2023 statement", "needed": False,
-         "only_if": "only if you held VMware shares at the Broadcom merger"},
-        {"format": "etrade-trade-confirmation", "label": "Trade confirmations (PDF)", "needed": False,
-         "only_if": "only for each sale's exact fees"}]},
-    "questrade": {"label": "Questrade", "short": "Questrade", "files": [
-        {"format": "questrade-activities", "label": "Account activities (Excel), non-registered accounts", "needed": True,
-         "why": "your trades, dividends and tax withheld"}]},
+         "label": "Trade confirmations", "type": "PDF", "needed": False, "covered_by": "schwab-eac",
+         "covered": "your Schwab Equity Awards file already lists your Fidelity vests",
+         "only_if": "you have no Schwab Equity Awards file, for RSU vests before 2025 or since your last year-end report",
+         "path": ["Statements & records", "Trade confirmations", "save each one as PDF"]}]},
+    "etrade": {"label": "E*TRADE / VMware", "short": "E*TRADE / VMware", "login": "Log in at etrade.com.", "files": [
+        {"format": "etrade-benefit-history", "label": "Benefit History", "type": "Excel", "needed": True,
+         "alt": "adjustedcostbase.ca", "why": "ESPP purchases and RSU vests",
+         "path": ["Stock Plan", "My Account", "Benefit History", "Download Expanded"]},
+        {"format": "etrade-gains-losses", "label": "Gains & Losses", "type": "Excel", "needed": False, "yearly": True,
+         "only_if": "you sold shares at E*TRADE: one file for each year with a sale",
+         "path": ["Stock Plan", "My Account", "Gains & Losses", "pick a year", "Download Expanded"]},
+        {"format": "etrade-merger-statement", "label": "October–November 2023 statement", "type": "PDF", "needed": False,
+         "only_if": "you held VMware shares on Nov 22, 2023 (Broadcom merger)", "path": ["Documents", "Statements"]},
+        {"format": "etrade-trade-confirmation", "label": "Trade confirmations", "type": "PDF", "needed": False,
+         "only_if": "you want the exact commission and fees of each sale", "path": ["Documents", "Confirmations"]}]},
+    "questrade": {"label": "Questrade", "short": "Questrade", "login": "Log in at questrade.com.", "files": [
+        {"format": "questrade-activities", "label": "Account activity", "type": "Excel", "needed": True,
+         "why": "trades, dividends and tax withheld",
+         "path": ["Reports", "Account activity", "non-registered account", "widest date range", "Export to Excel"]}]},
     "other": {"label": "Other broker, by hand or from an opening balance", "short": "Other", "files": []},
 }
 ORDER = list(BROKERS)
@@ -93,12 +105,74 @@ def record_check(store, symbol: str, shares: Decimal) -> None:
     store.log("broker.check", symbol=symbol, shares=str(shares), result="match")
 
 
-def _file_state(imports: list[dict], fmt: str, alt: str | tuple | None = None) -> dict:
-    fmts = {fmt, *(alt if isinstance(alt, tuple) else (alt,))}
-    mine = [i for i in imports if i.get("format") in fmts and i.get("status") in ("accepted", "staged")]
+def _formats(f: dict) -> set[str]:
+    alt = f.get("alt") or ()
+    return {f["format"], *(alt if isinstance(alt, tuple) else (alt,))}
+
+
+def _file_state(imports: list[dict], f: dict) -> dict:
+    mine = [i for i in imports if i.get("format") in _formats(f) and i.get("status") in ("accepted", "staged")]
     added = [i for i in mine if i["status"] == "accepted"]
     return {"added": len(added), "waiting": len(mine) - len(added),
             "state": "added" if added else "waiting" if mine else "missing"}
+
+
+_YEAR = re.compile(r"(?<!\d)20[0-3]\d(?!\d)")
+
+
+def years_of(fmt: str, rows: list[dict], text: str, filename: str) -> list[int]:
+    """The year(s) a file is about: a year-end report says so; otherwise the years of its sales (a yearly report also
+    rebuilds purchases of earlier years), then of its latest row, then the year in its name. [] when nothing tells."""
+    if fmt == "fidelity-year-end" and (y := fidelity.year_end_year(text)):
+        return [y]
+    rows = [r.get("row", r) for r in rows]
+    dated = [(r.get("kind"), int(str(r["date"])[:4])) for r in rows if str(r.get("date", ""))[:4].isdigit()]
+    if fmt in ("fidelity-netbenefits", "etrade-gains-losses"):
+        found = {y for k, y in dated if k == "SELL"}
+        if found:
+            return sorted(found)
+    elif dated:
+        return [max(y for _, y in dated)]
+    return sorted({int(y) for y in _YEAR.findall(filename)})[-1:]
+
+
+def _import_years(store, rec: dict) -> list[int]:
+    """years_of an import; one made before the year was recorded is read once from its stored rows."""
+    if "years" in rec:
+        return rec["years"]
+    cache = store.__dict__.setdefault("_import_years_cache", {})
+    if rec["id"] not in cache:
+        full = store._read_json(f"staging/{rec['id']}.json", {})
+        cache[rec["id"]] = years_of(rec.get("format") or "", full.get("rows", []), full.get("text", ""), rec["filename"])
+    return cache[rec["id"]]
+
+
+def _year_gaps(store, imports: list[dict], specs: list[dict], rows: list[dict]) -> None:
+    """For the yearly files of a broker: the years that are in, and those that seem to be missing between the first
+    and the last year seen in any of them (this year's year-end report doesn't exist yet)."""
+    live = [i for i in imports if i.get("status") in ("accepted", "staged")]
+    have, unknown, added = {}, set(), {}
+    for f in specs:
+        if f.get("yearly"):
+            have[f["format"]] = set()
+            for i in live:
+                if i.get("format") in _formats(f):
+                    ys = _import_years(store, i)
+                    have[f["format"]].update(ys)
+                    if i["status"] == "accepted":
+                        added.setdefault(f["format"], set()).update(ys)
+                    if not ys:
+                        unknown.add(f["format"])
+    span = set().union(*(have[f["format"]] for f in specs if f.get("gaps"))) if have else set()
+    for r in rows:
+        fmt = r["format"]
+        if fmt not in have:
+            continue
+        r["years"] = sorted(have[fmt])
+        r["waiting_years"] = sorted(have[fmt] - added.get(fmt, set()))
+        if r.get("gaps") and have[fmt] and fmt not in unknown:
+            last = min(max(span), date.today().year - 1) if fmt == "fidelity-year-end" else max(span)
+            r["gap_years"] = [y for y in range(min(span), last + 1) if y not in have[fmt]]
 
 
 def files(store, brokers: list[str] | None = None) -> list[dict]:
@@ -115,13 +189,42 @@ def files(store, brokers: list[str] | None = None) -> list[dict]:
             n = sum(1 for t in store.txns() if t.kind == Kind.VEST and etrade.RELEASE_FMV_NOTE in (t.note or ""))
             if n:
                 spec_files.insert(1, {"format": "etrade-release-confirmation", "needed": True,
-                                      "label": f"Release confirmation (PDF) for the {n} RSU release{'s' if n != 1 else ''} "
-                                               "without a value",
-                                      "why": "the market value of those releases (your cost)"})
-        rows = [dict(f, **_file_state(imports, f["format"], f.get("alt"))) for f in spec_files]
-        out.append({"key": b, "label": spec["label"], "files": rows,
+                                      "label": f"Release confirmation for the {n} RSU release{'s' if n != 1 else ''} without a value",
+                                      "type": "PDF", "why": "the market value of those releases",
+                                      "path": ["Documents", "Confirmations"]})
+        rows = [dict(f, **_file_state(imports, f)) for f in spec_files]
+        _year_gaps(store, imports, spec_files, rows)
+        for r in rows:
+            r["complete"] = r["state"] == "added" and not r["waiting"] and not r.get("gap_years")
+            r["skip"] = r["state"] == "missing" and any(
+                i.get("format") == r.get("covered_by") and i.get("status") == "accepted" for i in imports)
+        out.append({"key": b, "label": spec["label"], "short": spec["short"], "login": spec.get("login", ""), "files": rows,
                     "done": all(r["state"] != "missing" for r in rows if r["needed"])})
     return out
+
+
+_GROUPS = [(b["short"], set().union(*(_formats(f) for f in b["files"])) - {"adjustedcostbase.ca"})
+           for b in BROKERS.values() if b["files"]]
+_GROUPS[2][1].add("etrade-release-confirmation")
+_GROUPS += [("TD Direct Investing", {"td-statement"}), ("AdjustedCostBase.ca", {"adjustedcostbase.ca"})]
+_KINDS = {f["format"]: f["label"] for b in BROKERS.values() for f in b["files"]} | {
+    "fidelity-rsu-confirmation": "RSU confirmation", "fidelity-trade-confirmation": "Sale confirmation",
+    "fidelity-espp-confirmation": "ESPP confirmation", "etrade-release-confirmation": "Release confirmation",
+    "etrade-trade-confirmation": "Trade confirmation", "td-statement": "Monthly statement",
+    "adjustedcostbase.ca": "Export", "pdf-text": "PDF", "image": "Image"}
+
+
+def import_groups(store) -> tuple[list[dict], list[dict]]:
+    """The imports to review, and the others per broker. Both by broker, then newest year, then newest upload."""
+    def group(i):
+        return next((n for n, (_, fmts) in enumerate(_GROUPS) if i.get("format") in fmts), len(_GROUPS))
+    recs = [dict(i, kind=_KINDS.get(i.get("format"), "Other"), years=_import_years(store, i)) for i in store.imports()]
+    recs.sort(key=lambda i: i["created"], reverse=True)
+    recs.sort(key=lambda i: (group(i), -max(i["years"], default=0)))
+    names = [n for n, _ in _GROUPS] + ["Other files"]
+    done = [i for i in recs if i["status"] != "staged"]
+    return ([i for i in recs if i["status"] == "staged"],
+            [{"label": names[g], "files": [i for i in done if group(i) == g]} for g in sorted({group(i) for i in done})])
 
 
 def steps_left(store, snap_fn, lock: str | None = None) -> tuple[int, int]:

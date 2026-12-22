@@ -514,7 +514,7 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
     pend = data.pending
     if pend:
         add("warn", f"{len(pend)} import(s) waiting for review", ", ".join(p["filename"] for p in pend),
-            [{"label": "Review imports", "href": "/import"}])
+            [{"label": "Review imports", "href": "/import#to-review"}])
     return out
 
 

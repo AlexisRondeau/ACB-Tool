@@ -338,7 +338,7 @@ def test_holdings_check_explains_the_share_count(client):
     assert "Difference: -2" in c.get("/holdings/ACME?broker=7").text
     assert c.get("/holdings/NOPE").status_code == 404
     imp = c.get("/import").text
-    assert "How to get your files" in imp and "Custom transaction summary" in imp and "Equity Award Center" in imp and "Your data so far" in imp and "Schwab Equity Awards" in imp
+    assert "Which files do I need?" in imp and "Custom transaction summary" in imp and "Equity Award Center" in imp and "Your data so far" in imp and "Schwab Equity Awards" in imp
 
 
 def test_holdings_check_flags_shares_received_before_brokerage_history(client):

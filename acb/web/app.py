@@ -365,8 +365,10 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             a[0], a[1], a[2] = min(a[0], t.date), max(a[1], t.date), a[2] + 1
         chosen = quickstart.load(store).get("brokers", [])
         tab = broker if broker in quickstart.BROKERS else (chosen[0] if chosen else "schwab")
-        return page(request, "import.html", imports=list(reversed(store.imports())), coverage=sorted(cover.items()),
-                    chosen=chosen, tab=tab, open_howto=broker in quickstart.BROKERS, broker_files=quickstart.files(store, chosen), choices=quickstart.BROKERS)
+        waiting, history = quickstart.import_groups(store)
+        return page(request, "import.html", waiting=waiting, history=history, coverage=sorted(cover.items()),
+                    chosen=chosen, tab=tab, 
+                    broker_files=quickstart.files(store, chosen + [b for b in quickstart.ORDER if b not in chosen]))
 
     @app.get("/import/{import_id}", response_class=HTMLResponse)
     def review(request: Request, import_id: str):

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_howto.html" import howto, file_list %}
+{% from "_howto.html" import checklist %}
 {% from "_ui.html" import status %}
 {% block title %}Quick start · ACB Tracker{% endblock %}
 {% block content %}
@@ -40,23 +40,12 @@
 
 {% call step(2, S.files) %}
 {% if not qs.brokers %}<p class="muted">Choose your brokers first.</p>{% else %}
-<p class="muted" style="margin-top:0">Download everything <b>from your first vest or purchase to today</b>, then drop the files
-  below. Overlapping files are fine: duplicates are skipped.</p>
-{% for b in qs.broker_files %}
-{% set needed = b.files|selectattr("needed")|list %}
-<details class="howto qs-howto"><summary>{{ status("ok" if b.done else "info", b.label) }}
-  {%- if needed %} <span class="muted qs-left">· {{ needed|selectattr("state", "equalto", "added")|list|length }} of
-  {{ needed|length }} file{{ "s" if needed|length != 1 }} imported{% set w = b.files|selectattr("state", "equalto", "waiting")|list|length %}{% if w %}, {{ w }} waiting for review{% endif %}</span>{% endif %}
-  <span class="muted qs-open">how to download</span></summary>
-  {{ howto(b.key) }}</details>
-{% endfor %}
-<div class="grid g2" style="margin-top:10px; align-items:start">
-  <div id="dropzone" class="dropzone" data-from="start">
-    <div style="font-size:15px"><b>Drop files here</b> or click to choose</div>
-    <div class="muted" style="margin-top:4px">Each file is kept unchanged as evidence. Nothing is added until you review it.</div>
-    <input type="file" id="fileinput" multiple hidden accept=".csv,.xlsx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic">
-  </div>
-  <div>{{ file_list(qs.broker_files) }}</div>
+<p class="muted" style="margin-top:0">From your first vest or purchase to today. Files that overlap are fine: duplicates are skipped.</p>
+{{ checklist(qs.broker_files, qs.brokers, (qs.broker_files|rejectattr("done")|map(attribute="key")|list + qs.brokers)|first) }}
+<div id="dropzone" class="dropzone" data-from="start" style="margin-top:12px">
+  <div style="font-size:15px"><b>Drop files here</b> or click to choose</div>
+  <div class="muted" style="margin-top:4px">CSV, Excel or PDF from your broker. Nothing is added until you review it.</div>
+  <input type="file" id="fileinput" multiple hidden accept=".csv,.xlsx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic">
 </div>
 {% if missing %}
 <div id="missing" class="missing-box">

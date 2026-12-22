@@ -206,7 +206,6 @@ label.inline { display: inline-flex; flex-direction: row; gap: 6px; align-items:
 .form-grid details.wide { grid-column: 1 / -1; font-size: 12px; color: var(--text-2); }
 .form-grid details.wide summary { cursor: pointer; }
 
-.howto h3 { font-size: 15px; margin: 4px 0; } .howto ol { padding-left: 20px; margin: 4px 0; } .howto li { margin: 3px 0; }
 /* dashboard: one tab per security held */
 .tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin: 10px 0 10px; }
 .tab { background: none; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; padding: 6px 14px;
@@ -305,11 +304,7 @@ dialog.pass-dialog { width: min(480px, 96vw); }
 .qs-brokers { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
 .qs-choice { border: 1px solid var(--border-2); border-radius: 8px; padding: 7px 12px; cursor: pointer; background: var(--surface); }
 .qs-choice:has(input:checked) { border-color: var(--info); background: var(--info-bg); }
-.qs-howto { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
-.qs-howto summary { cursor: pointer; }
 .ev-fx { font-size: 11px; font-weight: normal; white-space: nowrap; margin-top: 2px; }
-.qs-howto .qs-open { float: right; font-size: 12px; } .qs-howto[open] .qs-open { display: none; }
-#howto > summary { cursor: pointer; }
 .qs-cta { display: flex; align-items: center; gap: 14px; margin-top: 16px; color: inherit; text-decoration: none;
           border-color: var(--info); background: var(--info-bg); }
 .qs-cta:hover { text-decoration: none; }
@@ -324,16 +319,28 @@ dialog.pass-dialog { width: min(480px, 96vw); }
 .filecheck li.waiting .icon { color: var(--warn); }
 .filecheck li.missing .icon { color: var(--muted); }
 .import-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; }
-.import-grid .howto .tabs { margin-top: 10px; }
 @media (max-width: 960px) { .import-grid { grid-template-columns: 1fr; } }
 .nowrap { white-space: nowrap; }
 @media (max-width: 600px) { .qs-body { margin-left: 0; } }
 button.linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
 button.linkish:hover { color: var(--accent-hover); }
 .qs-skip { margin: 10px 0 0; font-size: 13px; }
-.filecheck-head { margin: 0 0 2px; }
-.filecheck-extra { margin-top: 10px; }
-.filecheck-extra > summary { cursor: pointer; font-weight: 600; }
-.filecheck .why { display: block; font-size: 12px; color: var(--text-2); }
 .missing-box { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--warn-bg); border: 1px solid var(--border); }
 .missing-box ul { margin: 2px 0 0 18px; padding: 0; } .missing-box li { margin: 2px 0; }
+
+/* the files a broker gives: a tick box, what it is, when it's needed, where to click */
+.filecheck .tick { width: 18px; height: 18px; flex: none; margin-top: 2px; border: 2px solid var(--border-2); border-radius: 5px;
+                   display: inline-flex; align-items: center; justify-content: center; }
+.filecheck li.added .tick { background: var(--ok); border-color: var(--ok); }
+.filecheck li.added .tick .icon { color: var(--surface); margin: 0; }
+.filecheck li.skip { opacity: .75; }
+.filecheck li > div { min-width: 0; flex: 1; }
+.filecheck .path, .filecheck .when, .filecheck .years, .filecheck li div.muted { font-size: 13px; margin-top: 2px; }
+.filecheck .path { color: var(--text-2); }
+.need { margin: 12px 0 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--warn); }
+.need.must { color: var(--ok); }
+.need + .filecheck { margin-top: 2px; }
+details.more { margin-top: 10px; font-size: 13px; } details.more summary { cursor: pointer; color: var(--accent); }
+details.more ul { margin: 6px 0 0; padding-left: 18px; } details.more li { margin: 3px 0; }
+.to-review { border: 2px solid var(--warn); margin-bottom: 16px; }
+.imported tr.group th { padding-top: 14px; color: var(--text); font-size: 13px; text-transform: none; letter-spacing: 0; }

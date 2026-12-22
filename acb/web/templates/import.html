@@ -1,61 +1,54 @@
 {% extends "base.html" %}
-{% from "_howto.html" import howto, file_list %}
+{% from "_howto.html" import checklist %}
 {% block content %}
 <h1>Import</h1>
-<p class="sub">{% if not chosen %}New here? Follow the <a href="/start">Quick start</a>. {% endif %}Drop broker exports, PDFs or screenshots. Every file is stored unchanged as evidence; nothing is added to your
-  transactions until you review and accept it.</p>
+<p class="sub">{% if not chosen %}New here? Follow the <a href="/start">Quick start</a>. {% endif %}Nothing is added to your transactions until you review it.</p>
+
+{% if waiting %}<div class="card to-review" id="to-review">
+  <div class="row"><b>{{ waiting|length }} file{{ "s" if waiting|length != 1 }} waiting for your review</b><span class="spacer"></span>
+    <a class="btn primary" href="/import/{{ waiting[0].id }}?from=import">Review next</a></div>
+  <ul class="filecheck plain">{% for i in waiting %}<li><div><a href="/import/{{ i.id }}?from=import"><b>{{ i.filename }}</b></a>
+    <div class="muted">{{ i.kind }}{% if i.years %} · {{ i.years|join(", ") }}{% endif %} · {{ i.note or (i.proposed ~ " rows") }}</div></div></li>{% endfor %}</ul>
+</div>{% endif %}
 
 <div class="import-grid">
 <div>
 <div id="dropzone" class="dropzone">
   <div style="font-size:16px"><b>Drop files here</b> or click to choose</div>
-  <div class="muted" style="margin-top:6px">
-    CSV: Schwab brokerage · Schwab Equity Awards · AdjustedCostBase.ca &nbsp;·&nbsp; Excel: E*TRADE Benefit History, Gains &amp; Losses · Questrade account activities &nbsp;·&nbsp; PDF: Fidelity NetBenefits transaction summary, year-end report and trade confirmations (RSU distributions and sales) · E*TRADE statement with the VMware merger · TD Direct Investing monthly statement · other text-based statements
-    &nbsp;·&nbsp; Images: stored as supporting documents (OCR not enabled)</div>
+  <div class="muted" style="margin-top:6px">CSV, Excel or PDF from your broker. Several at once is fine.</div>
   <input type="file" id="fileinput" multiple hidden accept=".csv,.xlsx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.heic">
 </div>
 <div class="row" style="margin-top:8px"><label class="muted">Default symbol for PDFs without a ticker:
   <input id="defsym" placeholder="XYZ" size="8"></label></div>
-<div class="card" style="margin-top:12px" id="still-missing">
-  {% if chosen %}<b>Your files</b> <span class="muted">· for {{ broker_files|map(attribute="label")|join(", ") }}
-    · <a href="/start">change</a></span>
-  {{ file_list(broker_files) }}
-  {% else %}<b>Not sure which files you need?</b>
-  <p class="muted" style="margin:6px 0 0">Pick your brokers in the <a href="/start">Quick start</a>: this box then lists the
-    files you still need, and ticks them off as you import.</p>{% endif %}
-</div>
 {% if coverage %}<div class="card" style="margin-top:12px"><b>Your data so far</b>
   <table style="margin-top:6px"><tr><th>Account</th><th>From</th><th>To</th><th class="n">Transactions</th></tr>
   {% for acc, c in coverage %}<tr><td>{{ acc }}</td><td class="nowrap">{{ c[0] }}</td><td class="nowrap">{{ c[1] }}</td><td class="n">{{ c[2] }}</td></tr>{% endfor %}
   </table><div class="muted" style="font-size:12px; margin-top:4px">If one account starts much later than the other, export
   its older history too.</div></div>{% endif %}
 </div>
-<details class="card howto" id="howto"{% if open_howto %} open{% endif %}>
-  <summary><b>How to get your files</b> <span class="muted">· download steps for each broker</span></summary>
-  <p class="muted" style="margin:4px 0 0">Get everything <b>from your first vest or purchase to today</b>, from every account
-    that ever held the shares. Overlapping files are fine: duplicates are skipped.</p>
-  <div class="tabs" role="tablist" data-tabs="broker">{% for key, b in choices.items() %}
-    <button type="button" role="tab" class="tab" data-tab="{{ key }}" aria-selected="{{ 'true' if key == tab else 'false' }}">{{ b.short }}</button>{% endfor %}</div>
-  {% for key in choices %}<div role="tabpanel" data-panel="{{ key }}"{% if key != tab %} hidden{% endif %}>{{ howto(key) }}</div>{% endfor %}
-</details>
+<div class="card" id="files-needed">
+  <b>Which files do I need?</b>
+  <p class="muted" style="margin:4px 0 0">From your first vest or purchase to today. Files that overlap are fine: duplicates are skipped.</p>
+  {{ checklist(broker_files, chosen, tab) }}
+</div>
 </div>
 
 <h2>Prefer typing it in?</h2>
 <p><button class="primary" onclick="openTxn()">{{ icon("plus") }}Add a transaction manually</button>
   <span class="muted">with hints for each type (buy, sell, RSU vest, ESPP, dividend, DRIP, split, return of capital…)</span></p>
 
-<h2 id="history">Import history</h2>
-<div class="tablewrap"><table>
-  <tr><th>When</th><th>File</th><th>Detected as</th><th>Status</th><th class="n">Proposed</th><th class="n">Added</th><th>Notes</th></tr>
-  {% for i in imports %}<tr>
-    <td>{{ i.created[:16].replace("T", " ") }}</td>
+<h2 id="history">Imported files</h2>
+<div class="tablewrap"><table class="imported">
+  <tr><th>File</th><th>Type</th><th>Year</th><th>Status</th><th>Uploaded</th><th>Notes</th></tr>
+  {% for g in history %}<tr class="group"><th colspan="6">{{ g.label }}</th></tr>
+  {% for i in g.files %}<tr>
     <td><a href="/documents/{{ i.doc }}" target="_blank">{{ i.filename }}</a></td>
-    <td>{{ i.format }}</td>
-    <td>{% if i.status == "staged" %}<a class="btn small primary" href="/import/{{ i.id }}?from=import">Review</a>
-        {% elif i.status == "accepted" %}<span class="pill ok">Accepted</span>{% else %}<span class="pill gray">{{ i.status }}</span>{% endif %}</td>
-    <td class="n">{{ i.proposed }}</td><td class="n">{{ i.added|length }}</td>
-    <td style="font-size:12px">{{ i.note if i.note is defined else ((i.warnings or [""])[0]|truncate(100)) }}</td></tr>
-  {% else %}<tr><td colspan="7" class="muted">Nothing imported yet.</td></tr>{% endfor %}
+    <td>{{ i.kind }}</td>
+    <td class="nowrap">{{ i.years|join(", ") }}</td>
+    <td class="nowrap">{% if i.status == "accepted" %}<span class="pill ok">{{ i.added|length }} added</span>{% else %}<span class="pill gray">{{ i.status|capitalize }}</span>{% endif %}</td>
+    <td class="nowrap">{{ i.created[:10] }}</td>
+    <td style="font-size:12px">{{ i.note if i.note is defined else ((i.warnings or [""])[0]|truncate(100)) }}</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="6" class="muted">Nothing imported yet.</td></tr>{% endfor %}
 </table></div>
 {% include "_txn_dialog.html" %}
 {% endblock %}

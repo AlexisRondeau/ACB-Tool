@@ -84,6 +84,11 @@ def _ticker(company: str, holdings: list[tuple[str, str]]) -> str:
     return stocks.pop() if len(stocks) == 1 else "?"
 
 
+def year_end_year(text: str) -> int | None:
+    period = _PERIOD.search(" ".join(text.split()))
+    return int(period.group(2)[-4:]) if period else None
+
+
 def parse_year_end(text: str, filename: str = "") -> tuple[list[Txn], list[str], list[dict]]:
     """ESPP purchases of the year (market value and all shares bought), warnings, and the RSU units distributed
     per company: [{"company", "symbol", "year", "units"}]. Quantities and prices are put on today's split basis."""

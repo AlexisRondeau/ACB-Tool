@@ -1,117 +1,62 @@
-{# How to download each broker's files. Shown on the Import page (one tab per broker) and in the Quick start guide. #}
-{% macro howto(key) %}
+{# Which files each broker gives and where to download them: one list, on the Import page and in the Quick start.
+   The files themselves are described in quickstart.py. #}
+{% macro more(key) %}
 {% if key == "schwab" %}
-  <h3>Schwab: two CSV files</h3>
-  <ol>
-    <li>Log in at schwab.com → <b>Accounts</b> → <b>Transaction History</b>.</li>
-    <li>In the account menu, choose your brokerage account (<b>Individual …123</b>).</li>
-    <li>Pick the widest date range (custom range starting before your first vest), then click <b>Export</b> (top right) → CSV.
-      You get <code>Individual_XXX123_Transactions_….csv</code>: your sales, sell-to-cover sales, dividends, transfers.</li>
-    <li>Open the account menu again, choose <b>Equity Award Center</b> (under Other Accounts), same date range,
-      <b>Export</b>. You get <code>EquityAwardsCenter_Transactions_….csv</code>: RSU vests with the shares withheld or sold
-      for tax, ESPP purchases.</li>
-  </ol>
-  <p class="muted">You need both: without the brokerage file sales are missing; without Equity Awards, vests have no cost.</p>
+<ul><li>You need both files: one has your vests, the other your sales.</li>
+  <li>Choose a custom date range that starts before your first vest.</li>
+  <li>The account menu shows <b>Individual …123</b> and, under Other Accounts, <b>Equity Award Center</b>.</li></ul>
 {% elif key == "fidelity" %}
-  <h3>Fidelity NetBenefits: one PDF per year</h3>
-  <ol>
-    <li>Log in at netbenefits.com → <b>Stock plans</b> → <b>Statements &amp; records</b>.</li>
-    <li>Choose <b>Custom transaction summary</b>.</li>
-    <li>Under <b>Select calendar year</b>, pick a year, then click <b>View transactions</b>.</li>
-    <li>Save it as PDF (Download, or Print → Save as PDF).</li>
-    <li>Repeat for every year you had shares there (e.g. 2023, 2024, 2025, 2026).</li>
-  </ol>
-  <p class="muted">The app reads the sales lot by lot and rebuilds ESPP purchases from them. RSU vests come from the
-    year-end report below (2025 on) and, if your plan moved to Schwab, from Schwab's Equity Awards file: Schwab copies
-    your Fidelity vest history, and the app keeps each vest once.</p>
-  <h3>Optional: trade confirmations (RSU vests, ESPP purchases and sales)</h3>
-  <p class="muted"><b>Not needed if you import Schwab's Equity Awards file and the year-end reports.</b> Schwab's file
-    already lists every vest you had at Fidelity, with its market value, so the RSU confirmations add nothing. They're
-    only useful for a vest that isn't in a Schwab file, or for the exact fee of each sale (a few cents). Imported
-    anyway? The same vest is counted once, from Fidelity, and Schwab's copy is left out.</p>
-  <ol>
-    <li>On netbenefits.com → <b>Statements &amp; records</b> → <b>Trade confirmations</b>, save each confirmation as PDF.
-      There are three kinds, all named "trade confirmation": <b>RSU distributions</b> ("… shares were distributed"),
-      <b>ESPP purchases</b> ("You purchased … at … purchase price") and <b>sales</b> ("You sold … at …"). Drop them all
-      at once: the app tells them apart.</li>
-  </ol>
-  <p class="muted">An RSU distribution gives the vest date, the shares netted to cover the tax and the market value per
-    share (your cost): the app adds the shares you received at that value. An ESPP purchase gives the shares bought, the
-    price paid and the market value (your cost): it completes the purchase if it's already there (year-end report or
-    rebuilt from your sales), or adds it. A sale gives the exact price and fees: it
-    completes the sale from your transaction summary, or adds it if it isn't there yet. Nothing is added twice.</p>
-  <h3>Plus the year-end investment report, for ESPP and RSU vests</h3>
-  <ol>
-    <li>On netbenefits.com → <b>Statements &amp; records</b>, open the <b>Year-end investment report</b> of each year you
-      had shares there, and save it as PDF.</li>
-  </ol>
-  <p class="muted">It gives each ESPP purchase's market value on the purchase date (your cost for tax) and all the shares
-    bought, including those you haven't sold. From 2025 it lists each RSU vest (date, shares withheld for tax, market
-    value); older reports give the year's total of RSU units, which the review compares with the vests in the app.</p>
+<ul><li>Trade confirmations come in three kinds: RSU distributions, ESPP purchases and sales. Drop them all at once: the app
+    tells them apart.</li>
+  <li>They also give the exact fee of each sale (a few cents).</li>
+  <li>Imported something twice? Each vest, purchase and sale is counted once.</li>
+  <li>Year-end reports before 2025 give only the yearly total of RSUs, which the app compares with your vests.</li></ul>
 {% elif key == "etrade" %}
-  <h3>E*TRADE (VMware plan): Excel files + PDFs</h3>
-  <p class="muted">Former VMware employee? The <a href="/vmware">VMware merger page</a> has a 6-step checklist that
-    ticks itself off as you import.</p>
-  <ol>
-    <li>Log in at etrade.com → <b>Stock Plan</b> → <b>My Account</b> → <b>Benefit History</b> → <b>Download</b>
-      (expanded). You get <code>BenefitHistory.xlsx</code>: ESPP purchases and RSU releases, with each release's value.</li>
-    <li><b>My Account</b> → <b>Gains &amp; Losses</b>: pick a year, <b>Download</b> → <b>Download Expanded</b>.
-      Repeat for every year you sold shares. You get <code>G&amp;L_Expanded….xlsx</code>.</li>
-    <li><b>Documents</b> → <b>Confirmations</b>: the <b>trade confirmation</b> (PDF) of each sale. Gains &amp; Losses
-      has no commission: a confirmation adds the price, commission and fees to the sale already imported (or adds
-      the sale if it isn't there), and is kept as its proof. One PDF can hold several trades.</li>
-    <li>If you held VMware shares on Nov 22, 2023: <b>Documents</b> → <b>Statements</b>, the
-      <b>October–November 2023</b> statement of your Morgan Stanley at Work account (PDF). It shows which VMware
-      shares were paid in cash and which became Broadcom shares, and the US tax withheld. (The <b>2023 Recap</b>
-      also shows the split, but not the tax.)</li>
-  </ol>
-  <p class="muted">Already tracked VMware on AdjustedCostBase.ca? Its export (one security or the whole portfolio)
-    can be imported instead of the E*TRADE files. E*TRADE now labels old VMware rows "AVGO": the app imports rows
-    before the merger as VMware.</p>
+<ul><li>Former VMware employee? The <a href="/vmware">VMware merger page</a> has a 6-step checklist.</li>
+  <li>Already tracked it on AdjustedCostBase.ca? You can import that export instead of the E*TRADE files.</li>
+  <li>E*TRADE now calls old VMware shares "AVGO". The app imports rows from before the merger as VMware.</li>
+  <li>The 2023 Recap also shows the merger, but not the US tax withheld: use the monthly statement.</li></ul>
 {% elif key == "questrade" %}
-  <h3>Questrade: one Excel file</h3>
-  <ol>
-    <li>Log in at questrade.com → <b>Reports</b> → <b>Account activity</b> (in some versions: your account →
-      <b>Activity</b>).</li>
-    <li>Pick your non-registered account (or all accounts) and the widest date range, starting before your first
-      purchase.</li>
-    <li><b>Export to Excel</b>. You get <code>Questrade_Activities_for_…xlsx</code>: buys, sells and dividends.</li>
-  </ol>
-  <p class="muted">TFSA, RRSP, FHSA and other registered accounts are skipped: there's no ACB or capital gain to track
-    there. Questrade shows US dividends after the 15% US tax: the app rebuilds the gross and the tax withheld, for
-    your foreign tax credit. Compare them with your Questrade T5.</p>
-{% else %}
-  <h3>Other brokers, by hand, or from a known ACB</h3>
-  <ul>
-    <li><b>AdjustedCostBase.ca</b>: export one security or the whole portfolio (CSV) and drop it here.</li>
-    <li><b>TD Direct Investing</b> and other text-based PDF statements: drop them here; every row the app proposes
-      must be checked against the statement before you accept it.</li>
-    <li><b>Type it in</b>: <a href="#" onclick="openTxn(); return false;">add a transaction</a>, with hints for each
-      type (buy, sell, RSU vest, ESPP, dividend, DRIP, split, return of capital…).</li>
-    <li><b>Missing older history?</b> <a href="/opening">Start from a known ACB</a> on a date (last year's records,
-      your accountant or AdjustedCostBase.ca), then import from that date on.</li>
-  </ul>
+<ul><li>In some versions the page is under your account → <b>Activity</b>.</li>
+  <li>TFSA, RRSP, FHSA and other registered accounts are skipped: there's no capital gain to track there.</li>
+  <li>US dividends are shown after the 15% US tax. The app rebuilds the full amount and the tax: compare them with your T5.</li></ul>
 {% endif %}
 {% endmacro %}
 
-{# The chosen brokers' files and whether each one is in the app yet. #}
-{% macro file_row(b, f) %}
-  <li class="{{ f.state }}">{{ icon("check" if f.state == "added" else "alert" if f.state == "waiting" else "file", 16) }}
-    <span><b>{{ b.label }}</b> · {{ f.label }}
-    · <span class="state">{% if f.state == "added" %}added{% if f.added > 1 %} ({{ f.added }} files){% endif %}{% elif f.state == "waiting" %}<a href="/import#history">waiting for review</a>{% else %}not imported yet{% endif %}</span>
-    {% if f.why or f.only_if %}<div class="muted" style="font-size:12px">{{ ("Gives " ~ f.why) if f.needed else f.only_if|capitalize }}</div>{% endif %}</span></li>
+{% macro file_row(f) %}
+<li class="{{ 'missing skip' if f.skip else f.state }}"><span class="tick">{% if f.state == "added" %}{{ icon("check", 14) }}{% endif %}</span>
+  <div><b>{{ f.label }}</b> <span class="muted">{{ f.type }}{% if f.yearly %}, one per year{% endif %}</span>
+    {% if f.state == "added" and not f.years %}<span class="pill ok">{{ f.added }} added</span>{% endif %}
+    {%- if f.waiting and not f.waiting_years %} <a class="pill warn" href="/import#to-review">{{ f.waiting }} to review</a>{% endif %}
+    {% if f.skip %}<div class="when"><b>Not needed:</b> {{ f.covered }}.</div>
+    {% elif f.only_if %}<div class="when"><b>Only if</b> {{ f.only_if }}.</div>
+    {% else %}<div class="muted">Gives your {{ f.why }}.</div>{% endif %}
+    {% if f.years or f.gap_years %}<div class="years">{% for y in (f.years + f.get("gap_years", []))|sort %}{% if y in f.get("gap_years", []) %}<span class="pill warn">{{ y }} missing?</span>{% elif y in f.waiting_years %}<a class="pill info" href="/import#to-review">{{ y }} to review</a>{% else %}<span class="pill ok">{{ y }} ✓</span>{% endif %} {% endfor %}
+      {% if f.gap_years %}<span class="muted">{{ f.none|capitalize }}.</span>{% endif %}</div>{% endif %}
+    {% if not f.skip %}<div class="path">{{ f.path|join(" → ") }}</div>{% endif %}</div></li>
 {% endmacro %}
-{% macro file_list(broker_files) %}
-<p class="filecheck-head"><b>Must have</b></p>
-<ul class="filecheck">
-{% for b in broker_files %}{% for f in b.files if f.needed %}{{ file_row(b, f) }}{% endfor %}{% if b.key == "other" %}
-  <li class="{{ 'added' if b.done else 'missing' }}">{{ icon("check" if b.done else "file", 16) }}
-    <span><b>{{ b.label }}</b> · <span class="state">{{ "transactions in the app" if b.done else "nothing added yet" }}</span></span></li>
-{% endif %}{% endfor %}
-</ul>
-{% set extra = [] %}{% for b in broker_files %}{% for f in b.files if not f.needed %}{% set _ = extra.append((b, f)) %}{% endfor %}{% endfor %}
-{% if extra %}<details class="filecheck-extra"{% if extra|selectattr("1.state", "ne", "missing")|list %} open{% endif %}>
-  <summary><b>Only if…</b> <span class="muted">{{ extra|length }} file{{ "s" if extra|length != 1 }} that only some people need</span></summary>
-  <ul class="filecheck">{% for b, f in extra %}{{ file_row(b, f) }}{% endfor %}</ul>
-</details>{% endif %}
+
+{# brokers: quickstart.files(); chosen: the ones the person ticked; tab: the one open first. #}
+{% macro checklist(brokers, chosen, tab) %}
+<div class="tabs" role="tablist" data-tabs="broker">{% for b in brokers %}
+  <button type="button" role="tab" class="tab" data-tab="{{ b.key }}" aria-selected="{{ 'true' if b.key == tab else 'false' }}">{{ b.short }}{% if b.files and b.key in chosen and not b.files|selectattr("needed")|rejectattr("complete")|list %} ✓{% endif %}</button>{% endfor %}</div>
+{% for b in brokers %}<div role="tabpanel" data-panel="{{ b.key }}"{% if b.key != tab %} hidden{% endif %}>
+{% if b.files %}
+  <p class="muted" style="margin:0 0 4px">{{ b.login }}</p>
+  <p class="need must">Must have</p>
+  <ul class="filecheck">{% for f in b.files if f.needed %}{{ file_row(f) }}{% endfor %}</ul>
+  {% if b.files|rejectattr("needed")|list %}<p class="need">Only if…</p>
+  <ul class="filecheck">{% for f in b.files if not f.needed %}{{ file_row(f) }}{% endfor %}</ul>{% endif %}
+  <details class="more"><summary>More help with {{ b.short }} files</summary>{{ more(b.key) }}</details>
+{% else %}
+  <p class="need">Use what fits</p>
+  <ul class="filecheck plain">
+    <li><div><b>AdjustedCostBase.ca</b> <span class="muted">CSV</span><div class="path">Export one security or the whole portfolio</div></div></li>
+    <li><div><b>TD Direct Investing, or another broker's statement</b> <span class="muted">PDF</span>
+      <div class="muted">Check every row against the statement before you add it.</div></div></li>
+    <li><div><b>Type it in</b><div><a href="#" onclick="openTxn(); return false;">Add a transaction</a></div></div></li>
+    <li><div><b>Older history is lost</b><div><a href="/opening">Start from a known ACB</a>, then import from that date on.</div></div></li>
+  </ul>
+{% endif %}
+</div>{% endfor %}
 {% endmacro %}

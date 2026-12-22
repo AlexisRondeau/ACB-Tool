@@ -2,6 +2,7 @@
   {
     "date": "2026-12-22",
     "items": [
+      "Simpler Import page: files waiting for your review are in a box at the top. One short list per broker says which files you must have, which ones you need only in some cases, and where to click. It also shows the years you've imported and any that seem to be missing. Imported files are grouped by broker, newest year first.",
       "Tax audit: the calculations were checked against hand-worked examples and a second, separate calculator, and broker files were imported in every order. The points below were fixed, and the checks now run before every update.",
       "Check your past years: if a loss sale was filled in several parts, too much of the loss may have been denied. The loss sales of one day now count as one sale, however your broker split the order.",
       "Schwab: sales made directly from the Equity Awards account are now read. If your file had some, the dashboard asks you to import it again.",
