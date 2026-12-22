@@ -411,3 +411,11 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .compare-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .compare-foot button[aria-pressed=true] { background: var(--info-bg); color: var(--info); border-color: var(--info); font-weight: 600; }
 .up-lines { margin: 6px 0; padding-left: 18px; font-size: 13px; text-align: left; }
+
+/* change log */
+h2.log-day { font-size: 15px; margin: 18px 0 8px; }
+.log { padding: 2px 16px; font-size: 14px; }
+.log-row { display: grid; grid-template-columns: 44px 92px minmax(0, 1fr); gap: 2px 10px; padding: 10px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.log-row:last-child { border-bottom: 0; }
+.log-row pre { white-space: pre-wrap; font-size: 11px; margin: 6px 0 0; }
+@media (max-width: 700px) { .log-row { grid-template-columns: 44px minmax(0, 1fr); } .log-row > div { grid-column: 1 / -1; } }

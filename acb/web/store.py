@@ -18,6 +18,7 @@ import json
 import re
 import tomllib
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -44,6 +45,13 @@ _OLD_STATUSES = {"Ready for accountant": "In progress", "Sent to accountant": "I
 NOTE_LABELS = {Kind.VEST: "vest", Kind.ESPP: "ESPP purchase", Kind.BUY: "purchase", Kind.SELL: "sale",
                Kind.DRIP: "reinvestment", Kind.DIVIDEND: "dividend", Kind.WITHHOLDING: "tax withheld",
                Kind.TRANSFER: "transfer", Kind.OPENING: "opening balance", Kind.SPLIT: "split", Kind.ROC: "return of capital"}
+
+
+OPERATION: ContextVar[str] = ContextVar("operation", default="")        # the request being handled
+
+
+def _operation() -> dict:
+    return {"op": OPERATION.get()} if OPERATION.get() else {}
 
 
 def _short_note(txns: list, warnings: list[str]) -> str:
@@ -207,7 +215,7 @@ class Store:
     # ---------- audit log ----------
     def log(self, action: str, **details) -> None:
         with (self.root / "audit.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"at": _now(), "action": action, **details}, default=str) + "\n")
+            f.write(json.dumps({"at": _now(), "action": action, **_operation(), **details}, default=str) + "\n")
 
     def audit(self, limit: int | None = None) -> list[dict]:
         p = self.root / "audit.jsonl"
@@ -311,7 +319,7 @@ class Store:
         self._save(txns)
         with (self.root / "audit.jsonl").open("a", encoding="utf-8") as f:
             for e in entries:
-                f.write(json.dumps({"at": _now(), **e}, default=str) + "\n")
+                f.write(json.dumps({"at": _now(), **_operation(), **e}, default=str) + "\n")
         return done
 
     def delete(self, source: str, reason: str = "") -> None:
@@ -1044,7 +1052,7 @@ class Store:
             new.note = n
         new.fx = new.fx if new.fx is not None else old.fx
         docs = [d["sha256"] for d in self.documents_for(old.source)]
-        self.log("txn.replace", source=old.source, by=new.source, before=journal.txn_to_row(old),
+        self.log("txn.replace", source=old.source, by=new.source, before=journal.txn_to_row(old), after=journal.txn_to_row(new),
                  reason=f"same vest, from {filename}")
         for d in docs:
             self.link(d, [new.source])
@@ -1489,7 +1497,7 @@ class Store:
                    late_duplicates=late_dupes)
         self._write_json(f"staging/{import_id}.json", rec)
         self._save_import({k: v for k, v in rec.items() if k not in NOT_IN_SUMMARY} | {"proposed": len(rec["rows"])})
-        self.log("import.accept", id=import_id, filename=rec["filename"], added=added)
+        self.log("import.accept", id=import_id, filename=rec["filename"], added=added, replaced=len(replaced))
         return rec
 
     def remove_upload(self, import_id: str) -> None:

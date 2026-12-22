@@ -9,6 +9,7 @@ import hashlib
 import json
 import mimetypes
 import re
+import uuid
 from dataclasses import replace as copy_txn
 from datetime import date, timedelta
 from decimal import Decimal
@@ -33,8 +34,8 @@ from ..models import ZERO, Kind, Txn
 from . import events as events_mod
 from .. import version
 from .. import provinces
-from . import copies, export, icons, quickstart, security, services
-from .store import IMAGE_EXT, YEAR_STATUSES, Store
+from . import changelog, copies, export, icons, quickstart, security, services
+from .store import IMAGE_EXT, OPERATION, YEAR_STATUSES, Store
 
 HERE = Path(__file__).parent
 KINDS = [k.value for k in Kind]
@@ -163,6 +164,7 @@ class DropBlankQuery:
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        OPERATION.set(uuid.uuid4().hex[:8])      # what this request writes in the change log belongs together
         qs = scope.get("query_string", b"") if scope["type"] == "http" else b""
         if qs and (b"=&" in qs or qs.endswith(b"=")):
             from urllib.parse import parse_qsl, urlencode
@@ -468,8 +470,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         return page(request, "documents.html", docs=docs)
 
     @app.get("/history", response_class=HTMLResponse)
-    def history_page(request: Request):
-        return page(request, "history.html", log=store.audit(500))
+    def history_page(request: Request, all: int = 0):
+        return page(request, "history.html", log=changelog.read(store.audit(), store.documents(), bool(all)), everything=bool(all))
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request):
