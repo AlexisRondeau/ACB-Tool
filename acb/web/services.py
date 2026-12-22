@@ -15,7 +15,7 @@ from .. import drip as drip_plan
 from ..engine import Options, SecurityResult, compute, fx_date, link_sell_to_cover
 from ..fx import FIRST_DAILY_SERIES_DATE, BankOfCanadaFx, FxError
 from ..importers import etrade, fidelity, splits
-from ..income import summarize as income_summary
+from ..income import merger_tax, summarize as income_summary, summarize_merger_tax
 from ..models import ACQUISITIONS, Kind, Txn
 from ..oddities import PLAN_DATES
 from ..oddities import day_text as _day
@@ -203,6 +203,24 @@ def dispositions(snap: Snapshot, year: int) -> list[tuple[str, object]]:
 def income(snap: Snapshot, fx, year: int):
     return income_summary(snap.txns, fx, year)
 
+
+def vmware_tax(snap: Snapshot, fx, year: int) -> dict | None:
+    """US tax withheld on the VMware merger cash, with its explanation for the tax page and the exports."""
+    tax = summarize_merger_tax(snap.txns, fx, year)
+    if tax:
+        tax["label"] = "US tax withheld on the VMware merger cash"
+        tax["why"] = (f"{tax['broker']} treated the cash as a dividend for US tax. In Canada it's sale proceeds, already in your "
+                      "capital gain: don't report it as a dividend too. Ask a cross-border tax professional whether to claim "
+                      "this tax back from the IRS or as a foreign tax credit in Canada. The credit may be refused if the "
+                      "tax treaty doesn't let the US tax this gain.")
+        if tax["usd"] < 0:
+            tax["label"] = "US tax on the VMware merger cash: refunded"
+            tax["why"] = ("A refund isn't income. If you claimed this tax as a foreign tax credit in Canada, ask your accountant "
+                          "whether that return has to be corrected.")
+    return tax
+
+
+MERGER_REFUND_UNTIL = date(2028, 1, 1)      # a refund of tax withheld in November 2023 is surely too late by then
 
 DAY_LABELS = {Kind.OPENING: "opening balance", Kind.BUY: "purchase", Kind.VEST: "RSU vest", Kind.ESPP: "ESPP",
               Kind.DRIP: "DRIP", Kind.SELL: "sale", Kind.ROC: "return of capital", Kind.RCGD: "reinvested distribution",
@@ -533,6 +551,14 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
             [{"label": "Turn it on", "post": "/api/settings/designate-47-3", "primary": True},
              {"label": "Keep it off", "post": "/api/settings/hide-47-3-hint"},
              {"label": "Settings", "href": "/settings"}])
+    withheld = sum((t.amount for t in snap.txns if merger_tax(t)), ZERO)
+    if withheld > 0 and not snap.settings.get("hide_merger_refund") and date.today() < MERGER_REFUND_UNTIL:
+        add("info", f"VMware merger: you may be able to get US${withheld:,.2f} of US tax back",
+            "It was withheld on the merger cash as if it were a dividend. In Canada that cash is part of the sale. US refund "
+            "claims have a time limit, usually about three years, so aim to act before April 2027. Ask a cross-border tax professional "
+            "whether a refund applies to you (Form 1040-NR) and what your exact deadline is.",
+            [{"label": "See the details", "href": "/years/2023#merger-tax", "primary": True},
+             {"label": "Don't show again", "post": "/api/settings/hide-merger-refund"}])
     borrowed = borrowed_espp(snap.txns)
     if borrowed:
         add("warn", f"{len(borrowed)} ESPP purchase(s) use the market value of a nearby RSU vest",
@@ -977,6 +1003,12 @@ def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = N
         add("info", "Dividends: compare with your slips",
             f"Check the income report against your {provinces.forms(snap.settings['province'])['slips']} slips; dividends are income, not capital gains.",
             f"/years/{year}#income")
+    merger = [t for t in snap.txns if merger_tax(t) and t.date.year == year]
+    if sum((t.amount for t in merger), ZERO) > 0:
+        add("warn", "VMware merger: don't report the cash as a dividend",
+            "US tax was withheld on it as if it were a dividend, and your US slip (1042-S) may show it as one. In Canada it's "
+            "sale proceeds, already in your capital gain: reporting it as a dividend too would tax it twice.",
+            f"/years/{year}#merger-tax", key="merger-tax", about=rows(merger))
     if not any(i["level"] in ("error", "warn") for i in items):
         add("ok", "No blocking issues found")
     return items
@@ -992,7 +1024,7 @@ def year_numbers(snap: Snapshot, fx, year: int) -> dict[str, str]:
     out = {k: g.get(k, ZERO) for k in ("gain", "proceeds", "acb", "outlays")}
     lines = income(snap, fx, year)
     out["income"] = sum((x.gross_cad for x in lines), ZERO)
-    out["withheld"] = sum((x.withheld_cad for x in lines), ZERO)
+    out["withheld"] = sum((x.withheld_cad for x in lines), ZERO) + (summarize_merger_tax(snap.txns, fx, year) or {}).get("cad", ZERO)
     return {k: f"{v:.2f}" for k, v in out.items()}
 
 

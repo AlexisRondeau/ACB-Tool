@@ -31,7 +31,7 @@ from ..importers import etrade, fidelity, pdf_text, questrade, td
 from ..models import Kind, Txn
 from . import quickstart
 
-DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": provinces.AUTO,
+DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "hide_merger_refund": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": provinces.AUTO,
                     "province": "QC", "inclusion_rate": "0.5",
                     "province_set": False}      # True once the person chose their province: Québec is only the start value
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"}

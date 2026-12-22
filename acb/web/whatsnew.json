@@ -51,6 +51,7 @@
     ],
     "smaller": [
       "This list is shorter: after an update you see only the important changes that are new to you. The rest is here.",
+      "VMware merger: the US tax withheld on the cash is shown on its own, no longer with your dividends. The app warns you not to report that cash as a dividend, and reminds you that you may be able to get the tax back. Your capital gain doesn't change.",
       "Quick start asks for your province, and the dashboard shows which one your tax estimate uses. If you never chose one, the dashboard asks once. Your province doesn't change your ACB or gains.",
       "Confirmations are told apart by their transaction number (Fidelity). When a trade confirmation has none (E*TRADE), the app shows both trades side by side and asks if it's a second one.",
       "Fidelity RSU files that were still waiting for a review because of Schwab's copy are finished when you open the Import page, with a list of what changed.",

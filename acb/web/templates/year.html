@@ -86,6 +86,10 @@
 </table></div>
 <p class="muted" style="font-size:12px">Dividends are income (from your {{ forms.slips }}), not capital gains. Foreign tax → {{ forms.foreign_tax }}.</p>
 
+{% if merger_tax %}<h2 id="merger-tax">{{ merger_tax.label }}</h2>
+<div class="card"><div class="row"><b>{{ merger_tax.usd|money }} {{ merger_tax.currency }}</b><span class="muted">C${{ merger_tax.cad|money }}</span></div>
+  <p style="margin:6px 0 0">{{ merger_tax.why }}</p></div>{% endif %}
+
 <h2>Method (included in every export)</h2>
 <ul class="card" style="padding-left:28px">{% for n in notes %}<li style="margin:4px 0">{{ n }}</li>{% endfor %}</ul>
 {% include "_txn_dialog.html" %}

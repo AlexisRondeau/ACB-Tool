@@ -430,7 +430,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         snap = services.snapshot(store, fx)
         g = {x["year"]: x for x in services.gains_by_year(snap)}.get(year)
         return page(request, "year.html", snap=snap, year=year, g=g, items=services.checklist(store, snap, year),
-                    disp=services.dispositions(snap, year), inc=services.income(snap, fx, year),
+                    disp=services.dispositions(snap, year), inc=services.income(snap, fx, year), merger_tax=services.vmware_tax(snap, fx, year),
                     forms=provinces.forms(snap.settings["province"]), ystat=store.years().get(str(year), {"status": "Not started", "notes": ""}),
                     settings=snap.settings, notes=export.method_notes(snap, year),
                     filed=services.filed_state(store, snap, fx, year), t1135=services.t1135(store, snap, year), today=date.today())
@@ -910,6 +910,11 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     async def hide_47_3_hint():
         store.save_settings({"hide_47_3_hint": True})
         return {"ok": True}
+
+    @app.post("/api/settings/hide-merger-refund")
+    async def hide_merger_refund():
+        store.save_settings({"hide_merger_refund": True})
+        return {"ok": True, "message": "OK. The details stay on the 2023 tax page"}
 
     @app.post("/api/drip/{symbol}")
     async def set_drip(symbol: str, request: Request):

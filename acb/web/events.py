@@ -18,6 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from .. import deposits as deposits_mod
+from ..income import merger_tax
 from ..models import Kind, Txn
 
 ZERO = Decimal(0)
@@ -147,6 +148,9 @@ def events(snap) -> list[Event]:
             bits.append(f"tax withheld {_usd(wh, cur)}")
         if drip:
             bits.append(f"reinvested in {_q(sum((t.qty for t in drip), ZERO))} shares")
+        if all(map(merger_tax, rows)):
+            ev("tax", "US tax on the VMware merger cash", f"{_usd(abs(wh), cur)} {'refunded' if wh < 0 else 'withheld'} · not a dividend", rows)
+            continue
         kind = "drip" if drip and not gross else "dividend"
         ev(kind, "Dividend reinvested" if kind == "drip" else "Dividend", " · ".join(bits) or "—", rows)
 

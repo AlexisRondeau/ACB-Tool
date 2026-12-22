@@ -195,6 +195,9 @@ def income(c: Ctx, year):
         console.print(f"Foreign income: {money(sum(l.gross_cad for l in foreign))} CAD, foreign tax paid "
                       f"{money(sum(l.withheld_cad for l in foreign))} CAD. Use these for the foreign tax credit "
                       "(federal T2209 and Quebec Schedule E).")
+    if tax := income_mod.summarize_merger_tax(txns, c.fx, year):
+        console.print(f"US tax withheld on the VMware merger cash: {money(tax['cad'])} CAD. It isn't tax on a dividend: in "
+                      "Canada that cash is sale proceeds, already in the capital gain.")
 
 
 @main.command()

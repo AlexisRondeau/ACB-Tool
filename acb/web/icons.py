@@ -50,7 +50,7 @@ def icon(name: str, size: int = 16, label: str = "") -> Markup:
                   f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" {a11y}>{PATHS[name]}</svg>')
 
 
-EVENT_ICONS = {"vest": "vest", "espp": "plus", "sale": "sale", "buy": "buy", "dividend": "dividend", "drip": "drip",
+EVENT_ICONS = {"vest": "vest", "espp": "plus", "sale": "sale", "buy": "buy", "dividend": "dividend", "tax": "dividend", "drip": "drip",
                "split": "split", "transfer": "transfer", "opening": "opening", "roc": "roc"}
 
 

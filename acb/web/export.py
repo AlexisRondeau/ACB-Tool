@@ -14,6 +14,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from .. import journal, provinces
+from ..income import merger_tax
 from ..engine import fx_date
 from ..fx import FIRST_DAILY_SERIES_DATE, FxError
 from ..importers import splits
@@ -124,7 +125,7 @@ def _taxes_by_dividend(snap) -> dict[str, list]:
     def fits(tax, d) -> bool:
         return (d.symbol, d.currency) == (tax.symbol, tax.currency) and (d.account == tax.account or not d.account or not tax.account)
 
-    for tax in (t for t in snap.txns if t.kind == Kind.WITHHOLDING):
+    for tax in (t for t in snap.txns if t.kind == Kind.WITHHOLDING and not merger_tax(t)):
         day = [d for d in divs if d.date == tax.date and fits(tax, d)]
         if day:
             out.setdefault(max(day, key=lambda d: (d.account == tax.account, d.amount)).source, []).append(tax)
@@ -145,6 +146,8 @@ def _type_name(t) -> str:
         if not t.qty:
             return "Split"
         return f"Split {t.qty.normalize():f}-for-1" if t.qty >= 1 else f"Split 1-for-{(1 / t.qty).quantize(Decimal('0.01')).normalize():f}"
+    if merger_tax(t):
+        return "US tax on the VMware merger cash"
     if t.kind == Kind.WITHHOLDING:
         return "Foreign tax withheld"
     name = services.DAY_LABELS.get(t.kind, t.kind.value.lower())
@@ -252,6 +255,8 @@ def excel(store: Store, fx, year: int, snap=None) -> bytes:
     for l in inc_lines:
         rows.append((f"  {l.symbol} ({l.dividend_type}) gross", l.gross_cad))
         rows.append((f"  {l.symbol} foreign tax withheld", l.withheld_cad))
+    if vmw := services.vmware_tax(snap, fx, year):
+        rows += [("", ""), (f"{vmw['label']} (CAD): not a dividend", vmw["cad"]), (f"  {vmw['why']}", "")]
     rows += [("", ""), ("Holdings at year end", "")]
     for sym, r in snap.results.items():
         last = [x for x in r.ledger if x.txn.date.year <= year]
@@ -322,7 +327,7 @@ def excel(store: Store, fx, year: int, snap=None) -> bytes:
     for t in snap.txns:
         if t.date.year == year and t.kind in (Kind.DIVIDEND, Kind.WITHHOLDING):
             rate = t.fx if t.fx is not None else fx.rate(t.currency, t.date)
-            div_rows.append([t.date, t.symbol, t.kind.value, t.account, t.amount, t.currency, rate,
+            div_rows.append([t.date, t.symbol, "US tax on the VMware merger cash (not a dividend)" if merger_tax(t) else t.kind.value, t.account, t.amount, t.currency, rate,
                              t.amount * rate, "; ".join(docs.get(t.source, []))])
     _sheet(wb, "Dividends & foreign tax",
            ["Date", "Security", "Type", "Account", "Amount", "Currency", "FX rate", "Amount CAD", "Documents"],
@@ -373,6 +378,8 @@ def summary_html(store: Store, fx, year: int, autoprint: bool = False, snap=None
         f"<td>{'s.47(3) / s.7(1.31)' if d.designated_47_3 else ''}</td></tr>" for s, d in disp)
     divs = "".join(f"<tr><td>{e(l.symbol)}</td><td>{e(l.dividend_type)}</td><td class=n>{m(l.gross_cad)}</td>"
                    f"<td class=n>{m(l.withheld_cad)}</td></tr>" for l in inc)
+    v = services.vmware_tax(snap, fx, year)
+    vmw = f"<h2>{e(v['label'])}: {m(v['cad'])} CAD</h2><p>{e(v['why'])}</p>" if v else ""
     notes = "".join(f"<li>{e(n)}</li>" for n in method_notes(snap, year))
     tot = (f"<tr class=t><td colspan=3>Total</td><td class=n>{g['shares'].normalize():f}</td><td class=n>{m(g['proceeds'])}</td><td class=n>{m(g['acb'])}</td>"
            f"<td class=n>{m(g['outlays'])}</td><td class=n>{m(g['denied'])}</td><td class=n><b>{m(g['gain'])}</b></td>"
@@ -402,6 +409,7 @@ def summary_html(store: Store, fx, year: int, autoprint: bool = False, snap=None
     <h2>Dividend income and foreign tax (CAD)</h2>
     <table><tr><th>Security</th><th>Type</th><th class=n>Gross</th><th class=n>Foreign tax withheld</th></tr>{divs or '<tr><td colspan=4>None</td></tr>'}</table>
     <p class=muted>Only dividends recorded in this tool (imported broker files). Report dividend income from your {provinces.forms(snap.settings['province'])['slips']} slips, which also cover accounts not imported here.</p>
+    {vmw}
     <h2>Method</h2><ul>{notes}</ul>
     {'<h2>Notes</h2><p>' + e(ystat['notes']) + '</p>' if ystat.get('notes') else ''}
     <p class=muted>Full detail (ACB ledger with FX rates, every transaction, document index, change log) is in the accompanying Excel workbook.</p>
