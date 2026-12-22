@@ -54,8 +54,9 @@
       }
     ],
     "smaller": [
-      "The Fidelity file list no longer asks for the confirmation of a vest fully withheld for tax (0 shares received).",
-      "In the Fidelity file list, each vest date that still uses Schwab's copy opens its transactions.",
+      "Fidelity vests now come only from your Fidelity files, no longer mixed with Schwab's copy. If one is missing, the Dashboard asks for its confirmation.",
+      "In the Fidelity file list, click a vest date to see its transactions.",
+      "Fidelity vests show the shares withheld for tax.",
       "An ESPP purchase without its market value now asks for the file that has it. The app no longer uses the price of a nearby RSU vest instead.",
       "The Import page goes from your oldest broker to the newest: E*TRADE, Fidelity, then Schwab.",
       "The Fidelity file list names the vests that still use Schwab's copy, whose date can be a day or two off: their trade confirmations are recommended.",

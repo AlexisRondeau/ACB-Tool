@@ -51,6 +51,28 @@ def from_before_schwab(txns: list[Txn]) -> list[Txn] | None:
     return [t for t in txns if t.kind == Kind.VEST and t.source.startswith(EAC_PREFIX) and t.date < first - timedelta(days=DAYS)]
 
 
+def etrade_until(txns: list[Txn]) -> date:
+    """The day up to which vests happened at E*TRADE (the last one there, plus a few days)."""
+    last = max((t.date for t in txns if t.kind in (Kind.VEST, Kind.ESPP) and t.source.startswith("etrade:")), default=None)
+    return last + timedelta(days=DAYS) if last else date.min
+
+
+def happened_at_fidelity(vests: list[Txn], txns: list[Txn]) -> list[Txn]:
+    """The Schwab Equity Awards vests that Fidelity's own files should have: before the first deposit to the Individual
+    account and not after the last vest or ESPP purchase of the Fidelity files in `txns`. Both, because an Individual file that
+    starts too late would make Schwab's own vests look like Fidelity's. None when either is unknown."""
+    first = min((t.date for t in txns if is_deposit(t)), default=None)
+    last = {}
+    for t in txns:
+        if t.kind in (Kind.VEST, Kind.ESPP) and t.source.startswith("fidelity:"):
+            last[t.symbol] = max(t.date, last.get(t.symbol, t.date))
+    if first is None:
+        return []
+    days, start = timedelta(days=DAYS), etrade_until(txns)
+    return [t for t in vests if t.kind == Kind.VEST and t.source.startswith(EAC_PREFIX) and t.symbol in last
+            and start < t.date < first - days and t.date <= last[t.symbol] + days]
+
+
 def deposited_text(deps: list[Txn]) -> str:
     """"46 deposited to Schwab Individual on Dec 16"."""
     if not deps:

@@ -327,6 +327,11 @@ def browser_edition(p) -> None:
               "Report this problem: technical details only, no file name")
         pg.click(".upload-results >> text=Remove it")
         pg.wait_for_selector(".upload-results", state="detached", timeout=30_000)
+        try:                                                  # (the page is still being refreshed)
+            pg.wait_for_function("location.hash === '#/import' && document.querySelector('.filecheck') && !document.body.innerText.includes('notes.txt')",
+                                 timeout=30_000)
+        except Exception:
+            pass                                              # the check below says what's wrong
         check(pg.url.endswith("#/import") and "notes.txt" not in pg.inner_text("body"),
               "Remove it: the file is gone, still on the Import page")
 

@@ -882,6 +882,13 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             raise HTTPException(404)
         return {"ok": True, "changed": guard(store.restore_vests, what == "keep-out")}
 
+    @app.post("/api/fidelity-vests/{what}/{answer}")
+    def fidelity_vests(what: str, answer: str):
+        """Dashboard: vests that happened at Fidelity, but that only Schwab's copy has: count Schwab's, or only Fidelity's."""
+        if what not in ("missing", "differ", "counted") or answer not in ("schwab", "fidelity"):
+            raise HTTPException(404)
+        return {"ok": True, "changed": guard(store.settle_fidelity_vests, what, answer == "schwab")}
+
     @app.post("/api/split-basis/{symbol}/{what}")
     def split_basis(symbol: str, what: str):
         """Dashboard: rows still counted in shares from before a stock split: convert them, or keep them as they are."""

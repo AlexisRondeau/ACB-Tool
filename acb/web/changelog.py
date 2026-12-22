@@ -172,7 +172,8 @@ def _other(g: list[dict], names: dict[str, str]) -> tuple[str, str, list[str], b
         what = e.get("year") or e.get("what", "")
         return "Export", f"{what} ({'printed' if e.get('format') == 'print' else e.get('format', '')})", [], False
     plain = {"odd.correct": ("Checked", "Odd-looking rows marked as correct"), "broker.check": ("Checked", f"{e.get('symbol', '')} shares match your broker"),
-             "vests.not_missing": ("Checked", "Vests confirmed as not missing"), "trades.not_missing": ("Checked", "Trades confirmed as not missing"),
+             "vests.not_missing": ("Checked", "Vests confirmed as not missing"),
+             "vests.fidelity": ("Checked", "Chose between Fidelity's files and Schwab's copy of your Fidelity vests"), "trades.not_missing": ("Checked", "Trades confirmed as not missing"),
              "quickstart.brokers": ("Quick start", "Brokers chosen"), "quickstart.skip": ("Quick start", "Step skipped or reopened")}
     verb, title = plain.get(a, ("Other", a.replace(".", " ").replace("_", " ")))
     return verb, title, [], False

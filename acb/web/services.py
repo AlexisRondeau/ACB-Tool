@@ -335,6 +335,10 @@ class PageData:
                 for sym, changes in sorted(self.store.drip().items())}
 
     @cached_property
+    def fidelity_vests(self) -> dict[str, list]:
+        return self.store.fidelity_vests(self.snap.txns)
+
+    @cached_property
     def linked(self) -> set[str]:
         return {src for doc in self.store.documents().values() for src in doc["links"]}
 
@@ -439,6 +443,8 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
              {"label": "It's not missing", "post": "/api/missed-trades/keep-out",
               "confirm": "Leave your transactions as they are, and stop showing this?"}])
     for level, title, detail, actions in schwab_checks(snap.txns):
+        add(level, title, detail, actions)
+    for level, title, detail, actions, _ in fidelity_vest_checks(data.fidelity_vests):
         add(level, title, detail, actions)
     gaps = [g for g in coverage(snap.txns) if g["espp"]]
     if gaps:
@@ -725,6 +731,57 @@ def schwab_checks(txns: list[Txn]) -> list[tuple]:
     return out
 
 
+def fidelity_vest_checks(found: dict[str, list]) -> list[tuple]:
+    """Fidelity's vests come from Fidelity's files, not from Schwab's copy of them: what's left to settle (see
+    Store.fidelity_vests), as (level, title, detail, actions, Schwab's vests)."""
+    out = []
+    shares = lambda t: f"{_q(dedupe.received(t))} {t.symbol} share{'s' if dedupe.received(t) != 1 else ''}"
+    def lines(vests, text):
+        return " ".join(map(text, vests[:6])) + (f" And {len(vests) - 6} more." if len(vests) > 6 else "")
+    def button(what, answer, label, confirm, primary=False):
+        return {"label": label, "post": f"/api/fidelity-vests/{what}/{answer}", "confirm": confirm, "primary": primary}
+    if ts := found["missing"]:
+        n, one = len(ts), len(ts) == 1
+        out.append(("error", f"{n} Fidelity vest{' is' if one else 's are'} missing",
+                    lines(ts, lambda t: f"{_day(t.date)}: {shares(t)}.") + f" Schwab's file lists {'it' if one else 'them'}, but your "
+                    f"Fidelity files don't, so {'it isn' if one else 'they aren'}'t counted yet: your share count, ACB and gains are "
+                    f"wrong until you add {'it' if one else 'them'}. Each one is in its Fidelity trade confirmation (from 2025, also in "
+                    "the year-end report). Schwab's dates can be a day or two off.",
+                    [{"label": "Add " + ("its confirmation" if one else "the confirmations"), "href": "/import?broker=fidelity", "primary": True},
+                     button("missing", "schwab", "Can't get " + ("it" if one else "them") + ": use Schwab's",
+                            "Count " + ", ".join(f"{shares(t)} ({t.date})" for t in ts) + " from Schwab's copy? Your share count, ACB and "
+                            "gains are recalculated. It's kept in the change log."),
+                     button("missing", "fidelity", "Nothing is missing", "Leave your transactions as they are, and stop showing this?")], ts))
+    if pairs := found["differ"]:
+        n = len(pairs)
+        out.append(("error", f"Fidelity and Schwab don't agree on {n} vest{'s' if n > 1 else ''}",
+                    lines(pairs, lambda p: f"Schwab: {shares(p[0])} on {_day(p[0].date)}. Fidelity: "
+                          + ", ".join(f"{shares(x)} on {_day(x.date)}" for x in p[1]) + ".")
+                    + " Only Fidelity's are counted. If it's the same vest, that's right. If it's another grant, its shares are "
+                    "missing: compare with your Fidelity confirmations.",
+                    [button("differ", "fidelity", "Same vest: keep Fidelity's", "Keep only Fidelity's, and stop showing this?", True),
+                     button("differ", "schwab", "Another grant: add Schwab's", "Count " + ", ".join(
+                         f"{shares(t)} ({t.date})" for t, _ in pairs) + " from Schwab's copy as well?"),
+                     {"label": "View transactions", "href": rows_link([x for _, xs in pairs for x in xs], view="rows", kind="VEST")}],
+                    [t for t, _ in pairs]))
+    if ts := found["counted"]:
+        n, one = len(ts), len(ts) == 1
+        some = [t for t in ts if dedupe.received(t) > 0]
+        text = lambda t: f"{_day(t.date)}: " + (f"{shares(t)}." if dedupe.received(t) > 0 else "0 shares received (all withheld for tax).")
+        out.append(("warn" if some else "info", f"{n} Fidelity vest{' comes' if one else 's come'} from Schwab's copy", lines(ts, text)
+                    + " Schwab copied your Fidelity history when the plan moved, and its dates can be a day or two off. "
+                    + ("Leave them out, and the Dashboard asks for the Fidelity confirmations you don't have yet." if some else
+                       "Leaving " + ("it" if one else "them") + " out changes no share, cost or gain."),
+                    [button("counted", "fidelity", "Leave " + ("it" if one else "them") + " out: use Fidelity's files",
+                            ("These shares aren't counted until you add their Fidelity confirmation: "
+                             + ", ".join(f"{shares(t)} ({t.date})" for t in some) + ". Go on?") if some else
+                            "Remove " + ("it" if one else "them") + " from your transactions? No share, cost or gain changes. "
+                            "It's kept in the change log.", True),
+                     button("counted", "schwab", "Keep Schwab's", "Keep Schwab's copy, and stop showing this?"),
+                     {"label": "View transactions", "href": rows_link(ts, view="rows", kind="VEST")}], ts))
+    return out
+
+
 def fix_duplicates(store: Store) -> int:
     """Remove what duplicates() lists: Schwab's copies go, summary sales keep only the shares no confirmation has."""
     txns = store.txns()
@@ -986,6 +1043,9 @@ def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = N
     gaps = [g for g in coverage(snap.txns) if g["espp"] and (g["year"] == year or g["year"] < year and g["symbol"] in sold)]
     if gaps:
         add("error", *espp_gaps(gaps))
+    for level, title, detail, actions, about in fidelity_vest_checks(data.fidelity_vests):
+        if level == "error" and any(t.date.year == year or t.date.year < year and t.symbol in sold for t in about):
+            add("error", title, detail, actions=actions)
     denied = [(s, d) for s, d in disp if d.denied_loss]
     if denied:
         add("info", f"{len(denied)} superficial loss(es) denied this year",

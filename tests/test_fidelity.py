@@ -338,7 +338,7 @@ def test_newer_year_end_report_adds_each_rsu_vest_on_its_vesting_date():
     assert [(t.kind, t.date, t.symbol, t.qty, t.price, t.lot) for t in vests] == [
         (Kind.VEST, date(2025, 3, 14), "AVGO", D(37), D(150), "TESTG1@2025-03-14"),
         (Kind.VEST, date(2025, 3, 14), "AVGO", D(46), D(150), "TESTG2@2025-03-14")]
-    assert "80 distributed, 43 netted for tax" in vests[0].note and fidelity._distributed(vests[0]) == 80
+    assert "80 distributed, 43 netted for tax" in vests[0].note and fidelity.shares_before_tax(vests[0]) == 80
     assert fidelity.parse_year_end_vests(_year_end(), "old.pdf") == []          # older reports: a yearly total only
 
 

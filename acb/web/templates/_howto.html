@@ -23,6 +23,9 @@
 {% endif %}
 {% endmacro %}
 
+{% macro vest_day(d, k, href) %}{% set day %}{{ d.strftime("%b") }} {{ d.day }}, {{ d.year }}{% if k > 1 %} ({{ k }} vests){% endif %}{% endset %}
+{%- if href %}<a class="pill warn" href="{{ href }}" title="See the vests of these days">{{ day }}</a>{% else %}<span class="pill warn">{{ day }}</span>{% endif %}{% endmacro %}
+
 {% macro file_row(f, origin) %}
 <li class="{{ 'missing skip' if f.skip else 'missing' if f.left else f.state }}"><span class="tick">{% if f.state == "added" and not f.left %}{{ icon("check", 14) }}{% endif %}</span>
   <div><b>{{ f.label }}</b> <span class="muted">{{ f.type }}{% if f.yearly %}, one per year{% endif %}</span>
@@ -30,10 +33,12 @@
     {%- if f.waiting and not f.waiting_years %} <a class="pill warn" href="/import/{{ f.waiting_id }}?from={{ origin }}">{{ f.waiting }} to review</a>{% endif %}
     {% if f.skip %}<div class="when"><b>Nothing to confirm:</b> none of your Fidelity vests rely on Schwab's copy.</div>
     {% elif f.left %}{% set n = f.left|sum(attribute=1) %}
-    <div class="when">{{ n }} vest{{ " still uses" if n == 1 else "s still use" }} Schwab's copy, whose date can be a day or two off. Get the
-      confirmation of {{ "this one" if n == 1 else "these" }}, by Schwab's date (click a date to see its transactions):</div>
-    <div class="when left-days">{% for d, k, href in f.left[:6] %}<a class="pill warn" href="{{ href }}" title="See the vests of these days">{{ d.strftime("%b") }} {{ d.day }}, {{ d.year }}{% if k > 1 %} ({{ k }} vests){% endif %}</a> {% endfor %}
-      {% if f.left|length > 6 %}<details><summary>and {{ f.left|length - 6 }} more day{{ "s" if f.left|length > 7 }}</summary>{% for d, k, href in f.left[6:] %}<a class="pill warn" href="{{ href }}" title="See the vests of these days">{{ d.strftime("%b") }} {{ d.day }}, {{ d.year }}{% if k > 1 %} ({{ k }} vests){% endif %}</a> {% endfor %}</details>{% endif %}</div>
+    <div class="when">{% if f.not_counted %}{{ n }} vest{{ " is" if n == 1 else "s are" }} only in Schwab's copy
+      {%- if n == 1 %} and isn't counted yet.{% elif f.not_counted == n %} and aren't counted yet.{% else %}, {{ f.not_counted }} not counted yet.{% endif %}
+      {% else %}{{ n }} vest{{ " still uses" if n == 1 else "s still use" }} Schwab's copy.{% endif %} Get the confirmation of {{ "this one" if n == 1 else "these" }}, by Schwab's date,
+      which can be a day or two off{% if f.left|selectattr(2)|list %} (click a date to see its transactions){% endif %}:</div>
+    <div class="when left-days">{% for d, k, href in f.left[:6] %}{{ vest_day(d, k, href) }} {% endfor %}
+      {% if f.left|length > 6 %}<details><summary>and {{ f.left|length - 6 }} more day{{ "s" if f.left|length > 7 }}</summary>{% for d, k, href in f.left[6:] %}{{ vest_day(d, k, href) }} {% endfor %}</details>{% endif %}</div>
     {% elif f.left is defined %}<div class="muted">Every Fidelity vest now uses Fidelity's own documents.</div>
     {% elif f.only_if %}<div class="when"><b>Only if</b> {{ f.only_if }}.</div>
     {% else %}<div class="muted">Gives your {{ f.why }}.</div>{% endif %}

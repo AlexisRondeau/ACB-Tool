@@ -170,6 +170,12 @@ def parse_eac(path: Path) -> tuple[list[Txn], list[str]]:
                                 **common))
             else:
                 # Net share withholding: withheld shares were never received, only net shares are acquired.
+                if not (detail["NetSharesDeposited"] or "").strip():
+                    net = qty - sold_or_withheld       # (an empty cell isn't 0 shares received)
+                if qty and net + sold_or_withheld != qty:
+                    warnings.append(f"The {sym} vest of {d} (award {award}) doesn't add up: {qty.normalize():f} vested, "
+                                    f"{sold_or_withheld.normalize():f} withheld for tax, {net.normalize():f} received. Compare "
+                                    "it with your broker's statement.")
                 txns.append(Txn(kind=Kind.VEST, qty=net, price=fmv, lot=f"{award}@{d.isoformat()}",
                                 note=f"{info}; {sold_or_withheld} withheld for tax, {net} received", **common))
         elif a == "deposit" and r["Description"].strip().upper() == "ESPP" and detail:

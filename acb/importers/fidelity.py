@@ -283,7 +283,7 @@ def rsu_check(rsu: list[dict], existing: list[Txn]) -> list[str]:
         vests = [t for t in existing if t.kind == Kind.VEST and t.symbol == r["symbol"] and t.date.year == r["year"]]
         by_acct: dict[str, Decimal] = defaultdict(Decimal)
         for t in vests:
-            by_acct[t.account or "entered by hand"] += _distributed(t)
+            by_acct[t.account or "entered by hand"] += shares_before_tax(t)
         have = sum(by_acct.values(), Decimal(0))
         where = "; ".join(f"{q.normalize():f} from {a}" for a, q in sorted(by_acct.items()))
         split = [w for w, _ in splits.KNOWN.get(r["symbol"], []) if w.year == r["year"]]
@@ -400,7 +400,7 @@ def parse_sale_confirmation(text: str, filename: str = "") -> tuple[list[Txn], l
     return txns, warnings
 
 
-def _distributed(t: Txn) -> Decimal:
+def shares_before_tax(t: Txn) -> Decimal:
     """Shares of a vest before the tax withholding, when its note comes from an RSU distribution confirmation."""
     m = re.search(r"([\d,.]+) netted for tax", t.note) if t.note.startswith((RSU_CONF, YEAR_END)) else None
     return t.qty + _m(m.group(1)) * splits.factor(t.symbol, t.date) if m else t.qty
@@ -413,7 +413,7 @@ def already_vested(found: list[Txn], existing: list[Txn], days: int = 3) -> list
     out, used = [], set()
     ids = {t.source for t in found}
     for t in sorted(found, key=lambda t: grant_of(t) not in {grant_of(x) for x in existing if grant_of(x)}):    # same award first
-        distributed = _distributed(t)
+        distributed = shares_before_tax(t)
         x = next((x for x in sorted(existing, key=lambda x: not same_grant(x, t)) if id(x) not in used and x.kind == Kind.VEST and x.symbol == t.symbol
                   and x.source not in ids and abs((x.date - t.date).days) <= days
                   and x.qty in (t.qty, distributed) and not different_event(x, t)), None)

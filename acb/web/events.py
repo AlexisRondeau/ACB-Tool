@@ -18,6 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from .. import deposits as deposits_mod
+from ..importers import fidelity
 from ..income import merger_tax
 from ..models import Kind, Txn
 
@@ -101,7 +102,7 @@ def events(snap) -> list[Event]:
         deposits = vest_deps.get((sym, d), [])
         vested = sum((v.qty for v in vests), ZERO)
         withheld = sum((Decimal(m.group(1)) for v in vests for m in [re.search(r"(\d+(?:\.\d+)?) (?:sh )?withheld", v.note)] if m),
-                       ZERO)
+                       ZERO) + sum((fidelity.shares_before_tax(v) - v.qty for v in vests), ZERO)
         sold = sum((s.qty for s in sells), ZERO)
         fmvs = sorted({v.price for v in vests})
         fmv = _usd(fmvs[0], vests[0].currency) if len(fmvs) == 1 else "various prices"

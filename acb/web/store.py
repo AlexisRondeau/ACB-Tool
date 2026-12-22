@@ -26,7 +26,7 @@ from pathlib import Path
 
 from .. import drip as drip_plan, provinces
 from .. import journal
-from .. import dedupe
+from .. import dedupe, deposits
 from ..importers import PARSERS, acbca, schwab
 from ..importers import etrade, fidelity, pdf_text, questrade, td
 from ..models import Kind, Txn
@@ -445,6 +445,11 @@ class Store:
                             warnings.append(f"{len(copies)} vest(s) in this file are Schwab's copy of your earlier "
                                             "plan history (they happened at another broker and are already in your "
                                             "transactions from there): not added again.")
+                        left = [t for t in self.from_schwabs_copy(existing, txns) if t.source not in have and t.source not in m.known]
+                        m.known.update({t.source: self.LEFT_WHY for t in left})
+                        if left:
+                            warnings.append(f"{len(left)} vest(s) in this file happened at Fidelity: they come from your Fidelity "
+                                            "files, so Schwab's copy isn't added. The Dashboard shows the ones that are missing.")
                 else:
                     warnings.append("Unrecognized CSV layout. Supported: Schwab brokerage, Schwab Equity Awards, "
                                     "AdjustedCostBase.ca. Use manual entry with the file open beside it.")
@@ -600,7 +605,8 @@ class Store:
         summary["note"] = _short_note(txns, warnings)
         self._save_import(summary)
         self.log("import.stage", id=rec["id"], filename=filename, format=fmt, proposed=len(rows))
-        return self.reclassify(rec["id"]) if later and status == "staged" else rec
+        rec = self.reclassify(rec["id"]) if later and status == "staged" else rec
+        return self._add_missing_vests(rec) if status == "staged" and fmt in self.PRIORITY else rec
 
     def _settled(self, txns: list[Txn], existing: list[Txn], m: _Match, replaces: dict[str, str], doc: str) -> bool:
         """Whether a file only completes or confirms transactions already there, with nothing left to decide."""
@@ -816,9 +822,14 @@ class Store:
 
     COPY_REASON = "Schwab's copy of a vest that happened at"     # how the change log starts when the app removes one
 
-    def _schwab_vests_seen(self) -> list[tuple[Txn, bool, str]]:
-        """(Schwab vest, left out by the app as a copy, document) for those that a file or the change log shows were left
-        out or deleted, oldest first. Remembered until the imports or the deletions change."""
+    LEFT_REASON = COPY_REASON + " Fidelity, left out:"            # nothing from Fidelity had that vest at the time
+    LEFT_WHY = ("Happened at Fidelity: Schwab only copied it, so it comes from your Fidelity files. If they don't have it, the "
+                "Dashboard asks for it.")
+
+    def _schwab_vests_seen(self) -> list[tuple[Txn, str, str]]:
+        """(Schwab vest, why the app left it out, document) for those that a file or the change log shows were left out or
+        deleted, oldest first. Why: "copy" of a vest already in, "left" to Fidelity's files, or "" (the person's choice).
+        Remembered until the imports or the deletions change."""
         stamp = self._stamp("imports.json", "deleted.json")
         cached = getattr(self, "_vests_seen", None)
         if cached and cached[0] == stamp:
@@ -836,16 +847,19 @@ class Store:
                     continue
                 copy = (r.get("why") or "").startswith("History copied by Schwab") or r.get("result") == "already" and any(
                     not dedupe.is_copy_source(x) for x in r.get("match", []))
-                out.append((journal.row_to_txn(r["row"]), copy, rec["doc"]))
+                left = (r.get("why") or "").startswith(self.LEFT_WHY)
+                out.append((journal.row_to_txn(r["row"]), "left" if left else "copy" if copy else "", rec["doc"]))
         if any(str(d["source"]).startswith(dedupe.COPY_PREFIX) for d in self.deleted()):
             for e in reversed(self.audit()):
                 if e.get("action") == "txn.delete" and str(e.get("source")).startswith(dedupe.COPY_PREFIX) \
                         and e["before"].get("kind") == "VEST":
-                    out.append((journal.row_to_txn(e["before"]), (e.get("reason") or "").startswith(self.COPY_REASON), ""))
+                    why = e.get("reason") or ""
+                    out.append((journal.row_to_txn(e["before"]), "left" if why.startswith(self.LEFT_REASON)
+                                else "copy" if why.startswith(self.COPY_REASON) else "", ""))
         self._vests_seen = (stamp, out)
         return out
 
-    def _schwab_out(self, txns: list[Txn]) -> list[tuple[Txn, bool, str]]:
+    def _schwab_out(self, txns: list[Txn]) -> list[tuple[Txn, str, str]]:
         here = {k for t in txns if dedupe.is_copy_source(t.source) for k in (t.source, dedupe.award_key(t))}
         last = {}                       # (the change log's version of a row is the latest one)
         for t, by_app, doc in self._schwab_vests_seen():
@@ -862,7 +876,7 @@ class Store:
     def vests_to_restore(self, txns: list[Txn]) -> list[tuple[Txn, int, int]]:
         """Vests that an earlier version of the app took for copies by mistake (dedupe.removed_by_mistake), except those
         an opening balance covers or that the person said aren't missing."""
-        out = [(t, by_app) for t, by_app, _ in self._schwab_out(txns)]
+        out = [(t, why == "copy") for t, why, _ in self._schwab_out(txns)]
         if not any(by_app for _, by_app in out):
             return []
         said = set(self._read_json("meta.json", {}).get("vests_not_missing", []))
@@ -888,14 +902,94 @@ class Store:
             self._write_json("meta.json", meta)
             self.log("vests.not_missing", sources=[t.source for t in found])
             return len(found)
-        docs = {t.source: doc for t, _, doc in self._schwab_out(txns)}
-        for t in found:
-            self.add(journal.txn_to_row(t), "restored: the app had taken it for a copy by mistake")
+        self._put_back(found, "restored: the app had taken it for a copy by mistake")
+        return len(found)
+
+    def _put_back(self, vests: list[Txn], reason: str) -> None:
+        """Count these Schwab vests again, and don't ask to leave them to Fidelity's files."""
+        docs = {t.source: doc for t, _, doc in self._schwab_out(self.txns())}
+        for t in vests:
+            self.add(journal.txn_to_row(t), reason)
             if docs.get(t.source) in self.documents():
                 self.link(docs[t.source], [t.source])
-        gone = {t.source for t in found}
+        gone = {t.source for t in vests}
         self._write_json("deleted.json", [d for d in self.deleted() if d["source"] not in gone])
+        self._remember("vests_from_schwab", vests)
+
+    def _remember(self, what: str, vests: list[Txn]) -> None:
+        meta = self._read_json("meta.json", {})
+        meta[what] = sorted(set(meta.get(what, [])) | {dedupe.award_key(t) for t in vests})
+        self._write_json("meta.json", meta)
+
+    # ---------- Fidelity's vests come from Fidelity's files ----------
+    def from_schwabs_copy(self, txns: list[Txn], vests: list[Txn] | None = None) -> list[Txn]:
+        """Schwab's vests (those in `txns`, or `vests`) that Fidelity's files should have instead, except those that the
+        person chose to take from Schwab."""
+        found = deposits.happened_at_fidelity(txns if vests is None else vests, txns)
+        chosen = set(self._read_json("meta.json", {}).get("vests_from_schwab", [])) if found else ()
+        return [t for t in found if dedupe.award_key(t) not in chosen]
+
+    def fidelity_vests(self, txns: list[Txn]) -> dict[str, list]:
+        """What there is to settle between Fidelity's files and Schwab's copy of them:
+        "counted": Schwab's vests still in the transactions; "missing": left out, and nothing from Fidelity has them;
+        "differ": [(left out, the vests Fidelity has around that day with other shares)]: maybe the same vest."""
+        out = self._schwab_out(txns)
+        gone = [t for t, _, _ in out]
+        pairs = dedupe.copied_vests(gone + txns, txns)
+        paired, taken = {id(c) for c, _ in pairs}, {id(o) for _, o in pairs}
+        res = {"counted": [t for t in self.from_schwabs_copy(txns) if id(t) not in paired], "missing": [], "differ": []}
+        left = [t for t, why, _ in out if why == "left" and id(t) not in paired and dedupe.received(t) > 0]
+        if not left:
+            return res
+        said, until = set(self._read_json("meta.json", {}).get("vests_not_missing", [])), self._opened(txns)
+        for t in sorted(left, key=lambda t: (t.date, t.source)):
+            near = [x for x in txns if x.symbol == t.symbol and abs((x.date - t.date).days) <= dedupe.DAYS]
+            if dedupe.award_key(t) in said or t.symbol in until and t.date <= until[t.symbol] or any(
+                    x.kind == Kind.BUY and x.qty == dedupe.received(t) for x in near):       # (AdjustedCostBase.ca: vest = buy)
+                continue
+            other = [x for x in near if x.kind == Kind.VEST and not dedupe.is_copy_source(x.source) and id(x) not in taken
+                     and dedupe.received(x) > 0]
+            if other:
+                res["differ"].append((t, other))
+            else:
+                res["missing"].append(t)
+        return res
+
+    def settle_fidelity_vests(self, what: str, schwab: bool) -> int:
+        """Dashboard: the person's answer about the vests of fidelity_vests()[what]: count Schwab's, or don't."""
+        found = [x[0] if what == "differ" else x for x in self.fidelity_vests(self.txns())[what]]
+        if what == "counted" and not schwab:
+            self._leave_to_fidelity(found)
+        elif what == "counted":
+            self._remember("vests_from_schwab", found)
+        elif schwab:
+            self._put_back(found, "taken from Schwab's copy: your choice")
+        else:
+            self._remember("vests_not_missing", found)
+        self.log("vests.fidelity", what=what, schwab=schwab, sources=[t.source for t in found])
         return len(found)
+
+    def _leave_to_fidelity(self, vests: list[Txn]) -> None:
+        for t in vests:
+            self.delete(t.source, f"{self.LEFT_REASON} it comes from your Fidelity files")
+
+    def _add_missing_vests(self, rec: dict) -> dict:
+        """A Fidelity file with only vests that were missing (left out of Schwab's file, same shares): that's the file the
+        Dashboard asked for, so they're added right away."""
+        todo = [r for r in rec["rows"] if r["status"] != "already_imported"]
+        vests = [journal.row_to_txn(r["row"]) for r in todo]
+        if not todo or any(r["status"] != "new" for r in todo) or len(
+                dedupe.copied_vests(self.fidelity_vests(self.txns())["missing"], vests)) < len(todo):
+            return rec
+        rec = self.accept(rec["id"], [r["row"] for r in todo])
+        n = len(rec["added"])
+        lines = [f"RSU vest of {t.qty.normalize():f} {t.symbol} on {t.date:%b} {t.date.day}, {t.date.year}: added."
+                 for t in vests if t.source in rec["added"]]
+        rec["outcome"] = {"kind": "completed", "title": f"{n} missing vest{'s' if n != 1 else ''} added",
+                          "message": "Your Dashboard asked for " + ("them." if n != 1 else "it."), "lines": lines}
+        self._write_json(f"staging/{rec['id']}.json", rec)
+        self._save_import({k: v for k, v in rec.items() if k not in NOT_IN_SUMMARY} | {"proposed": len(rec["rows"])})
+        return rec
 
     # ---------- files waiting since before their vests had priority ----------
     PRIORITY = ("fidelity-rsu-confirmation", "fidelity-year-end")      # have priority over Schwab's copy (_take_over)
@@ -1510,6 +1604,7 @@ class Store:
             raise ValueError("This import was already processed.")
         txns = self.txns()
         have = {t.source for t in txns}
+        known_before = {t.source for t in self.from_schwabs_copy(txns)}
         added, late_dupes = [], 0
         cleaned = []
         by = {t.source: t for t in txns}
@@ -1633,6 +1728,8 @@ class Store:
         self._write_json(f"staging/{import_id}.json", rec)
         self._save_import({k: v for k, v in rec.items() if k not in NOT_IN_SUMMARY} | {"proposed": len(rec["rows"])})
         self.log("import.accept", id=import_id, filename=rec["filename"], added=added, replaced=len(replaced))
+        if rec["format"] in ("schwab-eac", "schwab-brokerage"):      # with this file, more vests turn out to be Fidelity's
+            self._leave_to_fidelity([t for t in self.from_schwabs_copy(self.txns()) if t.source not in known_before])
         return rec
 
     def remove_upload(self, import_id: str) -> None:
