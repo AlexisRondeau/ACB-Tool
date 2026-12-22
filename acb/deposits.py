@@ -42,6 +42,15 @@ def match(txns: list[Txn]) -> tuple[dict[tuple[str, date], list[Txn]], dict[str,
     return vests, espp
 
 
+def from_before_schwab(txns: list[Txn]) -> list[Txn] | None:
+    """Schwab Equity Awards vests that happened before the plan moved to Schwab (its copy of another broker's history):
+    those before the first deposit to the Individual account. None when no deposit is known: they can't be told apart."""
+    first = min((t.date for t in txns if is_deposit(t)), default=None)
+    if first is None:
+        return None
+    return [t for t in txns if t.kind == Kind.VEST and t.source.startswith(EAC_PREFIX) and t.date < first - timedelta(days=DAYS)]
+
+
 def deposited_text(deps: list[Txn]) -> str:
     """"46 deposited to Schwab Individual on Dec 16"."""
     if not deps:

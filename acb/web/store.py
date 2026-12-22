@@ -995,7 +995,11 @@ class Store:
                 if imp.get("format") != "fidelity-year-end" or imp["status"] != "accepted":
                     continue
                 days: dict[tuple, list[Txn]] = {}
-                for r in self.staged(imp["id"])["rows"]:
+                try:
+                    rows = self.staged(imp["id"])["rows"]
+                except (KeyError, ValueError):          # a lost or damaged record: nothing to learn from it
+                    continue
+                for r in rows:
                     if r["row"].get("kind") == "VEST" and r.get("result") in ("added", "already") and r["status"] != "before_opening":
                         t = journal.row_to_txn(r["row"])
                         days.setdefault((t.symbol, t.date, dedupe.received(t)), []).append(t)

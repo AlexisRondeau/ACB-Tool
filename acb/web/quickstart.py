@@ -7,9 +7,11 @@ backup made after the last import. The brokers chosen are kept in quickstart.jso
 from __future__ import annotations
 
 import re
-from datetime import date
+from collections import Counter
+from datetime import date, timedelta
 from decimal import Decimal
 
+from .. import deposits
 from ..importers import etrade, fidelity
 from ..models import Kind
 
@@ -33,8 +35,7 @@ BROKERS = {
          "why": "ESPP purchases, and RSU vests from 2025",
          "path": ["Statements & records", "Year-end investment report", "save as PDF"]},
         {"format": "fidelity-rsu-confirmation", "alt": ("fidelity-trade-confirmation", "fidelity-espp-confirmation"),
-         "label": "Trade confirmations", "type": "PDF", "needed": False, "covered_by": "schwab-eac",
-         "covered": "your Schwab Equity Awards file already lists your Fidelity vests",
+         "label": "Trade confirmations", "type": "PDF", "needed": False, "confirms": "schwab-eac",
          "only_if": "you have no Schwab Equity Awards file, for RSU vests before 2025 or since your last year-end report",
          "path": ["Statements & records", "Trade confirmations", "save each one as PDF"]}]},
     "etrade": {"label": "E*TRADE / VMware", "short": "E*TRADE / VMware", "login": "Log in at etrade.com.", "files": [
@@ -178,6 +179,24 @@ def _year_gaps(store, imports: list[dict], specs: list[dict], rows: list[dict]) 
             r["gap_years"] = [y for y in range(min(span), last + 1) if y not in have[fmt]]
 
 
+def _vests_to_confirm(store, r: dict, reports: list[int]) -> None:
+    """Fidelity's own documents have priority over Schwab's copy of the plan history, whose date can be off: the trade
+    confirmations are recommended for the vests that still use the copy. r["left"]: [(day, vests of that day)]. Not those
+    of a year whose year-end report lists them (2025 on): that report is asked for already."""
+    txns = store.txns()
+    old = deposits.from_before_schwab(txns)
+    if old is None:                               # no way to tell which vests are Schwab's own
+        r["only_if"] = ("you had RSU vests at Fidelity before 2025. Schwab's file lists them too, but its dates can be a day or "
+                        "two off")
+        return
+    before = max((t.date for t in txns if t.kind in (Kind.VEST, Kind.ESPP) and t.source.startswith("etrade:")), default=date.min)
+    days = Counter(t.date for t in old if t.date > before + timedelta(days=deposits.DAYS)
+                   and not (2025 <= t.date.year < date.today().year and t.date.year not in reports))
+    r["left"] = sorted(days.items())
+    r["skip"] = not days and r["state"] == "missing"
+    r["complete"] = r["complete"] and not days
+
+
 def files(store, brokers: list[str] | None = None) -> list[dict]:
     """For each chosen broker, its files and whether each was imported (added, waiting for review, or missing)."""
     imports = store.imports()
@@ -199,8 +218,8 @@ def files(store, brokers: list[str] | None = None) -> list[dict]:
         _year_gaps(store, imports, spec_files, rows)
         for r in rows:
             r["complete"] = r["state"] == "added" and not r["waiting"] and not r.get("gap_years")
-            r["skip"] = r["state"] == "missing" and any(
-                i.get("format") == r.get("covered_by") and i.get("status") == "accepted" for i in imports)
+            if r.get("confirms") and any(i.get("format") == r["confirms"] and i.get("status") == "accepted" for i in imports):
+                _vests_to_confirm(store, r, next(x for x in rows if x["format"] == "fidelity-year-end").get("years", []))
         out.append({"key": b, "label": spec["label"], "short": spec["short"], "login": spec.get("login", ""), "files": rows,
                     "done": all(r["state"] != "missing" for r in rows if r["needed"])})
     return out

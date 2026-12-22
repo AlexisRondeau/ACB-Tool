@@ -54,6 +54,7 @@
       }
     ],
     "smaller": [
+      "The Fidelity file list names the vests that still use Schwab's copy, whose date can be a day or two off: their trade confirmations are recommended.",
       "ESPP purchases show both prices, the one you paid and the market value (your cost for tax), and say when the market value is missing.",
       "Uploading many files at once is quicker again, and the upload box shows how many are left and what was found so far.",
       "A file the app can't read, or an error in the app, now has a \"Report this problem\" button. It opens the feedback form with a few technical details to send: never names, amounts, file names or file contents, and nothing is sent until you submit the form.",

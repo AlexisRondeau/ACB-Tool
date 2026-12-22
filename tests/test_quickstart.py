@@ -208,9 +208,44 @@ def test_years_in_and_missing(tmp_path, monkeypatch):
     assert f["fidelity-year-end"]["gap_years"] == [2023, 2025]                         # 2026's isn't out yet
     _imports(st, summary(2023), summary(2026), summary(None))                          # one can't be placed: no guess
     assert "gap_years" not in files()["fidelity-netbenefits"] and "gap_years" not in files()["fidelity-year-end"]
-    assert not files()["fidelity-rsu-confirmation"]["skip"]
+    assert "no Schwab Equity Awards file" in files()["fidelity-rsu-confirmation"]["only_if"]
     _imports(st, {"format": "schwab-eac", "filename": "e.csv", "status": "accepted", "years": [2025]})
-    assert files()["fidelity-rsu-confirmation"]["skip"]
+    f = files()["fidelity-rsu-confirmation"]                   # no deposit known: which vests are Schwab's own isn't
+    assert "a day or two off" in f["only_if"] and "left" not in f
+
+
+def test_confirmations_are_recommended_for_the_vests_that_use_schwabs_copy(client, monkeypatch):
+    from acb.importers import pdf_text
+    from test_fidelity import _rsu_conf
+    monkeypatch.setattr(pdf_text, "extract_text", lambda p: p.read_text())
+    c, data = client
+    st = Store(data)
+    vest = lambda day, n, src="schwab-eac:": st.add({"date": day, "kind": "VEST", "symbol": "ACME", "qty": "46", "price": "100",
+                                                     "currency": "USD", "source": f"{src}{day}:{n}", "lot": f"A{n}@{day}"})
+    vest("2023-12-15", 0, "etrade:")
+    for day, n in (("2023-12-18", 1), ("2024-09-16", 2), ("2024-09-16", 3), ("2024-12-16", 4), ("2025-03-17", 5), ("2026-06-15", 6)):
+        vest(day, n)
+    st.add({"date": "2026-06-16", "kind": "TRANSFER", "symbol": "ACME", "qty": "46", "source": "schwab-brk:1", "note": "Equity Award deposit"})
+    _imports(st, {"format": "schwab-eac", "filename": "e.csv", "status": "accepted", "years": [2026]})
+    c.post("/api/quickstart", json={"brokers": ["schwab", "fidelity"]})
+    row = lambda: next(f for f in quickstart.files(Store(data), ["fidelity"])[0]["files"] if f["format"] == "fidelity-rsu-confirmation")
+    days = lambda: [(d.isoformat(), n) for d, n in row()["left"]]
+    # not E*TRADE's, not 2025's (its year-end report is asked for instead), not Schwab's own of June 2026
+    assert days() == [("2024-09-16", 2), ("2024-12-16", 1)]
+    page = c.get("/import?broker=fidelity").text
+    assert "Recommended</p>" in page and "3 vests still use Schwab's copy" in page and "Sep 16, 2024 (2 vests)" in page
+    assert "Not needed" not in page and "Recommended</p>" in c.get("/start").text
+
+    text = _rsu_conf("100", "54", "ACME", "DEC/15/2024", "$100.00000", "G4") + "REF # 24350-AAAAAA\nPARTICIPANT NO.\n"
+    c.post("/api/upload", content=text.encode(), headers={"x-filename": "conf.pdf"})
+    assert days() == [("2024-09-16", 2)] and row()["state"] == "added"
+    assert next(t for t in Store(data).txns() if t.date.isoformat() == "2024-12-15")                  # Fidelity's own date now
+    page = c.get("/import?broker=fidelity").text
+    assert "2 vests still use Schwab's copy" in page and "Dec 16, 2024" not in page.split("Which files do I need")[1].split("Your data so far")[0]
+    for t in Store(data).txns():
+        if t.date.isoformat() == "2024-09-16":
+            Store(data).delete(t.source, "test")
+    assert "Every Fidelity vest now uses Fidelity's own documents" in c.get("/import?broker=fidelity").text and row()["complete"]
 
 
 def test_the_year_of_a_file():
@@ -271,3 +306,11 @@ def test_a_year_to_review_opens_that_years_file(client):
     ids = {i["filename"]: i["id"] for i in Store(data).imports()}
     html = c.get("/import?broker=fidelity").text
     assert f'href="/import/{ids["a.pdf"]}?from=import">2024 to review' in html and f'href="/import/{ids["b.pdf"]}?from=import">2025 to review' in html
+
+
+def test_a_lost_import_record_doesnt_stop_the_pages(client):
+    c, data = client
+    _imports(Store(data), *[{"format": f, "filename": "x.pdf", "status": "accepted", "years": [2025]} for f in
+                            ("fidelity-year-end", "schwab-eac", "fidelity-rsu-confirmation", "fidelity-netbenefits")])
+    for url in ("/", "/import", "/start", "/transactions", "/years/2025"):
+        assert c.get(url).status_code == 200, url

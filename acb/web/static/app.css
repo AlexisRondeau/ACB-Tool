@@ -348,6 +348,8 @@ button.linkish:hover { color: var(--accent-hover); }
 .filecheck .path { color: var(--text-2); }
 .need { margin: 12px 0 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--warn); }
 .need.must { color: var(--ok); }
+.need.rec { color: var(--info); }
+.left-days .pill { margin: 2px 2px 2px 0; }
 .need + .filecheck { margin-top: 2px; }
 details.more { margin-top: 10px; font-size: 13px; } details.more summary { cursor: pointer; color: var(--accent); }
 details.more ul { margin: 6px 0 0; padding-left: 18px; } details.more li { margin: 3px 0; }
