@@ -250,6 +250,18 @@ def test_sales_beyond_holdings_show_in_the_red_with_fixes(client):
     assert "exceed known holdings" in year and "Add ZZZ opening balance" in year and 'id="txn-dialog"' in year
 
 
+def test_whats_new_stays_short(client):
+    """The box after an update: at most 10 major changes, one short line each. The rest goes in "smaller"."""
+    from acb import version
+    major = [i for r in version.whats_new() for k in ("fixes", "items") for i in r.get(k, []) if isinstance(i, dict)]
+    assert len({i["id"] for i in major}) == len(major) and all(len(i["text"]) <= 130 for i in major)
+    assert all(isinstance(i, dict) for i in version.whats_new()[0]["items"])
+    assert all(len(r.get("fixes", [])) + len(r["items"]) <= version.NEWS_MAX for r in version.whats_new() if "smaller" in r)
+    home = client[0].get("/").text
+    assert 0 < home.count("data-news=") <= version.NEWS_MAX
+    assert version.whats_new()[0]["smaller"][0] not in home
+
+
 def test_version_footer_whats_new_and_share_total(client):
     from acb import version
     c, _ = client
@@ -261,7 +273,10 @@ def test_version_footer_whats_new_and_share_total(client):
     v = version.info()["version"]
     assert f"Version {v}" in home and 'id="whatsnew"' in home
     from markupsafe import escape
-    assert str(escape(version.whats_new()[0]["items"][0])) in c.get("/settings").text
+    settings = c.get("/settings").text
+    for r in version.whats_new():
+        for i in [*r.get("fixes", []), *r.get("items", []), *r.get("smaller", [])]:
+            assert str(escape(i["text"] if isinstance(i, dict) else i)) in settings
     year = c.get("/years/2026").text
     assert '<td colspan="3">Total</td><td class="n">20.5' in year
 

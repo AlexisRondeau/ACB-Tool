@@ -619,14 +619,27 @@ function versionTag() {
   const d = new Date(v.dataset.updated);
   if (!isNaN(d)) v.title = v.title.replace(v.dataset.updated, d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
 }
-// One-time "what's new" banner after an update (not shown on a first visit).
+// "What's new" box after an update: only the major changes this browser hasn't said "Got it" to (none on a first visit).
 function whatsNew() {
   const el = $("#whatsnew"); if (!el) return;
-  const KEY = "acb-seen-notes", notes = el.dataset.notes;
-  let seen = null; try { seen = localStorage.getItem(KEY); } catch (e) { return; }
-  const remember = () => { try { localStorage.setItem(KEY, notes); } catch (e) {} };
-  if (!seen) return remember();
-  if (seen === notes) return;
+  const KEY = "acb-seen-news", OLD_KEY = "acb-seen-notes", items = [...el.querySelectorAll("[data-news]")];
+  let seen = null, old = null;
+  try { seen = localStorage.getItem(KEY); old = localStorage.getItem(OLD_KEY); } catch (e) { return; }
+  try { seen = seen && JSON.parse(seen); } catch (e) { seen = null; }
+  if (!Array.isArray(seen)) seen = null;
+  const remember = () => { try {
+    localStorage.setItem(KEY, JSON.stringify([...new Set([...(seen || []), ...items.map((i) => i.dataset.news)])]));
+    localStorage.removeItem(OLD_KEY);
+  } catch (e) {} };
+  if (!seen && !old) return remember();
+  if (!seen) {             // up to 2026-12-22 the app remembered "date-number of items": what that day's list had by then
+    const m = /^2026-12-22-(\d+)$/.exec(old), had = m ? Number(m[1]) : 0;
+    seen = items.filter((i) => i.dataset.at && Number(i.dataset.at) <= had).map((i) => i.dataset.news);
+  }
+  const fresh = items.filter((i) => !seen.includes(i.dataset.news));
+  if (!fresh.length) return remember();
+  for (const i of items) i.hidden = !fresh.includes(i);
+  for (const s of el.querySelectorAll("section")) s.hidden = !s.querySelector("li:not([hidden])");
   el.hidden = false;
   $("#whatsnew-close").addEventListener("click", () => { remember(); el.hidden = true; });
 }

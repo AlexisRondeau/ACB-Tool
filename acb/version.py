@@ -40,10 +40,26 @@ def info() -> dict:
     return git_info() or {"version": "dev", "commit": "", "updated": ""}
 
 
+NEWS_MAX = 10
+
+
 @lru_cache(maxsize=1)
 def whats_new() -> list[dict]:
-    """Plain-language release notes, newest first: [{"date": "YYYY-MM-DD", "items": [...]}]."""
-    return json.loads((HERE / "web" / "whatsnew.json").read_text())
+    """Plain-language release notes, newest first: [{"date", "fixes", "items", "smaller"}].
+
+    The box shown after an update has only the major changes: "fixes" that can change someone's numbers, and "items"
+    (new features), each {"id", "text"} in one short line. Aim for 5 or 6 per release, at most 10. Everything else goes
+    in "smaller", folded in Settings. "at" is only for the release of 2026-12-22 (see whatsNew in app.js). Releases from
+    before that have plain texts in "items"."""
+    return json.loads((HERE / "web" / "whatsnew.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def news() -> dict[str, list[dict]]:
+    """The latest major changes for the box shown after an update, at most NEWS_MAX of them, fixes first."""
+    major = [(kind, i) for r in whats_new() for kind in ("fixes", "items") for i in r.get(kind, [])
+             if isinstance(i, dict)][:NEWS_MAX]
+    return {kind: [i for k, i in major if k == kind] for kind in ("fixes", "items")}
 
 
 def feedback_url(app_version: str = "") -> str:

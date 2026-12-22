@@ -1,14 +1,57 @@
 [
   {
     "date": "2026-12-22",
+    "fixes": [
+      {
+        "id": "equal-vests",
+        "at": 24,
+        "text": "Two equal vests on the same day: one could be removed by mistake. If yours was, the dashboard offers to restore it."
+      },
+      {
+        "id": "loss-parts",
+        "at": 10,
+        "text": "Loss sales filled in several parts: too much of the loss may have been denied. Check your past years."
+      },
+      {
+        "id": "schwab-eac-sales",
+        "at": 9,
+        "text": "Sales made from Schwab's Equity Awards account were missing. The dashboard asks for the file again if you need to."
+      },
+      {
+        "id": "counted-wrong",
+        "at": 7,
+        "text": "Some sales, ESPP purchases and shares from before a stock split could be counted wrong. The dashboard flags them, with a fix."
+      }
+    ],
     "items": [
-      "Fixed: when two awards of the same size vest on the same day, the app could take the second for a copy of the first and remove it, which made your share count too low. If that happened to you, the dashboard says which vest is missing, with a button to restore it.",
+      {
+        "id": "export",
+        "at": 19,
+        "text": "Export your transactions to Excel or CSV, from the Transactions page."
+      },
+      {
+        "id": "province",
+        "at": 18,
+        "text": "The estimated tax rate and tax forms follow your province. Pick it in Settings."
+      },
+      {
+        "id": "filed",
+        "at": 17,
+        "text": "Mark a tax year as filed, and be told if its numbers change later."
+      },
+      {
+        "id": "clear-imports",
+        "at": 22,
+        "text": "Clearer imports: duplicates are shown side by side, and Fidelity's vests replace Schwab's copies."
+      }
+    ],
+    "smaller": [
+      "This list is shorter: after an update you see only the important changes that are new to you. The rest is here.",
       "Duplicates are easier to find: View transactions opens the Transactions page on the right security, year and month, both entries are labelled with what the fix will do, and you can show duplicates only. There's also a month filter, and filtering the raw broker rows no longer sends you back to the events.",
       "A vest from Fidelity now has priority over Schwab's copy of it. If Schwab's copy is already in, drop the Fidelity file: the app keeps one vest with Fidelity's date and market value, links the file as proof and tells you it's already added.",
       "Files waiting for your review are easier to find: “to review” in the list of files opens the review directly, the Imported files list shows them at the top, and the Import page stays on the broker you were on.",
       "Clearer duplicates when you import a file. A possible duplicate is shown next to the transaction it looks like, with the file that one came from and what differs, and two buttons: same or different. Rows already there are folded by the file they came from. The list of imported files says how many rows were added, already there or skipped, with a Details link.",
       "Export your transactions to Excel or CSV from the Transactions page: all of them, or only those your filters show. Each row has its amounts in Canadian dollars, the share price in US dollars, the running ACB and the gain of each sale. The foreign tax on a dividend is on the dividend's row, even when your broker dated it a few days apart.",
-      "The estimated tax rate and the tax forms now follow your province. Pick it in Settings, or type your own rate.",
       "Mark a tax year as filed: its card turns green, and the app tells you if the numbers change later. You can also mark a single message as reviewed. It comes back if what it's about changes. The year statuses are now Not started, In progress, Filed and Amended.",
       "The app now points out transactions that look odd: a price that doesn't fit, a wrong currency or exchange rate, a vest without shares withheld for tax, or a missing vest or ESPP purchase. You see it before you add a file, and in the Data health check, where you can fix it or say it's correct.",
       "The T1135 note is easier to see: a yellow label on the year's card and a box at the top of its page, with a button to say it's filed or not needed.",
@@ -16,8 +59,6 @@
       "The menu on the left fits on the screen without scrolling, on tablets and small laptops too.",
       "Simpler Import page: files waiting for your review are in a box at the top. One short list per broker says which files you must have, which ones you need only in some cases, and where to click. It also shows the years you've imported and any that seem to be missing. Imported files are grouped by broker, newest year first. On a tablet or phone, tables and long file names no longer overlap or run off the page.",
       "Tax audit: the calculations were checked against hand-worked examples and a second, separate calculator, and broker files were imported in every order. The points below were fixed, and the checks now run before every update.",
-      "Check your past years: if a loss sale was filled in several parts, too much of the loss may have been denied. The loss sales of one day now count as one sale, however your broker split the order.",
-      "Schwab: sales made directly from the Equity Awards account are now read. If your file had some, the dashboard asks you to import it again.",
       "Schwab: shares sold to cover tax are removed once, even when Schwab sold several awards in one order or one award in several parts.",
       "Files uploaded together no longer count a sale or ESPP purchase twice (E*TRADE Gains & Losses with trade confirmations, Fidelity summary with a year-end report or confirmations). The dashboard flags the ones already in, with a one-click fix.",
       "Two RSU grants of the same size vesting the same day are both kept, even from separate files.",
