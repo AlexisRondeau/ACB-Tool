@@ -159,3 +159,79 @@ def test_names_from_files_cant_run_as_code(app):
                                       "currency": "USD", "account": "</script><script>alert(1)</script>"}})
     html, _ = page(c, upload(c, "A", sale("03/03/2026", 10)))
     assert "<script>alert(1)" not in html
+
+
+# ---------------------------------------------------------------- Fidelity has priority over Schwab's copy
+def schwab_copy(st, day="2024-06-17", price="50", n=1):
+    st.add({"date": day, "kind": "VEST", "symbol": "ACME", "qty": "200", "sell_to_cover_qty": "80", "price": price, "currency": "USD",
+            "account": "Schwab Equity Awards", "source": f"schwab-eac:copy{n}"})
+
+
+def fidelity(st, monkeypatch, *confs, name="rsu.pdf"):
+    from acb.web import store as store_mod
+    monkeypatch.setattr(store_mod.pdf_text, "extract_text", lambda path: "".join(confs))
+    return st.stage(name, b"%PDF-1.4 " + name.encode(), "")
+
+
+def vests(st):
+    return sorted((t.date.isoformat(), str(t.qty), f"{t.price.normalize():f}", t.source.split(":")[0]) for t in st.txns() if t.kind.value == "VEST")
+
+
+def test_fidelity_vest_takes_the_place_of_schwabs_copy_without_a_review(app, monkeypatch):
+    from test_fidelity import _rsu_conf
+    c, st = app
+    schwab_copy(st, price="49")
+    rec = fidelity(st, monkeypatch, _rsu_conf())                           # Fidelity: Jun 14 at 50
+    assert vests(st) == [("2024-06-14", "120", "50", "fidelity")]
+    assert rec["status"] == "accepted" and rec["outcome"]["kind"] == "completed"
+    line = rec["outcome"]["lines"][0]
+    assert "Jun 14, 2024 (Schwab's copy said Jun 17, 2024)" in line and "market value corrected to US$50 (Schwab's copy said US$49)" in line
+    (t,) = st.txns()
+    assert [d["name"] for d in st.documents_for(t.source)] == ["rsu.pdf"] and [d["source"] for d in st.deleted()] == ["schwab-eac:copy1"]
+    html, d = page(c, rec["id"])
+    assert "1 already there" in html and "Nothing to do" in d["rows"][0]["why"]
+    assert d["folds"][0]["title"] == "already in from Schwab's copy of your plan history"
+    fidelity(st, monkeypatch, _rsu_conf(), name="again.pdf")               # the same vest again changes nothing
+    assert vests(st) == [("2024-06-14", "120", "50", "fidelity")]
+
+
+def test_only_the_new_vest_of_a_mixed_file_is_left_to_review(app, monkeypatch):
+    from test_fidelity import _rsu_conf
+    c, st = app
+    schwab_copy(st)
+    rec = fidelity(st, monkeypatch, _rsu_conf(), _rsu_conf(day="DEC/13/2024"))
+    assert vests(st) == [("2024-06-14", "120", "50", "fidelity")] and rec["status"] == "staged"
+    html, d = page(c, rec["id"])
+    assert "1 new" in html and "1 already there" in html
+    assert "Schwab's copy" in next(r for r in d["rows"] if r["row"]["date"] == "2024-06-14")["why"]
+    j = accept(c, st, rec["id"])
+    assert (j["added"], j["already"]) == (1, 1) and len(vests(st)) == 2
+
+
+def test_a_vest_deleted_earlier_is_still_your_decision(app, monkeypatch):
+    from test_fidelity import _rsu_conf
+    c, st = app
+    rec = fidelity(st, monkeypatch, _rsu_conf())
+    accept(c, st, rec["id"])
+    st.delete(st.txns()[0].source, "test")
+    schwab_copy(st)
+    rec = fidelity(st, monkeypatch, _rsu_conf(), name="again.pdf")
+    assert rec["rows"][0]["status"] == "deleted_before" and vests(st)[0][3] == "schwab-eac"
+    assert any("This file has priority" in w for w in rec["warnings"])
+
+
+def test_two_copies_and_two_vests_stay_two(app, monkeypatch):
+    from test_fidelity import _rsu_conf
+    _, st = app
+    schwab_copy(st, n=1); schwab_copy(st, n=2)
+    fidelity(st, monkeypatch, _rsu_conf(grant="G1"), _rsu_conf(grant="G2"))
+    assert vests(st) == [("2024-06-14", "120", "50", "fidelity")] * 2
+
+
+def test_the_page_its_scripts_and_the_app_are_tied_together():
+    from pathlib import Path
+    html = (Path(__file__).parents[1] / "web" / "index.html").read_text()
+    build = (Path(__file__).parents[1] / "scripts" / "build_web.py").read_text()
+    for x in ("__ZIP_SHA__", "__SRI_app.js__", "__SRI_bridge.js__"):
+        assert html.count(x) == 1
+    assert "__ZIP_SHA__" in build and "__SRI_{name}__" in build

@@ -42,7 +42,7 @@ def test_vest_from_the_broker_where_it_happened_replaces_schwabs_copy(tmp_path, 
             "price": "50", "currency": "USD", "account": "Schwab Equity Awards", "source": "schwab-eac:copy1",
             "note": "80 sold to cover at 50"})
     rec = _stage(st, monkeypatch, _rsu_conf(), "rsu.pdf")
-    assert any("Schwab's copy" in w for w in rec["warnings"]), rec["warnings"]
+    assert rec["outcome"]["title"] == "Already added: nothing to do" and "Schwab's copy" in rec["outcome"]["lines"][0]
     vests = _vests(st)
     assert len(vests) == 1 and vests[0][3] == "fidelity", vests
     assert any(d["source"] == "schwab-eac:copy1" for d in st.deleted())

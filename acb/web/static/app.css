@@ -402,3 +402,4 @@ details.menu > summary::-webkit-details-marker { display: none; }
 #review-table table.compare td.differs { background: var(--warn-bg); color: var(--warn); font-weight: 600; }
 .compare-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .compare-foot button[aria-pressed=true] { background: var(--info-bg); color: var(--info); border-color: var(--info); font-weight: 600; }
+.up-lines { margin: 6px 0; padding-left: 18px; font-size: 13px; text-align: left; }

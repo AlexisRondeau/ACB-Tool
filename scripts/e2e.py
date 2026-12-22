@@ -438,6 +438,24 @@ def browser_edition(p) -> None:
         pg.wait_for_selector(".sidebar", timeout=300_000)
         check(not pg.is_visible("#update-banner"), "a newer version: banner, Reload loads it")
 
+        # right after an update: an old script or an old app is never mixed with the new page
+        old = b.new_context().new_page()
+        served = {"app.js": 0, "acb.zip": 0}
+        def first_time_old(route):
+            name = "acb.zip" if "acb.zip" in route.request.url else "app.js"
+            served[name] += 1
+            return route.fulfill(status=200, content_type="text/javascript", body="var old = 1;") if served[name] == 1 else route.continue_()
+        old.route(re.compile(r"/(app\.js|acb\.zip)"), first_time_old)
+        old.goto(pg.url.split("#")[0])
+        old.wait_for_selector("text=Welcome to ACB Tracker", timeout=300_000)
+        check(served["app.js"] > 1 and served["acb.zip"] > 1, "an old script or app is noticed and fetched again")
+        old.unroute_all()
+        old.route(re.compile(r"/acb\.zip"), lambda route: route.fulfill(status=200, body="old"))
+        old.reload()
+        old.wait_for_selector("text=ACB Tracker is being updated", timeout=300_000)
+        check(old.locator(".sidebar").count() == 0, "if it's still old, the app says to wait instead of starting")
+        old.context.close()
+
         check(not outside, "no request to any outside site" + (f": {outside}" if outside else ""))
         check(not errors, "no browser errors or blocked content" + (f": {errors}" if errors else ""))
     finally:

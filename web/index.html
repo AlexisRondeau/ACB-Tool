@@ -39,9 +39,23 @@
     </div>
   </div>
   <div id="toast" role="status" aria-live="polite"></div>
-  <script>window.ACB_VERSION = "__VERSION__"; window.ACB_WHEELS = __WHEELS__;</script>
+  <script>window.ACB_VERSION = "__VERSION__"; window.ACB_WHEELS = __WHEELS__; window.ACB_ZIP_SHA = "__ZIP_SHA__";
+    // The page, its scripts and the app must be of one version. Right after an update, the browser can still hold an
+    // older one of them: get them all again, once. Returns false if that was already tried.
+    window.acbStale = async () => {
+      const last = +(sessionStorage.getItem("acb-stale") || 0);
+      if (Date.now() - last < 60000) {
+        const s = document.getElementById("boot-status");
+        if (s) { s.className = "err"; s.textContent = "ACB Tracker is being updated. Your data is safe. Wait a few minutes, then reload the page."; }
+        return false;
+      }
+      sessionStorage.setItem("acb-stale", Date.now());
+      const v = window.ACB_VERSION;
+      await Promise.all([location.pathname, `app.js?v=${v}`, `bridge.js?v=${v}`, `app.css?v=${v}`].map(u => fetch(u, { cache: "reload" }).catch(() => 0)));
+      location.reload(); return true;
+    };</script>
   <script src="pyodide/pyodide.js"></script>
-  <script src="app.js?v=__VERSION__"></script>
-  <script src="bridge.js?v=__VERSION__"></script>
+  <script src="app.js?v=__VERSION__" integrity="__SRI_app.js__" onerror="acbStale()"></script>
+  <script src="bridge.js?v=__VERSION__" integrity="__SRI_bridge.js__" onerror="acbStale()"></script>
 </body>
 </html>

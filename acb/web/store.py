@@ -108,6 +108,15 @@ def completed_message(updates: list[tuple[str, dict, str]], proof: list[str], ex
             + ("it" if len(lines) == 1 else "them") + " as proof."}
 
 
+def took_over_message(took: list[dict]) -> dict:
+    """A file whose vests were all in from Schwab's copy: already done, one line per vest."""
+    n, changed = len(took), sum(x["changed"] for x in took)
+    return {"kind": "completed", "title": "Already added: nothing to do", "lines": [x["line"] for x in took],
+            "message": ("This vest was" if n == 1 else f"These {n} vests were") + " already in your transactions. "
+                       + ("This file has priority over Schwab's copy, so its details are used. " if changed else "")
+                       + "The file is linked as proof."}
+
+
 def upload_outcome(fmt: str | None, ext: str, has_rows: bool, unreadable: str, warnings: list[str]) -> dict:
     """What the upload box says about a file: kind = rows (open the review) | unrecognised | empty | unreadable |
     image, with a plain title and message for the others."""
@@ -440,15 +449,15 @@ class Store:
                 elif fidelity.detect_rsu_confirmation(text):
                     fmt = "fidelity-rsu-confirmation"
                     txns, warnings = fidelity.parse_rsu_confirmation(text, _safe_name(filename))
-                    warnings += self._replace_copies(txns, existing, replaces, copy_dates)
+                    self._replace_copies(txns, existing, replaces, copy_dates)
                     txns = self._match(fmt, txns, existing, name, m)
                 elif fidelity.detect_year_end(text):
                     fmt = "fidelity-year-end"
                     txns, warnings, rsu = fidelity.parse_year_end(text, name)
                     vests = fidelity.parse_year_end_vests(text, name)
-                    copies = self._replace_copies(vests, existing, replaces, copy_dates)
+                    self._replace_copies(vests, existing, replaces, copy_dates)
                     txns = self._match(fmt, txns + vests, existing, name, m)
-                    warnings += m.warnings + fidelity.rsu_check(rsu, existing) + copies
+                    warnings += m.warnings + fidelity.rsu_check(rsu, existing)
                     m.warnings = []
                     if vests:
                         warnings.append(f"{len(vests)} RSU vest(s) read from the report, each with its market value "
@@ -491,6 +500,12 @@ class Store:
         # maybe the same shares: 30 of 60)
         rows = self._mark_other_securities(self.classify(txns, [x for x in existing if x.source not in m.reduced]),
                                            txns, existing)
+        took = self._take_over(rows, txns, replaces, copy_dates, doc_hash, name)
+        if replaces:
+            warnings.append(f"{len(replaces)} vest(s) here are also in your transactions from Schwab's copy of your plan "
+                            "history. This file has priority: if you add them, Schwab's copy is removed.")
+        if took:
+            existing = self.txns()
         for r, t in zip(rows, txns):
             if t.source in m.explain and r["status"] == "already_imported":
                 r["why"] = m.explain[t.source]
@@ -499,7 +514,11 @@ class Store:
         self._mark_acbca_copies(rows, txns, existing, warnings)
         self._mark_pending_copies(rows, txns, warnings, _safe_name(filename))
         to_review = [r for r in rows if r["status"] != "already_imported"]
-        if (m.updates or m.proof) and not to_review:   # the file only completes rows already there: nothing to review
+        if took and not to_review:
+            outcome = took_over_message(list(took.values()))
+            if m.updates or m.proof:
+                outcome["message"] += " " + completed_message(m.updates, m.proof, existing)["message"]
+        elif (m.updates or m.proof) and not to_review:   # the file only completes rows already there: nothing to review
             outcome = {"kind": "completed", **completed_message(m.updates, m.proof, existing)}
         elif not rows and m.left:
             n = len(m.left)
@@ -514,7 +533,8 @@ class Store:
                "warnings": warnings, "text": text[:200000], "rows": rows, "added": [], "skipped": 0,
                "years": quickstart.years_of(fmt or "", rows, text, _safe_name(filename)),
                "outcome": outcome, "replaces": replaces, "copy_dates": copy_dates, "reduced": m.reduced,
-               "known": m.known, "known_match": {s: m.match.get(s, []) for s in m.known},
+               "known": {**m.known, **{s: x["why"] for s, x in took.items()}},
+               "known_match": {s: m.match.get(s, [s]) for s in [*m.known, *took]}, "took": sorted(took),
                "left_out": m.left, "left": len(m.left), "already": len(rows) + len(m.left) if status == "accepted" else 0, "seen": sorted(x.source for x in existing)}
         self._write_json(f"staging/{rec['id']}.json", rec)
         summary = {k: v for k, v in rec.items() if k not in NOT_IN_SUMMARY}
@@ -767,17 +787,48 @@ class Store:
 
     @staticmethod
     def _replace_copies(vests: list[Txn], existing: list[Txn], replaces: dict[str, str],
-                        copy_dates: dict[str, str]) -> list[str]:
+                        copy_dates: dict[str, str]) -> None:
         """Vests from the broker where they happened that Schwab's copy of the plan history already put in the
-        journal: they are added, and the copy is removed when they are accepted."""
+        journal: the broker's own file has priority (see _take_over)."""
         pairs = dedupe.copied_vests(existing, vests)
         for c, o in pairs:
             replaces[o.source] = c.source
             copy_dates[o.source] = c.date.isoformat()
-        if not pairs:
-            return []
-        return [f"{len(pairs)} vest(s) here were already in your transactions from Schwab's copy of your plan history: "
-                "they're added from this file, where they happened, and Schwab's copy is removed when you accept."]
+
+    def _take_over(self, rows: list[dict], txns: list[Txn], replaces: dict[str, str], copy_dates: dict[str, str],
+                   doc: str, filename: str) -> dict[str, dict]:
+        """The vest from the broker where it happened takes the place of Schwab's copy right away: it's the same vest, so
+        there's nothing to decide. A row with any doubt (deleted earlier, covered by an opening balance, looks like
+        another row) stays in the review. Returns {vest: {"line", "why"}} and takes these out of `replaces`."""
+        journal_rows = self.txns()
+        by = {x.source: x for x in journal_rows}
+        out, noted = {}, []
+        for r, t in zip(rows, txns):
+            old = by.get(replaces.get(t.source, ""))
+            if old is None or t.source in by or r["status"] not in ("new", "possible_duplicate") or (
+                    r["status"] == "possible_duplicate" and r["match"] != [old.source]):
+                continue
+            day = lambda d: f"{d:%b} {d.day}, {d.year}"
+            changed = [f"{what} corrected to {a} (Schwab's copy said {b})" for what, a, b in (
+                ("date", day(t.date), day(old.date)),
+                ("market value", f"US${t.price.normalize():,f}", f"US${old.price.normalize():,f}")) if a != b]
+            now = " and ".join(changed) if changed else "same date and market value"
+            now = now[0].upper() + now[1:] + "."
+            head = f"RSU vest of {t.qty.normalize():f} {t.symbol} on {day(t.date)}"
+            out[t.source] = {"line": f"{head}: already in from Schwab's copy. {now}", "changed": bool(changed),
+                             "why": f"Already there from Schwab's copy of your plan history. {now} Nothing to do."}
+            journal_rows.append(t)
+            noted.append((t, date.fromisoformat(copy_dates.pop(t.source))))
+            r.update(status="already_imported", include=False, why=out[t.source]["why"], match=[t.source])
+        if not out:
+            return out
+        self._save(journal_rows)
+        self.link(doc, list(out))
+        for s in out:
+            self.delete(replaces.pop(s), f"Schwab's copy of a vest that happened at another broker: replaced by {filename}")
+        self.note_copies(noted)
+        self.log("import.take_over", filename=filename, added=list(out))
+        return out
 
     def classify(self, txns: list[Txn], existing: list[Txn] | None = None) -> list[dict]:
         """Decide, for each proposed row, whether it's already in the journal. Matching is one-to-one:
@@ -868,7 +919,8 @@ class Store:
         m = _Match()
         copies = [journal.row_to_txn(r["row"]) for r in rec["rows"]]
         have = {x.source for x in existing}
-        m.known = {s: why for s, why in rec.get("known", {}).items() if s not in have}
+        took = set(rec.get("took", []))
+        m.known = {s: why for s, why in rec.get("known", {}).items() if s not in have or s in took}
         m.match = dict(rec.get("known_match", {}))
         after = {t.source: t for t in self._match(rec["format"], copies, self._new_since(rec, existing), rec["filename"], m)}
         cut_days = {(x.symbol, x.date) for x in existing if x.source in m.reduced}

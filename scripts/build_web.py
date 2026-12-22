@@ -12,6 +12,7 @@ tampered download can't be published. Changing a version means updating its chec
 Output: index.html, bridge.js, app.js, app.css, acb.zip (the Python package with its templates),
 pyodide/ (Python for the browser + the packages it needs), wheels/ (pure-Python libraries), .nojekyll.
 """
+import base64
 import hashlib
 import io
 import json
@@ -137,7 +138,9 @@ def main() -> None:
         (OUT / name).parent.mkdir(parents=True, exist_ok=True)
         (OUT / name).write_bytes(data)
     html = (ROOT / "web" / "index.html").read_text().replace("__VERSION__", version)
-    html = html.replace("__WHEELS__", json.dumps(wheels))
+    html = html.replace("__WHEELS__", json.dumps(wheels)).replace("__ZIP_SHA__", hashlib.sha256(pkg).hexdigest())
+    for name in ("app.js", "bridge.js"):         # the browser refuses a script of another version than this page
+        html = html.replace(f"__SRI_{name}__", "sha256-" + base64.b64encode(hashlib.sha256(files[name]).digest()).decode())
     (OUT / "index.html").write_text(html)
     (OUT / ".nojekyll").write_text("")
     size = sum(p.stat().st_size for p in OUT.rglob("*") if p.is_file())

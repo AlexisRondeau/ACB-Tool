@@ -113,7 +113,9 @@ def explain(store, rec: dict) -> dict:
         else:
             counts["there"] += 1
             x = r["there"][0] if r["there"] else None
-            if x is None:
+            if r["row"].get("source") in rec.get("took", []):
+                fold("~copy", "already in from Schwab's copy of your plan history", r, i)
+            elif x is None:
                 fold("~there", "already in your transactions", r, i)
             elif x["same_file"]:
                 fold(f"{x['doc']}{x['on']}", f"already in from this same file, imported {x['on']}", r, i)

@@ -92,6 +92,12 @@ function uploadResults(problems, waiting, newer = null) {
       '<button type="button" class="small" data-act="hand"></button><button type="button" class="small" data-act="remove">Remove it</button>' +
       '<button type="button" class="small primary" data-act="keep">Keep as a document</button></div>';
     $(".up-title", it).textContent = j.title; $(".up-file", it).textContent = j.filename; $(".up-msg", it).textContent = j.message;
+    if (j.lines?.length) {                      // one line per transaction the file was about
+      const ul = document.createElement("ul"); ul.className = "up-lines";
+      const shown = j.lines.length > 8 ? [...j.lines.slice(0, 8), `and ${j.lines.length - 8} more: see Details in the list of imported files`] : j.lines;
+      for (const l of shown) { const li = document.createElement("li"); li.textContent = l; ul.append(li); }
+      $(".up-msg", it).before(ul);
+    }
     if (newer && ["unrecognised", "empty"].includes(j.kind)) {
       const h = document.createElement("p"); h.className = "up-msg up-newer";
       h.textContent = "A newer version of the app is available and may read this file: reload (button at the top) and drop it again.";
@@ -651,7 +657,14 @@ function initQuickstart() {
 }
 
 window.acbInit = () => {
-  initDropzone(); initQuickstart(); initReview(); initCharts(); initSymbolTabs(); localTimes(); versionTag(); whatsNew();
+  initDropzone(); initQuickstart();
+  try { initReview(); } catch (e) {              // never an empty table: say it, and don't let anything be added
+    console.error(e); $("#accept-btn")?.remove();
+    const p = document.createElement("div"); p.className = "hint-box backup-warn"; p.id = "review-broken"; p.setAttribute("role", "alert");
+    p.textContent = "The rows of this file can't be shown. Your data is fine and nothing was added. Reload the page; if it happens again, close every ACB Tracker tab and open it again.";
+    $("#review-table")?.before(p);
+  }
+  initCharts(); initSymbolTabs(); localTimes(); versionTag(); whatsNew();
   $("#reset-form")?.addEventListener("submit", acbReset);
   initWhatif(); initProvince();
   const of = $("#opening-form");

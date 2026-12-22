@@ -16,6 +16,17 @@ function bootStatus(msg, pct) {
   if (s) s.textContent = msg;
   if (b && pct != null) b.style.width = pct + "%";
 }
+// The app itself, only if it's the version this page was published with.
+async function appPackage() {
+  for (const cache of ["default", "reload"]) {
+    const zip = await (await realFetch(`acb.zip?v=${window.ACB_VERSION}`, { cache })).arrayBuffer();
+    if (!window.crypto?.subtle) return zip;             // (not available on a plain http address)
+    const sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", zip))].map(b => b.toString(16).padStart(2, "0")).join("");
+    if (sha === window.ACB_ZIP_SHA) return zip;
+  }
+  return null;
+}
+
 function bootError(e) {
   const s = document.getElementById("boot-status");
   if (!s) return toast(String(e), true);
@@ -402,7 +413,8 @@ async function boot() {
     bootStatus("Loading components (first visit only)…", 55);
     await py.runPythonAsync(`import micropip\nawait micropip.install(${JSON.stringify(WHEEL_URLS)}, deps=False)`);
     bootStatus("Loading ACB Tracker…", 80);
-    const zip = await (await realFetch(`acb.zip?v=${window.ACB_VERSION}`)).arrayBuffer();
+    const zip = await appPackage();
+    if (!zip) return void window.acbStale();           // another version than this page: never mix them
     py.unpackArchive(zip, "zip", { extractDir: "/app" });
     py.runPython("import sys\nsys.path.insert(0, '/app')");
     acb = py.pyimport("acb.browser");
