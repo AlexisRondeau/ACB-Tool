@@ -766,18 +766,28 @@ def fidelity_vest_checks(found: dict[str, list]) -> list[tuple]:
                     [t for t, _ in pairs]))
     if ts := found["counted"]:
         n, one = len(ts), len(ts) == 1
-        some = [t for t in ts if dedupe.received(t) > 0]
-        text = lambda t: f"{_day(t.date)}: " + (f"{shares(t)}." if dedupe.received(t) > 0 else "0 shares received (all withheld for tax).")
-        out.append(("warn" if some else "info", f"{n} Fidelity vest{' comes' if one else 's come'} from Schwab's copy", lines(ts, text)
+        out.append(("warn", f"{n} Fidelity vest{' comes' if one else 's come'} from Schwab's copy", lines(ts, lambda t: f"{_day(t.date)}: {shares(t)}.")
                     + " Schwab copied your Fidelity history when the plan moved, and its dates can be a day or two off. "
-                    + ("Leave them out, and the Dashboard asks for the Fidelity confirmations you don't have yet." if some else
-                       "Leaving " + ("it" if one else "them") + " out changes no share, cost or gain."),
+                    "Leave them out, and the Dashboard asks for the Fidelity confirmations you don't have yet.",
                     [button("counted", "fidelity", "Leave " + ("it" if one else "them") + " out: use Fidelity's files",
-                            ("These shares aren't counted until you add their Fidelity confirmation: "
-                             + ", ".join(f"{shares(t)} ({t.date})" for t in some) + ". Go on?") if some else
-                            "Remove " + ("it" if one else "them") + " from your transactions? No share, cost or gain changes. "
-                            "It's kept in the change log.", True),
+                            "These shares aren't counted until you add their Fidelity confirmation: "
+                            + ", ".join(f"{shares(t)} ({t.date})" for t in ts) + ". Go on?", True),
                      button("counted", "schwab", "Keep Schwab's", "Keep Schwab's copy, and stop showing this?"),
+                     {"label": "View transactions", "href": rows_link(ts, view="rows", kind="VEST")}], ts))
+    if pairs := found["empty"]:
+        ts, one = [t for t, _ in pairs], len(pairs) == 1
+        def text(t):
+            m = re.search(r"([\d.]+) vested", t.note or "")
+            return (f"{_day(t.date)}: {_q(Decimal(m.group(1)))} {t.symbol} vested, all withheld for tax, 0 received." if m else
+                    f"{_day(t.date)}: {t.symbol}, 0 shares received.")
+        out.append(("info", (f"Schwab lists {'a grant' if one else f'{len(ts)} grants'} that your Fidelity files don't have"
+                             if not any(f for _, f in pairs) else f"Schwab lists {'a grant' if one else f'{len(ts)} grants'} with 0 shares received"),
+                    lines(ts, text) + f" You received nothing from {'it' if one else 'them'}, so your shares, ACB and gains are the "
+                    "same with or without " + ("it" if one else "them") + ".",
+                    [button("empty", "fidelity", "Remove " + ("it" if one else "them"),
+                            f"Remove {'this row' if one else f'these {len(ts)} rows'} from your transactions? No share, cost or gain "
+                            "changes. It's kept in the change log.", True),
+                     button("empty", "schwab", "Keep " + ("it" if one else "them"), "Keep " + ("it" if one else "them") + ", and stop showing this?"),
                      {"label": "View transactions", "href": rows_link(ts, view="rows", kind="VEST")}], ts))
     return out
 

@@ -58,7 +58,7 @@ def vests(st):
 
 
 def said(st, level="error"):
-    return [i for i in services.health(st, services.snapshot(st, FX)) if i["level"] == level and ("Fidelity vest" in i["title"] or "agree" in i["title"])]
+    return [i for i in services.health(st, services.snapshot(st, FX)) if i["level"] == level and any(x in i["title"] for x in ("Fidelity vest", "agree", "Schwab lists"))]
 
 
 def settle(st, what, schwab_):
@@ -128,12 +128,24 @@ def test_data_already_in_the_app_changes_only_when_you_say_so(tmp_path, monkeypa
         if zero < 1:
             st.delete(next(t.source for t in st.txns() if t.qty == 25), "test")
         st.add({"date": "2024-12-16", "kind": "VEST", "symbol": "AVGO", "qty": 25 * (1 - zero), "price": "150", "currency": "USD",
-                "account": "Schwab Equity Awards", "source": "schwab-eac:old", "lot": "A9@2024-12-16"})
+                "account": "Schwab Equity Awards", "source": "schwab-eac:old", "lot": "A9@2024-12-16",
+                "note": "RSU award A9: 10 vested at FMV 150; 10 withheld for tax, 0 received" if zero else ""})
         return st
     st = earlier(1)
-    assert not said(st, "warn") and "0 shares received (all withheld for tax)" in said(st, "info")[0]["detail"]
-    settle(st, "counted", False)
-    assert vests(st) == ALL and not said(st) and not said(st, "info")
+    (item,) = said(st, "info")                                           # a grant that only Schwab lists, and that changes nothing
+    assert item["title"] == "Schwab lists a grant that your Fidelity files don't have" and not said(st, "warn") and not said(st)
+    assert "Dec 16, 2024: 10 AVGO vested, all withheld for tax, 0 received." in item["detail"]
+    acb = lambda: [(r.shares, r.acb) for r in services.snapshot(st, FX).results.values()]
+    before = acb()
+    settle(st, "empty", False)
+    assert vests(st) == ALL and acb() == before and not said(st) and not said(st, "info")
+    assert "0 shares received, all withheld for tax" in st.deleted()[-1]["reason"]
+    st = earlier(1)
+    settle(st, "empty", True)                                            # kept: not asked again
+    assert ("2024-12-16", 0, "schwab-eac") in vests(st) and not said(st, "info")
+    st = earlier(1)                                                      # Fidelity has it too: the title doesn't say otherwise
+    st.add({"date": "2024-12-15", "kind": "VEST", "symbol": "AVGO", "qty": "0", "price": "150", "currency": "USD", "source": "fidelity:rsu:zero"})
+    assert said(st, "info")[0]["title"] == "Schwab lists a grant with 0 shares received"
 
     st = earlier(0)
     assert "Dec 16, 2024: 25 AVGO shares." in said(st, "warn")[0]["detail"] and not said(st)

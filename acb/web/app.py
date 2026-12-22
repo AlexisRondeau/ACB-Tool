@@ -885,7 +885,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/fidelity-vests/{what}/{answer}")
     def fidelity_vests(what: str, answer: str):
         """Dashboard: vests that happened at Fidelity, but that only Schwab's copy has: count Schwab's, or only Fidelity's."""
-        if what not in ("missing", "differ", "counted") or answer not in ("schwab", "fidelity"):
+        if what not in ("missing", "differ", "counted", "empty") or answer not in ("schwab", "fidelity"):
             raise HTTPException(404)
         return {"ok": True, "changed": guard(store.settle_fidelity_vests, what, answer == "schwab")}
 

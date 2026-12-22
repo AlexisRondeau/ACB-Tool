@@ -446,7 +446,10 @@ class Store:
                                             "plan history (they happened at another broker and are already in your "
                                             "transactions from there): not added again.")
                         left = [t for t in self.from_schwabs_copy(existing, txns) if t.source not in have and t.source not in m.known]
-                        m.known.update({t.source: self.LEFT_WHY for t in left})
+                        m.known.update({t.source: self.LEFT_WHY + (
+                            ", so it comes from your Fidelity files. If they don't have it, the Dashboard asks for it."
+                            if dedupe.received(t) > 0 else ". All its shares were withheld for tax: you received none, so there's "
+                            "nothing to add.") for t in left})
                         if left:
                             warnings.append(f"{len(left)} vest(s) in this file happened at Fidelity: they come from your Fidelity "
                                             "files, so Schwab's copy isn't added. The Dashboard shows the ones that are missing.")
@@ -823,8 +826,7 @@ class Store:
     COPY_REASON = "Schwab's copy of a vest that happened at"     # how the change log starts when the app removes one
 
     LEFT_REASON = COPY_REASON + " Fidelity, left out:"            # nothing from Fidelity had that vest at the time
-    LEFT_WHY = ("Happened at Fidelity: Schwab only copied it, so it comes from your Fidelity files. If they don't have it, the "
-                "Dashboard asks for it.")
+    LEFT_WHY = "Happened at Fidelity: Schwab only copied it"
 
     def _schwab_vests_seen(self) -> list[tuple[Txn, str, str]]:
         """(Schwab vest, why the app left it out, document) for those that a file or the change log shows were left out or
@@ -931,13 +933,18 @@ class Store:
 
     def fidelity_vests(self, txns: list[Txn]) -> dict[str, list]:
         """What there is to settle between Fidelity's files and Schwab's copy of them:
-        "counted": Schwab's vests still in the transactions; "missing": left out, and nothing from Fidelity has them;
+        "counted": Schwab's vests still in the transactions; "empty": those among them with 0 shares received, as (vest, whether
+        Fidelity's files have one too); "missing": left out, and nothing from Fidelity has them;
         "differ": [(left out, the vests Fidelity has around that day with other shares)]: maybe the same vest."""
         out = self._schwab_out(txns)
         gone = [t for t, _, _ in out]
         pairs = dedupe.copied_vests(gone + txns, txns)
         paired, taken = {id(c) for c, _ in pairs}, {id(o) for _, o in pairs}
-        res = {"counted": [t for t in self.from_schwabs_copy(txns) if id(t) not in paired], "missing": [], "differ": []}
+        here = [t for t in self.from_schwabs_copy(txns) if id(t) not in paired]
+        none = [x for x in txns if x.kind == Kind.VEST and x.source.startswith("fidelity:") and dedupe.received(x) == 0]
+        res = {"counted": [t for t in here if dedupe.received(t) > 0], "missing": [], "differ": [],
+               "empty": [(t, any(x.symbol == t.symbol and abs((x.date - t.date).days) <= dedupe.DAYS for x in none))
+                         for t in here if dedupe.received(t) == 0]}
         left = [t for t, why, _ in out if why == "left" and id(t) not in paired and dedupe.received(t) > 0]
         if not left:
             return res
@@ -957,10 +964,10 @@ class Store:
 
     def settle_fidelity_vests(self, what: str, schwab: bool) -> int:
         """Dashboard: the person's answer about the vests of fidelity_vests()[what]: count Schwab's, or don't."""
-        found = [x[0] if what == "differ" else x for x in self.fidelity_vests(self.txns())[what]]
-        if what == "counted" and not schwab:
+        found = [x[0] if what in ("differ", "empty") else x for x in self.fidelity_vests(self.txns())[what]]
+        if what in ("counted", "empty") and not schwab:
             self._leave_to_fidelity(found)
-        elif what == "counted":
+        elif what in ("counted", "empty"):
             self._remember("vests_from_schwab", found)
         elif schwab:
             self._put_back(found, "taken from Schwab's copy: your choice")
@@ -971,7 +978,8 @@ class Store:
 
     def _leave_to_fidelity(self, vests: list[Txn]) -> None:
         for t in vests:
-            self.delete(t.source, f"{self.LEFT_REASON} it comes from your Fidelity files")
+            self.delete(t.source, self.LEFT_REASON + (" it comes from your Fidelity files" if dedupe.received(t) > 0 else
+                                                      " 0 shares received, all withheld for tax"))
 
     def _add_missing_vests(self, rec: dict) -> dict:
         """A Fidelity file with only vests that were missing (left out of Schwab's file, same shares): that's the file the
