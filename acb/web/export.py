@@ -104,13 +104,42 @@ def _docs_by_source(store: Store) -> dict[str, list[str]]:
 
 TRANSACTION_COLUMNS = [
     "Date", "Type", "Security", "Shares", "Price", "Currency", "Share price (USD)", "Fees", "Value (qty × price, or amount)",
-    "FX rate (to CAD)", "FX date used", "Price CAD", "Fees CAD", "Value CAD", "Shares held after", "ACB after (CAD)",
+    "FX rate (to CAD)", "FX date used", "Price CAD", "Fees CAD", "Value CAD",
+    "Foreign tax withheld", "Foreign tax withheld CAD", "Shares held after", "ACB after (CAD)",
     "ACB per share (CAD)", "Gain/(loss) CAD", "Superficial loss denied CAD", "Broker", "Notes"]
+
+
+def _taxes_by_dividend(snap) -> dict[str, list]:
+    """{dividend's id: the tax withheld from it}: same security, day and currency, at the same broker if possible. With
+    several dividends that day, the tax goes with the largest."""
+    out = {}
+    for tax in snap.txns:
+        if tax.kind != Kind.WITHHOLDING:
+            continue
+        day = [d for d in snap.txns if d.kind == Kind.DIVIDEND and (d.symbol, d.date, d.currency) == (tax.symbol, tax.date, tax.currency)]
+        day = [d for d in day if d.account == tax.account] or day
+        if day:
+            out.setdefault(max(day, key=lambda d: d.amount).source, []).append(tax)
+    return out
+
+
+def _type_name(t) -> str:
+    if t.kind == Kind.SPLIT:
+        if not t.qty:
+            return "Split"
+        return f"Split {t.qty.normalize():f}-for-1" if t.qty >= 1 else f"Split 1-for-{(1 / t.qty).quantize(Decimal('0.01')).normalize():f}"
+    if t.kind == Kind.WITHHOLDING:
+        return "Foreign tax withheld"
+    name = services.DAY_LABELS.get(t.kind, t.kind.value.lower())
+    return name if t.kind in (Kind.VEST, Kind.ESPP, Kind.DRIP) else name.capitalize()
 
 
 def transaction_rows(snap, fx, sources: set[str]) -> list[list]:
     """One row per transaction, oldest first, for the Transactions page's export: as calculated, with its CAD amounts, the
-    security's running ACB and the gain of each sale."""
+    security's running ACB and the gain of each sale. Shares sold are negative. The foreign tax on a dividend is on the
+    dividend's row; without a dividend that day it keeps its own."""
+    taxes = _taxes_by_dividend(snap)
+    on_dividend = {x.source for d, xs in taxes.items() if d in sources for x in xs}
     after, order, sold = {}, {}, {}
     for r in snap.results.values():
         for i, x in enumerate(r.ledger):
@@ -120,7 +149,7 @@ def transaction_rows(snap, fx, sources: set[str]) -> list[list]:
             sold[d.source] = (gain + d.gain, denied + d.denied_loss)
     cents = lambda v: None if v is None else v.quantize(Decimal("0.01"))
     out = []
-    for t in sorted((t for t in snap.txns if t.source in sources), key=lambda t: (t.date, t.symbol, order.get(t.source, 0))):
+    for t in sorted((t for t in snap.txns if t.source in sources and t.source not in on_dividend), key=lambda t: (t.date, t.symbol, order.get(t.source, 0))):
         info = services.rate_info(t, fx, snap)
         rate = Decimal(1) if t.currency == "CAD" else info["rate"] if info else None
         usd = None
@@ -133,14 +162,17 @@ def transaction_rows(snap, fx, sources: set[str]) -> list[list]:
                 except (FxError, KeyError):
                     pass
         money = t.kind not in services.NO_MONEY
-        value = (t.qty * t.price if t.qty and t.price else t.amount) if money else None
+        value = (t.qty * t.price if t.qty and t.price else t.amount) if money and t.kind != Kind.WITHHOLDING else None
+        tax = [t] if t.kind == Kind.WITHHOLDING else taxes.get(t.source, [])
+        tax_rates = [Decimal(1) if w.currency == "CAD" else (services.rate_info(w, fx, snap) or {}).get("rate") for w in tax]
+        tax_cad = sum((w.amount * r for w, r in zip(tax, tax_rates)), ZERO) if tax and None not in tax_rates else None
         cad = lambda v: cents(v * rate) if rate is not None and v else None
         x, (gain, denied) = after.get(t.source), sold.get(t.source, (None, None))
-        out.append([t.date, services.DAY_LABELS.get(t.kind, t.kind.value.lower()).capitalize() if t.kind not in (Kind.VEST, Kind.ESPP, Kind.DRIP)
-                    else services.DAY_LABELS[t.kind],
-                    t.symbol, t.qty or None, t.price or None, t.currency, usd, t.fees or None, value or None,
+        shares = None if t.kind == Kind.SPLIT or not t.qty else -t.qty if t.kind == Kind.SELL else t.qty
+        out.append([t.date, _type_name(t), t.symbol, shares, t.price or None, t.currency, usd, t.fees or None, value or None,
                     rate if money else None, (info["date"] or info["source"]) if info else "",
                     cad(t.price) if money else None, cad(t.fees), cad(value),
+                    sum((w.amount for w in tax), ZERO) if tax else None, cents(tax_cad),
                     x.shares_after if x else None, cents(x.acb_after) if x else None,
                     x.acb_per_share.quantize(Decimal("0.0001")) if x and x.shares_after else None,
                     cents(gain), cents(denied) or None, t.account, t.note])
@@ -150,7 +182,7 @@ def transaction_rows(snap, fx, sources: set[str]) -> list[list]:
 def transactions_xlsx(rows: list[list]) -> bytes:
     wb = Workbook()
     wb.remove(wb.active)
-    ws = _sheet(wb, "Transactions", TRANSACTION_COLUMNS, rows, money_cols=(8, 9, 12, 13, 14, 16, 18, 19), widths={2: 20, 20: 24, 21: 60})
+    ws = _sheet(wb, "Transactions", TRANSACTION_COLUMNS, rows, money_cols=(8, 9, 12, 13, 14, 15, 16, 18, 20, 21), widths={2: 22, 22: 24, 23: 60})
     ws.auto_filter.ref = ws.dimensions
     buf = io.BytesIO()
     wb.save(buf)

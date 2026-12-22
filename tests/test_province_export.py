@@ -104,8 +104,8 @@ def test_export_follows_the_filters_of_both_views(app):
 def test_export_excel(app):
     c, _ = app
     ws = load_workbook(io.BytesIO(c.get("/export/transactions.xlsx").content)).active
-    assert ws.max_row == 5 and ws["A1"].value == "Date" and ws["C3"].value == "ACME" and ws["R3"].value == 97.5
-    assert ws["U2"].data_type == "s" and c.get("/export/transactions.exe").status_code == 404
+    assert ws.max_row == 5 and ws["A1"].value == "Date" and ws["C3"].value == "ACME" and ws["T3"].value == 97.5
+    assert ws["W2"].data_type == "s" and c.get("/export/transactions.exe").status_code == 404
     assert c.get("/export/2025.xlsx").status_code == 200
 
 
@@ -114,3 +114,39 @@ def test_transfers_only_when_shown(app):
     st.add({"date": "2025-08-01", "kind": "TRANSFER", "symbol": "ACME", "qty": "2", "currency": "USD"})
     assert "Transfer" not in {x["Type"] for x in rows(c.get("/export/transactions.csv"))}
     assert len(rows(c.get("/export/transactions.csv?transfers=1"))) == 5
+
+
+TAX, TAX_CAD = "Foreign tax withheld", "Foreign tax withheld CAD"
+
+
+def test_foreign_tax_is_on_its_dividends_row(app):
+    c, st = app
+    tax = lambda day, amount, **k: st.add({"date": day, "kind": "WITHHOLDING", "symbol": "ACME", "amount": amount, "currency": "USD", **k})
+    tax("2025-07-02", "0.88")
+    r = rows(c.get("/export/transactions.csv?year=2025"))
+    assert [x["Type"] for x in r] == ["RSU vest", "Sale", "Dividend"]
+    assert (r[2]["Value CAD"], r[2][TAX], r[2][TAX_CAD]) == ("7.5", "0.88", "1.1")
+    assert rows(c.get("/export/transactions.csv?view=rows&kind=DIVIDEND"))[0][TAX] == "0.88"    # its tax, even filtered
+    tax("2025-09-01", "2")                                                                   # no dividend that day
+    alone = rows(c.get("/export/transactions.csv?year=2025"))[-1]
+    assert (alone["Type"], alone["Value CAD"], alone[TAX_CAD]) == ("Foreign tax withheld", "", "2.5")
+    total = sum(Decimal(x[TAX]) for x in rows(c.get("/export/transactions.csv")) if x[TAX])
+    assert total == Decimal("2.88")                                                          # nothing lost or counted twice
+
+
+def test_tax_goes_with_the_same_broker_and_the_largest_dividend(app):
+    c, st = app
+    for kind, amount, account in (("DIVIDEND", "50", "B"), ("DIVIDEND", "1", "B"), ("DIVIDEND", "90", "C"), ("WITHHOLDING", "7.5", "B")):
+        st.add({"date": "2025-10-01", "kind": kind, "symbol": "ACME", "amount": amount, "currency": "USD", "account": account})
+    r = [x for x in rows(c.get("/export/transactions.csv")) if x["Date"] == "2025-10-01"]
+    assert sorted((x["Value (qty × price, or amount)"], x[TAX]) for x in r) == [("1", ""), ("50", "7.5"), ("90", "")]
+
+
+def test_shares_add_up_and_a_split_is_not_shares(app):
+    c, st = app
+    r = rows(c.get("/export/transactions.csv?symbol=ACME"))
+    assert [x["Shares"] for x in r] == ["10", "-4", ""] and sum(Decimal(x["Shares"]) for x in r if x["Shares"]) == 6
+    st.add({"date": "2025-08-01", "kind": "SPLIT", "symbol": "ACME", "qty": "10", "currency": "USD"})
+    st.add({"date": "2025-08-02", "kind": "SPLIT", "symbol": "ACME", "qty": "0.1", "currency": "USD"})
+    r = [x for x in rows(c.get("/export/transactions.csv?symbol=ACME")) if "Split" in x["Type"]]
+    assert [(x["Type"], x["Shares"]) for x in r] == [("Split 10-for-1", ""), ("Split 1-for-10", "")]
