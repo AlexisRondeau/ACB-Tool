@@ -240,3 +240,34 @@ def test_files_to_review_come_first_then_move_to_their_place(client):
     st._write_json("imports.json", recs)
     page = c.get("/import").text
     assert 'id="to-review"' not in page and page.index("f2025.pdf") < page.index("f2024.pdf") < page.index("f2023.pdf")
+
+
+def test_to_review_labels_open_the_review_and_waiting_files_are_listed(client):
+    import re
+    from acb.web.store import Store
+    c, data = client
+    st = Store(data)
+    st.add({"date": "2024-01-02", "kind": "BUY", "symbol": "ACME", "qty": "1", "price": "1", "currency": "USD"})
+    sale = b'"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount"\n"03/02/2026","Sell","ACME","ACME","1","$2","",""\n'
+    first = c.post("/api/upload", content=sale, headers={"x-filename": "Individual_XXX999_Transactions_1.csv"}).json()["id"]
+    c.post("/api/quickstart", json={"brokers": ["schwab"]})
+    for page, origin in (("/import", "import"), ("/start", "start")):
+        html = c.get(page).text
+        label = re.search(r'<a class="pill warn" href="([^"]+)">1 to review</a>', html).group(1)
+        assert label == f"/import/{first}?from={origin}" and c.get(label).status_code == 200
+        assert "#to-review" not in html
+    listed = c.get("/import").text.split('id="history"')[1]
+    assert "Waiting for your review" in listed and "Individual_XXX999_Transactions_1.csv" in listed and f"/import/{first}?from=import" in listed
+    c.post(f"/api/import/{first}/discard")
+    listed = c.get("/import").text.split('id="history"')[1]
+    assert "Waiting for your review" not in listed and "Discarded" in listed
+
+
+def test_a_year_to_review_opens_that_years_file(client):
+    from acb.web.store import Store
+    c, data = client
+    base = {"format": "fidelity-year-end", "status": "staged"}
+    _imports(Store(data), dict(base, filename="a.pdf", years=[2024]), dict(base, filename="b.pdf", years=[2025]))
+    ids = {i["filename"]: i["id"] for i in Store(data).imports()}
+    html = c.get("/import?broker=fidelity").text
+    assert f'href="/import/{ids["a.pdf"]}?from=import">2024 to review' in html and f'href="/import/{ids["b.pdf"]}?from=import">2025 to review' in html

@@ -113,7 +113,8 @@ def _formats(f: dict) -> set[str]:
 def _file_state(imports: list[dict], f: dict) -> dict:
     mine = [i for i in imports if i.get("format") in _formats(f) and i.get("status") in ("accepted", "staged")]
     added = [i for i in mine if i["status"] == "accepted"]
-    return {"added": len(added), "waiting": len(mine) - len(added),
+    staged = sorted((i for i in mine if i["status"] == "staged"), key=lambda i: i["created"], reverse=True)
+    return {"added": len(added), "waiting": len(staged), "waiting_id": staged[0]["id"] if staged else "",
             "state": "added" if added else "waiting" if mine else "missing"}
 
 
@@ -170,6 +171,8 @@ def _year_gaps(store, imports: list[dict], specs: list[dict], rows: list[dict]) 
             continue
         r["years"] = sorted(have[fmt])
         r["waiting_years"] = sorted(have[fmt] - added.get(fmt, set()))
+        r["waiting_ids"] = {y: i["id"] for i in sorted(imports, key=lambda i: i["created"]) for y in _import_years(store, i)
+                            if i.get("format") in _formats(r) and i.get("status") == "staged"}
         if r.get("gaps") and have[fmt] and fmt not in unknown:
             last = min(max(span), date.today().year - 1) if fmt == "fidelity-year-end" else max(span)
             r["gap_years"] = [y for y in range(min(span), last + 1) if y not in have[fmt]]

@@ -638,7 +638,11 @@ function initQuickstart() {
     for (const b of $$("[data-tab]", list)) b.addEventListener("click", () => {
       for (const o of $$("[data-tab]", list)) o.setAttribute("aria-selected", o === b ? "true" : "false");
       for (const p of $$("[data-panel]", box)) p.hidden = p.dataset.panel !== b.dataset.tab;
+      if (acbPath() === "/import") try { sessionStorage.setItem("acb-import-tab", b.dataset.tab); } catch (e) {}
     });
+    // The Import page stays on the tab you were on, unless the link that opened it asks for a broker.
+    let kept = null; try { kept = sessionStorage.getItem("acb-import-tab"); } catch (e) {}
+    if (kept && acbPath() === "/import" && !acbQuery().get("broker")) $$("[data-tab]", list).find((b) => b.dataset.tab === kept)?.click();
   }
   for (const b of $$("[data-qs-skip]")) b.addEventListener("click", async () => {
     const skip = b.dataset.qsSkip === "1";

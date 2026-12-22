@@ -3,6 +3,7 @@
     "date": "2026-12-22",
     "items": [
       "A vest from Fidelity now has priority over Schwab's copy of it. If Schwab's copy is already in, drop the Fidelity file: the app keeps one vest with Fidelity's date and market value, links the file as proof and tells you it's already added.",
+      "Files waiting for your review are easier to find: “to review” in the list of files opens the review directly, the Imported files list shows them at the top, and the Import page stays on the broker you were on.",
       "Clearer duplicates when you import a file. A possible duplicate is shown next to the transaction it looks like, with the file that one came from and what differs, and two buttons: same or different. Rows already there are folded by the file they came from. The list of imported files says how many rows were added, already there or skipped, with a Details link.",
       "Export your transactions to Excel or CSV from the Transactions page: all of them, or only those your filters show. Each row has its amounts in Canadian dollars, the share price in US dollars, the running ACB and the gain of each sale. The foreign tax on a dividend is on the dividend's row, even when your broker dated it a few days apart.",
       "The estimated tax rate and the tax forms now follow your province. Pick it in Settings, or type your own rate.",

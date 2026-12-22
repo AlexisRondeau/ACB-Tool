@@ -41,7 +41,7 @@
 {% call step(2, S.files) %}
 {% if not qs.brokers %}<p class="muted">Choose your brokers first.</p>{% else %}
 <p class="muted" style="margin-top:0">From your first vest or purchase to today. Files that overlap are fine: duplicates are skipped.</p>
-{{ checklist(qs.broker_files, qs.brokers, (qs.broker_files|rejectattr("done")|map(attribute="key")|list + qs.brokers)|first) }}
+{{ checklist(qs.broker_files, qs.brokers, (qs.broker_files|rejectattr("done")|map(attribute="key")|list + qs.brokers)|first, "start") }}
 <div id="dropzone" class="dropzone" data-from="start" style="margin-top:12px">
   <div style="font-size:15px"><b>Drop files here</b> or click to choose</div>
   <div class="muted" style="margin-top:4px">CSV, Excel or PDF from your broker. Nothing is added until you review it.</div>

@@ -43,6 +43,14 @@
 <h2 id="history">Imported files</h2>
 <div class="tablewrap"><table class="imported">
   <tr><th>File</th><th>Type</th><th>Year</th><th>Status</th><th>Uploaded</th><th>Notes</th></tr>
+  {% if waiting %}<tr class="group"><th colspan="6">Waiting for your review</th></tr>
+  {% for i in waiting %}<tr class="waiting">
+    <td><a href="/documents/{{ i.doc }}" target="_blank">{{ i.filename }}</a></td>
+    <td>{{ i.kind }}</td>
+    <td class="nowrap">{{ i.years|join(", ") }}</td>
+    <td class="nowrap"><a class="pill yellow" href="/import/{{ i.id }}?from=import">To review</a></td>
+    <td class="nowrap">{{ i.created[:10] }}</td>
+    <td style="font-size:12px; overflow-wrap:anywhere; min-width:11em"><a href="/import/{{ i.id }}?from=import">Review</a>{% if i.note %} · {{ i.note }}{% endif %}</td></tr>{% endfor %}{% endif %}
   {% for g in history %}<tr class="group"><th colspan="6">{{ g.label }}</th></tr>
   {% for i in g.files %}<tr>
     <td><a href="/documents/{{ i.doc }}" target="_blank">{{ i.filename }}</a></td>
@@ -53,7 +61,7 @@
     <td style="font-size:12px; overflow-wrap:anywhere; min-width:11em">{% if i.status == "accepted" and i.already is defined and (i.already or i.not_added) %}<div>{{ [i.already ~ " already there" if i.already, i.not_added ~ " skipped by you" if i.not_added]|select|join(", ") }}</div>
       {% elif i.status == "accepted" and i.already is not defined and i.skipped %}<div>{{ i.skipped }} not added</div>{% endif %}
       {% if i.details %}<a href="/import/{{ i.id }}">Details</a>{% endif %}{% set note = i.note if i.note is defined else ((i.warnings or [""])[0]|truncate(100)) %}{% if note %}{{ " · " if i.details }}{{ note }}{% endif %}</td></tr>{% endfor %}
-  {% else %}<tr><td colspan="6" class="muted">Nothing imported yet.</td></tr>{% endfor %}
+  {% else %}{% if not waiting %}<tr><td colspan="6" class="muted">Nothing imported yet.</td></tr>{% endif %}{% endfor %}
 </table></div>
 {% include "_txn_dialog.html" %}
 {% endblock %}
