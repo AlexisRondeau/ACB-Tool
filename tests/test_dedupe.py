@@ -53,7 +53,8 @@ def test_sale_confirmations_from_separate_uploads_complete_one_summary_sale(tmp_
     st = Store(tmp_path / "d")
     _stage(st, monkeypatch, LINES, "summary.pdf")                 # one summary row: 50 shares on Aug 20, 2024
     rec = _stage(st, monkeypatch, _sale_conf("1", "150.0000", "0.01"), "c1.pdf")
-    assert any("holds several orders" in w for w in rec["warnings"])
+    assert any("nothing changes until you add them" in w for w in rec["warnings"])
+    assert all(r["completes"] and "Part of the 50 shares" in r["why"] and "keeps the other 49:" in r["why"] for r in rec["rows"])
     _stage(st, monkeypatch, _sale_conf("49", "150.0000", "0.04"), "c2.pdf")
     sells = [t for t in st.txns() if t.kind == Kind.SELL and t.date == date(2024, 8, 20)]
     assert sum(t.qty for t in sells) == 50, [(t.source, t.qty) for t in sells]

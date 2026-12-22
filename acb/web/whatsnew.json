@@ -3,6 +3,10 @@
     "date": "2026-12-22",
     "fixes": [
       {
+        "id": "count-on-upload",
+        "text": "The same sale confirmation uploaded twice could give a wrong number of shares sold. The dashboard flags it, with a fix."
+      },
+      {
         "id": "equal-vests",
         "at": 24,
         "text": "Two equal vests on the same day: one could be removed by mistake. If yours was, the dashboard offers to restore it."
@@ -51,6 +55,7 @@
     ],
     "smaller": [
       "This list is shorter: after an update you see only the important changes that are new to you. The rest is here.",
+      "Uploading a file that needs your review no longer changes your sales or purchases before you add it, and Discard leaves them as they were. An E*TRADE confirmation for one trade of a day no longer adds its fees again when another PDF already had them. Two awards of the same size vesting the same day keep their own confirmations.",
       "Change log: now in plain words, with one line for each thing you did. The technical record is under Details, and stays complete in the audit package.",
       "Review import: a row that is already there now has clear buttons (keep, replace or add both) instead of a tick box that added it a second time. The dashboard also finds a Fidelity vest that is in from both its confirmation and the year-end report, with a one-click fix.",
       "A Fidelity RSU confirmation now has priority over the year-end report: the vest takes its exact date and transaction number, and the file is linked as proof with nothing to review. If the two give a different market value, the app asks which one to keep. The confirmations stay optional.",

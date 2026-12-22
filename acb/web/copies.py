@@ -98,7 +98,7 @@ def explain(store, rec: dict) -> dict:
             if r.get("unsure") or r.get("ask"):
                 r["difference"] = r["why"]
         same_id = any(x["source"] == r["row"].get("source") for x in r["there"])
-        r["fixed"] = r.get("fixed", False) or same_id and not r["row"].get("source") in twins           # the same row can't be added a second time
+        r["fixed"] = r.get("fixed", False) or same_id and not r.get("completes") and not r["row"].get("source") in twins           # the same row can't be added a second time
         r["choices"] = store.choices(r, by) if staged and t and r["status"] in ("already_imported", "possible_duplicate") else []
         if r["status"] == "already_imported" and not r["choices"]:
             r["fixed"] = True

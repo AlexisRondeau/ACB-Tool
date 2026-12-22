@@ -392,6 +392,8 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
              {"label": "The shares are right", "post": f"/api/split-basis/{sym}/keep",
               "confirm": f"Mark the shares of these {len(rows)} {sym} transaction(s) as already counted after the split?"},
              {"label": "View them", "href": f"/transactions?view=rows&symbol={sym}&until={rows[-1].date}"}])
+    # Repairs for data imported with versions before 2026-12-22: skipped_eac_sales, vests_to_restore, missed_trades,
+    # dedupe.lost_confirmations and Store.settle_waiting. Kept through the 2026 tax season; to be looked at again in May 2027.
     sold = skipped_eac_sales(store)
     if sold:
         add("error", "Sales made from your Schwab Equity Awards account are missing",
@@ -423,14 +425,15 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
     if missed:
         n = len(missed)
         what = lambda t: f"{'vest' if t.kind == Kind.VEST else 'sale' if t.kind == Kind.SELL else 'purchase'}"
+        number = lambda t: f", transaction number {dedupe.number_of(t)}" if dedupe.number_of(t) else ""
         add("error", f"{n} imported transaction{'s are' if n > 1 else ' is'} not counted",
-            " ".join(f"{t.symbol} {what(t)} of {_q(t.qty)} shares on {t.date} ({dedupe.broker_of(t)}, transaction number "
-                     f"{dedupe.number_of(t)})." for t in missed[:10]) + (f" And {n - 10} more." if n > 10 else "")
-            + " Another confirmation has the same day, shares and price but another transaction number, and an earlier version "
-            "of the app took them for the same one. Your share count and gains are wrong until you add "
+            " ".join(f"{t.symbol} {what(t)} of {_q(t.qty)} shares on {t.date} ({dedupe.broker_of(t)}"
+                     f"{number(t)})." for t in missed[:10]) + (f" And {n - 10} more." if n > 10 else "")
+            + f" An earlier version of the app took {'each' if n > 1 else 'it'} for another one of the same day and shares. "
+            "Your share count and gains are wrong until you add "
             + ("them." if n > 1 else "it."),
             [{"label": "Add " + ("them" if n > 1 else "it"), "post": "/api/missed-trades/add", "primary": True,
-              "confirm": f"Add {n} transaction(s) from your imported confirmations? Your share count, ACB and gains are "
+              "confirm": f"Add {n} transaction(s) from your imported files? Your share count, ACB and gains are "
                          "recalculated. It's kept in the change log."},
              {"label": "View transactions", "href": rows_link(missed)},
              {"label": "It's not missing", "post": "/api/missed-trades/keep-out",
@@ -623,7 +626,12 @@ def duplicate_items(txns: list[Txn], out: list[Txn] = ()) -> list[dict]:
             f"for {_q(q)} of them are both counted.",
             (s, REMOVES if dedupe.remainder(s, confs) is None else f"Counted twice: the fix keeps {_q(s.qty - q)} shares here"),
             *((c, STAYS) for c in confs))
-    for s, missing, _ in dedupe.lost_confirmations(txns):
+    for s, missing, ch in dedupe.lost_confirmations(txns):
+        if missing < 0:
+            add(f"{s.symbol} sale on {s.date}: {_q(-missing)} sold shares are counted twice, in the {dedupe.summary_name(s)} "
+                "row and in the trade confirmations of that day.",
+                (s, REMOVES if ch is None else f"Counted twice: the fix keeps {_q(Decimal(ch['qty']))} shares here"))
+            continue
         add(f"{s.symbol} sale on {s.date}: {_q(missing)} sold shares are counted nowhere (the "
             f"{dedupe.summary_name(s)} row was cut down for a trade confirmation that isn't in your transactions).",
             (s, f"{_q(missing)} shares left out: the fix puts them back"))
@@ -751,7 +759,10 @@ def fix_duplicates(store: Store) -> int:
             changes.append((s.source, ch, "Part of this summary sale is in trade confirmations of the same day"))
         n += 1
     for s, _, ch in dedupe.lost_confirmations(txns):
-        changes.append((s.source, ch, "Restore the shares of a trade confirmation that isn't in the transactions"))
+        if ch is None:
+            store.delete(s.source, "Summary sale fully covered by trade confirmations of the same day")
+        else:
+            changes.append((s.source, ch, "Match the shares left in this summary sale to the trade confirmations of that day"))
         n += 1
     store.update_many(changes)
     for r, whole in fidelity.rebuilt_twice(store.txns()):

@@ -30,7 +30,7 @@ from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal
 
-from ..dedupe import NUMBER_NOTE, different_event
+from ..dedupe import NUMBER_NOTE, different_event, grant_of, same_grant
 from ..models import Kind, Txn
 from . import splits
 
@@ -412,9 +412,9 @@ def already_vested(found: list[Txn], existing: list[Txn], days: int = 3) -> list
     # One to one: two awards of the same size vesting the same day are two vests.
     out, used = [], set()
     ids = {t.source for t in found}
-    for t in sorted(found, key=lambda t: t.lot not in {x.lot for x in existing if x.lot}):    # same award first
+    for t in sorted(found, key=lambda t: grant_of(t) not in {grant_of(x) for x in existing if grant_of(x)}):    # same award first
         distributed = _distributed(t)
-        x = next((x for x in sorted(existing, key=lambda x: x.lot != t.lot) if id(x) not in used and x.kind == Kind.VEST and x.symbol == t.symbol
+        x = next((x for x in sorted(existing, key=lambda x: not same_grant(x, t)) if id(x) not in used and x.kind == Kind.VEST and x.symbol == t.symbol
                   and x.source not in ids and abs((x.date - t.date).days) <= days
                   and x.qty in (t.qty, distributed) and not different_event(x, t)), None)
         if x is not None:
@@ -424,10 +424,6 @@ def already_vested(found: list[Txn], existing: list[Txn], days: int = 3) -> list
 
 
 YE_RSU_PREFIX = YE_PREFIX + "rsu:"
-
-
-def grant_of(t: Txn) -> str:
-    return t.lot.split("@")[0]
 
 
 def same_value(a: Txn, b: Txn) -> bool:
@@ -443,7 +439,7 @@ def in_both_files(found: list[Txn], existing: list[Txn], days: int = 3) -> list[
     pairs = sorted(((abs((x.date - t.date).days), i, j) for i, t in enumerate(found) for j, x in enumerate(existing)
                     if t.kind == x.kind == Kind.VEST and t.source not in have
                     and (kinds(t.source, x.source) or kinds(x.source, t.source))
-                    and (t.symbol, t.qty) == (x.symbol, x.qty) and grant_of(t) and grant_of(t) == grant_of(x)
+                    and (t.symbol, t.qty) == (x.symbol, x.qty) and same_grant(t, x)
                     and abs((x.date - t.date).days) <= days))
     out, mine, theirs = [], set(), set()
     for _, i, j in pairs:

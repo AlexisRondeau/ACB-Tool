@@ -181,10 +181,19 @@ class _Match:
     warnings: list[str] = field(default_factory=list)
     match: dict[str, list[str]] = field(default_factory=dict)            # row of the file -> the rows it repeats
     left: list[dict] = field(default_factory=list)                       # rows not proposed at all: {row, match, why}
+    before: list[Txn] = field(default_factory=list)                      # the file's rows as they were read
+    have: set[str] = field(default_factory=set)                          # every row in the journal, not only those compared
 
     def leave_out(self, t: Txn, there: list[Txn], why: str) -> None:
         self.match[t.source] = [x.source for x in there]
         self.left.append({"row": journal.txn_to_row(t), "match": self.match[t.source], "why": why})
+
+    def updates_of(self, source: str) -> dict:
+        return {k: v for s, ch, _ in self.updates if s == source for k, v in ch.items()}
+
+    def taken(self) -> set[str]:
+        """Rows already there that a vest of the file accounts for: they can't be taken for another one too."""
+        return {x for s in self.known if s not in self.have for x in self.match.get(s, [])}
 
 
 NOT_IN_SUMMARY = ("rows", "text", "seen", "known", "known_match", "left_out")   # kept with the review, not in the list
@@ -478,8 +487,7 @@ class Store:
                     vests = fidelity.parse_year_end_vests(text, name)
                     self._replace_copies(vests, existing, replaces, copy_dates)
                     txns = self._match(fmt, txns + vests, existing, name, m)
-                    warnings += m.warnings + fidelity.rsu_check(rsu, existing)
-                    m.warnings = []
+                    warnings += fidelity.rsu_check(rsu, existing)
                     if vests:
                         warnings.append(f"{len(vests)} RSU vest(s) read from the report, each with its market value "
                                         "and the shares withheld for tax.")
@@ -511,6 +519,12 @@ class Store:
             self.log("import.unreadable", filename=filename, format=fmt or ext, error=f"{type(e).__name__}: {e}")
         if fmt == "pdf-text" and not text.strip() and not unreadable:
             unreadable = "scan"
+        later = bool(m.updates) and not self._settled(txns, existing, m, replaces, doc_hash)
+        if later:                                  # something to review: nothing changes until it's accepted
+            txns = m.before
+            m = _Match(known=m.known, match={s: m.match[s] for s in m.known if s in m.match}, have=m.have, warnings=[
+                "Some rows here complete transactions you already have, or are part of them. They're marked \"Counted once\": "
+                "nothing changes until you add them."])
         warnings += m.warnings
         if m.updates:
             self.update_many(m.updates)
@@ -519,7 +533,8 @@ class Store:
             self.link(doc_hash, m.proof)
         # a confirmation is not a duplicate of the summary row just cut down to make room for it (same day, and
         # maybe the same shares: 30 of 60)
-        rows = self._mark_other_securities(self.classify(txns, [x for x in existing if x.source not in m.reduced], doc_hash),
+        apart = m.taken() | set(m.reduced)
+        rows = self._mark_other_securities(self.classify(txns, [x for x in existing if x.source not in apart], doc_hash),
                                            txns, existing)
         took = self._take_over(rows, txns, replaces, copy_dates, doc_hash, name)
         if replaces:
@@ -561,14 +576,22 @@ class Store:
                "outcome": outcome, "replaces": replaces, "copy_dates": copy_dates, "reduced": m.reduced,
                "known": {**m.known, **{s: x["why"] for s, x in took.items()}},
                "known_match": {**{s: m.match.get(s, [s]) for s in m.known}, **{s: [x.get("match", s)] for s, x in took.items()}}, "took": sorted(took),
-               "left_out": m.left, "left": len(m.left), "already": len(rows) + len(m.left) if status == "accepted" else 0, "seen": sorted(x.source for x in existing)}
+               "left_out": m.left, "left": len(m.left), "already": len(rows) + len(m.left) if status == "accepted" else 0, "seen": [] if later else sorted(x.source for x in existing)}
         self._write_json(f"staging/{rec['id']}.json", rec)
         summary = {k: v for k, v in rec.items() if k not in NOT_IN_SUMMARY}
         summary["proposed"] = len(rows)
         summary["note"] = _short_note(txns, warnings)
         self._save_import(summary)
         self.log("import.stage", id=rec["id"], filename=filename, format=fmt, proposed=len(rows))
-        return rec
+        return self.reclassify(rec["id"]) if later and status == "staged" else rec
+
+    def _settled(self, txns: list[Txn], existing: list[Txn], m: _Match, replaces: dict[str, str], doc: str) -> bool:
+        """Whether a file only completes or confirms transactions already there, with nothing left to decide."""
+        by = {x.source: x for x in existing}
+        apart = m.taken() | set(m.reduced)
+        rows = self.classify(txns, [x for x in existing if x.source not in apart], doc)
+        return all(r["status"] == "already_imported" or t.source in m.known and r["status"] in ("new", "possible_duplicate")
+                   or self._takes_over(r, t, by, replaces) for r, t in zip(rows, txns))
 
     @staticmethod
     def _match(fmt: str, txns: list[Txn], existing: list[Txn], name: str, m: _Match) -> list[Txn]:
@@ -580,15 +603,16 @@ class Store:
         def complete(prefix: str, account: str | None, what: str, source: str):
             """Trade confirmations: they complete a summary sale of the same shares, or take their part of a larger one."""
             nonlocal txns
-            matched = etrade.match_confirmations(txns, existing, prefix=prefix, account=account)
+            fresh = [t for t in txns if t.source not in m.have]     # (one already in had its shares taken out then)
+            matched = etrade.match_confirmations(fresh, existing, prefix=prefix, account=account)
             for x, confs in matched:
                 qty = sum((c.qty for c in confs), Decimal(0))
                 fees = sum((c.fees for c in confs), Decimal(0))
                 price = (sum((c.qty * c.price for c in confs), Decimal(0)) / qty).quantize(Decimal("0.000001"))
                 if (x.fees, x.price) != (fees, price):
                     m.updates.append((x.source, {"price": str(price), "fees": str(fees),
-                                                 "note": (x.note + " | " if x.note else "") + f"price and {what} from "
-                                                 "the trade confirmation"}, f"price, {what} from trade confirmation {name}"))
+                                                 "note": (x.note + " | " if x.note else "") + f"price and {what} "
+                                                 + dedupe.FROM_CONFIRMATION}, f"price, {what} from trade confirmation {name}"))
                 m.proof.append(x.source)
             done = {id(c) for _, confs in matched for c in confs}
             for x, confs in matched:
@@ -600,7 +624,14 @@ class Store:
                                   f"{what} from this confirmation, which is linked to them as proof.")
             used = {x.source for x, _ in matched}
             sums = [x for x in existing if dedupe.is_summary_sale(x) and x.source not in used]
-            for s, confs in dedupe.summary_overlaps(sums + txns, again=True):   # part of a line that holds several orders
+            fresh = [t for t in fresh if id(t) not in done]
+            for t, s in dedupe.completed_by(sums, fresh):
+                m.leave_out(t, [s], f"Part of the sale of {s.qty.normalize():f} shares that another confirmation already completed.")
+                m.proof.append(s.source)
+                done.add(id(t))
+            txns = [t for t in txns if id(t) not in done]
+            fresh = [t for t in fresh if id(t) not in done]
+            for s, confs in dedupe.summary_overlaps(sums + fresh, again=True):   # part of a line that holds several orders
                 ch = dedupe.remainder(s, confs)
                 if ch is None:
                     continue
@@ -635,6 +666,8 @@ class Store:
                                   f"confirmations, so this row keeps the other {Decimal(ch['qty']).normalize():f}.")
                 t.qty, t.price, t.note = Decimal(ch["qty"]), Decimal(ch["price"]), ch["note"]
 
+        m.before = [replace(t) for t in txns]
+        m.have |= {x.source for x in existing}
         if fmt == "etrade-benefit-history":
             for x, f in etrade.fill_release_values(txns, existing, exact=False):
                 m.updates.append((x.source, {"qty": str(f.qty), "price": str(f.price), "note": x.note.replace(
@@ -817,12 +850,17 @@ class Store:
         if not any(by_app for _, by_app in out):
             return []
         said = set(self._read_json("meta.json", {}).get("vests_not_missing", []))
+        until = self._opened(txns)
+        return [(t, a, b) for t, a, b in dedupe.removed_by_mistake(txns, out)
+                if t.source not in said and not (t.symbol in until and t.date <= until[t.symbol])]
+
+    def _opened(self, txns: list[Txn]) -> dict[str, date]:
+        """{symbol: the day up to which an opening balance (or its lock) already covers everything}"""
         until = {}
         for sym, d in [(t.symbol, t.date) for t in txns if t.kind == Kind.OPENING] + [
                 (sym, date.fromisoformat(d)) for sym, d in self.locks().items() if d]:
             until[sym] = max(d, until.get(sym, d))
-        return [(t, a, b) for t, a, b in dedupe.removed_by_mistake(txns, out)
-                if t.source not in said and not (t.symbol in until and t.date <= until[t.symbol])]
+        return until
 
     def restore_vests(self, keep_out: bool = False) -> int:
         """Dashboard: put back the vests removed by mistake (or, with keep_out, stop saying they're missing)."""
@@ -902,12 +940,13 @@ class Store:
             if n := dedupe.number_of(t):
                 groups.setdefault((*journal.fingerprint(t), t.lot, t.account), {}).setdefault(n, (t, doc))
         groups = {k: g for k, g in groups.items() if len(g) > 1}
-        if not groups:
+        equal = self._equal_vests_reported()
+        if not groups and not equal:
             return []
         said = set(self._read_json("meta.json", {}).get("trades_not_missing", []))
         gone = {tuple(d["fingerprint"]) for d in self.deleted() if not (d.get("reason") or "").startswith(self.COPY_REASON)}
         numbered = self.with_numbers(txns)
-        out = []
+        out = self._missed_in_reports(txns, equal, said, gone)
         for key, g in groups.items():
             t0 = next(iter(g.values()))[0]
             if key[:8] in gone:
@@ -928,6 +967,40 @@ class Store:
                     if f"{t.source}:{n}" not in said]
         return out
 
+    def _equal_vests_reported(self) -> list[tuple[list[Txn], str]]:
+        """(vests of the same day and shares, document) in the year-end reports imported, without the rows the person left
+        out. Remembered until the imports change."""
+        stamp = self._stamp("imports.json")
+        cached = getattr(self, "_equal_vests", None)
+        if not cached or cached[0] != stamp:
+            out = []
+            for imp in self.imports():
+                if imp.get("format") != "fidelity-year-end" or imp["status"] != "accepted":
+                    continue
+                days: dict[tuple, list[Txn]] = {}
+                for r in self.staged(imp["id"])["rows"]:
+                    if r["row"].get("kind") == "VEST" and r.get("result") in ("added", "already") and r["status"] != "before_opening":
+                        t = journal.row_to_txn(r["row"])
+                        days.setdefault((t.symbol, t.date, dedupe.received(t)), []).append(t)
+                out += [(ts, imp["doc"]) for ts in days.values() if len(ts) > 1]
+            cached = self._equal_vests = (stamp, out)
+        return cached[1]
+
+    def _missed_in_reports(self, txns: list[Txn], equal: list[tuple[list[Txn], str]], said: set, gone: set) -> list[tuple[Txn, str]]:
+        """Vests of a year-end report that an earlier version took for another award of the same size."""
+        out, until = {}, self._opened(txns) if equal else {}
+        for ts, doc in equal:
+            t0 = ts[0]
+            there = [x for x in txns if x.kind == Kind.VEST and x.symbol == t0.symbol and dedupe.received(x) == dedupe.received(t0)
+                     and abs((x.date - t0.date).days) <= dedupe.DAYS]
+            if t0.symbol in until and t0.date <= until[t0.symbol] or journal.fingerprint(t0) in gone:
+                continue
+            left = [t for t in ts if not any(dedupe.same_grant(t, x) for x in there)]
+            for t in left[:max(0, len(ts) - len(there))]:
+                if t.source not in said:
+                    out[t.source] = (replace(t), doc)
+        return list(out.values())
+
     def add_missed_trades(self, keep_out: bool = False) -> int:
         """Dashboard: add the transactions of missed_trades (or, with keep_out, stop saying they're missing)."""
         found = self.missed_trades(self.txns())
@@ -938,7 +1011,7 @@ class Store:
             self.log("trades.not_missing", sources=[t.source for t, _ in found])
             return len(found)
         for t, doc in found:
-            self.add(journal.txn_to_row(t), "in an imported confirmation, but an earlier version took it for another trade")
+            self.add(journal.txn_to_row(t), "in an imported file, but an earlier version took it for another one")
             if doc in self.documents():
                 self.link(doc, [t.source])
         return len(found)
@@ -1008,6 +1081,12 @@ class Store:
             replaces[o.source] = c.source
             copy_dates[o.source] = c.date.isoformat()
 
+    @staticmethod
+    def _takes_over(r: dict, t: Txn, by: dict[str, Txn], replaces: dict[str, str]) -> bool:
+        of_schwab = len(r["match"]) == 1 and dedupe.is_copy_source(r["match"][0])
+        return replaces.get(t.source, "") in by and t.source not in by and (
+            r["status"] == "new" or r["status"] in ("possible_duplicate", "already_imported") and of_schwab)
+
     def _take_over(self, rows: list[dict], txns: list[Txn], replaces: dict[str, str], copy_dates: dict[str, str],
                    doc: str, filename: str) -> dict[str, dict]:
         """The vest from the broker where it happened takes the place of Schwab's copy right away: it's the same vest, so
@@ -1015,13 +1094,11 @@ class Store:
         another row) stays in the review. Returns {vest: {"line", "why"}} and takes these out of `replaces`."""
         journal_rows = self.txns()
         by = {x.source: x for x in journal_rows}
-        of_schwab = lambda r: len(r["match"]) == 1 and dedupe.is_copy_source(r["match"][0])
         out, noted = {}, []
         for r, t in zip(rows, txns):
-            old = by.get(replaces.get(t.source, ""))
-            if old is None or t.source in by or not (r["status"] == "new" or r["status"] in (
-                    "possible_duplicate", "already_imported") and of_schwab(r)):
+            if not self._takes_over(r, t, by, replaces):
                 continue
+            old = by[replaces[t.source]]
             day = lambda d: f"{d:%b} {d.day}, {d.year}"
             changed = [f"{what} corrected to {a} (Schwab's copy said {b})" for what, a, b in (
                 ("date", day(t.date), day(old.date)),
@@ -1135,7 +1212,7 @@ class Store:
             else:
                 x = by.get(r["match"][0]) if len(r["match"]) == 1 else None
                 if r["status"] != "already_imported" or x is None or dedupe.is_copy_source(x.source) or x.qty != t.qty \
-                        or not fidelity.same_value(t, x) or x.lot and fidelity.grant_of(x) != fidelity.grant_of(t):
+                        or not fidelity.same_value(t, x) or x.lot and dedupe.grant_of(x) != dedupe.grant_of(t):
                     continue
                 changed, src, over = [], x.source, ""
             now = " and ".join(changed) if changed else "same date and market value" if x.date == t.date else "nothing changed"
@@ -1255,7 +1332,7 @@ class Store:
         for i, t, own in passes:                                  # 2) same content
             if out[i] is None:
                 x = next((c for c in sorted(by_fp.get(journal.fingerprint(t), []), key=lambda c: unsure(t, c)) if id(c) not in used
-                          and not dedupe.different_event(c, t) and (not own or c.lot and c.lot == t.lot)), None)
+                          and not dedupe.different_event(c, t) and (not own or dedupe.same_grant(c, t))), None)
                 if x is not None and unsure(t, x):
                     used.add(id(x))
                     mark(i, "possible_duplicate", "Same day, shares, price and fees as a trade already in from another file, and "
@@ -1296,7 +1373,7 @@ class Store:
         for i, t, own in passes:                                  # 5) similar
             if out[i] is None:
                 x = next((c for c in existing if id(c) not in used and c.symbol == t.symbol
-                          and not dedupe.different_event(c, t) and (not own or c.lot and c.lot == t.lot)
+                          and not dedupe.different_event(c, t) and (not own or dedupe.same_grant(c, t))
                           and fam(c.kind) == fam(t.kind) and c.qty == t.qty and abs((c.date - t.date).days) <= 3
                           and (t.kind not in (Kind.DIVIDEND, Kind.WITHHOLDING)
                                or abs(c.amount - t.amount) < Decimal("0.02"))), None)
@@ -1318,36 +1395,40 @@ class Store:
         txns = [journal.row_to_txn(r["row"]) for r in rec["rows"]]
         existing = self._tell_apart(txns, self.txns(), rec["doc"]) if "confirmation" in (rec["format"] or "") else self.txns()
         reduced = set(rec.get("reduced", []))          # (a summary row cut down for this file isn't a copy of its rows)
-        rows = self._mark_other_securities(self.classify(txns, [x for x in existing if x.source not in reduced], rec["doc"]),
-                                           txns, existing)
-        # Files accepted since the upload: rows that accept will complete, cut down or leave out (shown, not done yet)
-        m = _Match()
-        copies = [replace(t) for t in txns]
+        others = [x for x in existing if x.source not in reduced]
         have = {x.source for x in existing}
+        unsure = {t.source for r, t in zip(self.classify(txns, others, rec["doc"]), txns) if r.get("unsure")}
+        # Rows that accept will complete, cut down or leave out (shown, not done yet)
+        m = _Match(have=have)
+        copies = [replace(t) for t in txns if t.source not in unsure]        # (you say first if it's another trade)
         took = set(rec.get("took", []))
         m.known = {s: why for s, why in rec.get("known", {}).items() if s not in have or s in took}
         m.match = dict(rec.get("known_match", {}))
         after = {t.source: t for t in self._match(rec["format"], copies, self._new_since(rec, existing), rec["filename"], m)}
-        cut_days = {(x.symbol, x.date) for x in existing if x.source in m.reduced}
+        rows = self._mark_other_securities(self.classify(txns, [x for x in others if x.source not in m.taken()], rec["doc"]),
+                                           txns, existing)
+        cut_days = {(x.symbol, x.date): (x, m.updates_of(x.source).get("qty")) for x in existing if x.source in m.reduced}
         for r, t in zip(rows, txns):
             now = after.get(t.source)
-            if r["status"] in ("before_opening", "deleted_before"):
+            if r["status"] in ("before_opening", "deleted_before") or t.source in unsure:
                 continue
             if t.source in m.known:
                 r.update(status="already_imported", include=False, why=m.known[t.source])
             elif t.source in m.explain or (now is None and (m.updates or m.proof)):
                 r.update(status="new", include=True, completes=True,
-                         why="Another file you accepted since this upload has the same transaction. Leave this row "
-                             "ticked: it only completes the one already there (price, fees or market value), and is "
-                             "linked to it as proof. Nothing is counted twice.")
+                         why="This transaction is already there from another file. Leave this row ticked: it only "
+                             "completes the one already there (price, fees or market value), and is linked to it as "
+                             "proof. Nothing is counted twice.")
             elif now is None:
                 r.update(status="already_imported", include=False,
-                         why="Already in your transactions from another file accepted since this upload.")
-            elif now.qty != t.qty or (t.symbol, t.date) in cut_days:
+                         why="Already in your transactions from another file.")
+            elif t.source not in have and (now.qty != t.qty or (t.symbol, t.date) in cut_days):
                 r.update(status="new", include=True, completes=True,
-                         why="Another file you accepted since this upload has part of the same transaction. "
-                             + (f"Only the other {now.qty.normalize():f} shares are added" if now.qty != t.qty else
-                                "The row already there keeps only the other shares") + ": nothing is counted twice.")
+                         why=(f"Another file already has part of the same transaction. Only the other {now.qty.normalize():f} "
+                              "shares are added: nothing is counted twice." if now.qty != t.qty else
+                              "Part of the {} shares sold that day, already in from another file. When you add this row, that "
+                              "one keeps the other {}: nothing is counted twice.".format(*(
+                                  f"{Decimal(q).normalize():f}" for q in (cut_days[t.symbol, t.date][0].qty, cut_days[t.symbol, t.date][1])))))
         for r, t in zip(rows, txns):
             r["match"] = r["match"] or m.match.get(t.source, [])
         self._ask_value(rows, txns, rec["doc"])
@@ -1398,12 +1479,16 @@ class Store:
         # have added them since this file was staged. Rows the user ticked despite a duplicate warning
         # are an explicit override and are kept.
         # Files accepted since this upload may hold the same events in another form (a summary and its confirmations).
-        m = _Match()
-        redo = [r for r in cleaned if r["_status"] == "new"]
+        m = _Match(have=set(have))
+        redo = [r for r in cleaned if r["_status"] == "new" or staged.get(r["source"], {}).get("unsure")]
         before = {r["source"] for r in redo}
-        kept = self._match(rec["format"], [journal.row_to_txn(r) for r in redo], self._new_since(rec, txns),
-                           rec["filename"], m)
-        after = {t.source: journal.txn_to_row(t) for t in kept if t.source not in m.known}
+        since = self._new_since(rec, txns)
+        fresh = {x.source for x in since}
+        # A vest left out because it's already there still accounts for that one: an equal vest can't be taken for it too.
+        idle = [journal.row_to_txn(r["row"]) for r in rec["rows"] if r["row"].get("kind") == "VEST" and fresh & set(r.get("match", []))
+                and r["row"].get("source") not in {x["source"] for x in cleaned} and r["status"] in ("already_imported", "possible_duplicate")]
+        kept = self._match(rec["format"], idle + [journal.row_to_txn(r) for r in redo], since, rec["filename"], m)
+        after = {t.source: journal.txn_to_row(t) for t in kept if t.source in before and t.source not in m.known}
         repeats = {s: x for s, x in m.match.items() if s not in after}     # row left out now -> the rows it repeats
         late_dupes += sum(src not in after for src in before)
         cleaned = [{**r, **after.get(r["source"], {})} for r in cleaned if r["source"] not in before or r["source"] in after]

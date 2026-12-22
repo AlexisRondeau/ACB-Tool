@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal
 from itertools import combinations
@@ -157,11 +158,26 @@ def different_event(a: Txn, b: Txn) -> bool:
     return bool(x and y and x != y and same_kind_of_file(a, b)) or different_grant(a, b)
 
 
+def grant_of(t: Txn) -> str:
+    """The award's number, without the day of the vest."""
+    return t.lot.split("@")[0]
+
+
+def same_grant(a: Txn, b: Txn) -> bool:
+    return bool(grant_of(a)) and grant_of(a) == grant_of(b)
+
+
+FIDELITY_VESTS = ("fidelity:rsu:", "fidelity:ye:rsu:")      # both write an award's number the same way
+
+
 def different_grant(a: Txn, b: Txn) -> bool:
-    """Two vests of different awards from the same kind of file: never the same vest, even with the same shares and
-    date. (Two kinds of files may write an award's number differently, so there only the shares are compared.)"""
-    return (a.kind == b.kind == Kind.VEST and "@" in a.lot and "@" in b.lot
-            and _ID.split(a.source)[0] == _ID.split(b.source)[0] and a.lot.split("@")[0] != b.lot.split("@")[0])
+    """Two vests of different awards from the same kind of file, or from Fidelity's confirmations and year-end report:
+    never the same vest, even with the same shares and date. (Other files may write an award's number differently, so there
+    only the shares are compared.)"""
+    if not (a.kind == b.kind == Kind.VEST and "@" in a.lot and "@" in b.lot) or grant_of(a) == grant_of(b):
+        return False
+    return _ID.split(a.source)[0] == _ID.split(b.source)[0] or (
+        a.source.startswith(FIDELITY_VESTS) and b.source.startswith(FIDELITY_VESTS) and len(grant_of(a)) == len(grant_of(b)))
 
 
 def is_summary_sale(t: Txn) -> bool:
@@ -196,15 +212,34 @@ def remainder(summary: Txn, confirmed: list[Txn]) -> dict | None:
     return {"qty": str(left), "price": str(price), "note": note}
 
 
+FROM_CONFIRMATION = "from the trade confirmation"           # in the note of a summary sale completed by its confirmation
+
+
+def completed_by(sales: list[Txn], confirmed: list[Txn]) -> list[tuple[Txn, Txn]]:
+    """(confirmation, summary sale of that day that another confirmation already completed): its trades, with their fees,
+    are all counted there. A confirmation of one of them (some brokers send both) has nothing to add."""
+    room = {id(s): s.qty for s in sales if is_summary_sale(s) and FROM_CONFIRMATION in (s.note or "")}
+    out = []
+    for t in confirmed:
+        s = next((s for s in sales if _sale_key(s) == _sale_key(t) and room.get(id(s), 0) >= t.qty), None)
+        if s is not None:
+            room[id(s)] -= t.qty
+            out.append((t, s))
+    return out
+
+
 LEFT = re.compile(r" \| ([\d.]+) " + re.escape(REDUCED) + r", ([\d.]+) left in this row")
 PROCEEDS = re.compile(r"proceeds US\$([\d,]+(?:\.\d+)?)")
 
 
-def lost_confirmations(txns: list[Txn]) -> list[tuple[Txn, Decimal, dict]]:
-    """Summary sales cut down for trade confirmations that aren't in the journal (left out at import): their shares
-    are counted nowhere. (summary sale, shares missing, changes that restore it from the summary's own proceeds)."""
+def lost_confirmations(txns: list[Txn]) -> list[tuple[Txn, Decimal, dict | None]]:
+    """Summary sales cut down for other shares than those of the trade confirmations in the journal: (summary sale, shares
+    counted nowhere, or counted twice if negative, changes that restore it from the summary's own proceeds, or None when
+    the confirmations cover all of it). Versions before December 2026 cut them down at upload, even for a file then
+    left out or uploaded twice."""
     confs = _confirmations(txns)
     out = []
+    alone = Counter(_sale_key(t) for t in txns if is_summary_sale(t))
     for t in txns:
         cuts = list(LEFT.finditer(t.note)) if is_summary_sale(t) else []
         p = PROCEEDS.search(t.note) if cuts else None
@@ -214,7 +249,7 @@ def lost_confirmations(txns: list[Txn]) -> list[tuple[Txn, Decimal, dict]]:
         cut = Decimal(cuts[0].group(1)) + Decimal(cuts[0].group(2)) - left
         have = confs.get(_sale_key(t), [])
         missing = cut - sum((c.qty for c in have), Decimal(0))
-        if missing <= 0:
+        if missing == 0 or missing < 0 and alone[_sale_key(t)] > 1:     # (the others may hold these confirmations)
             continue
         whole = Txn(date=t.date, kind=t.kind, symbol=t.symbol, qty=cut + left, currency=t.currency,
                     price=Decimal(p.group(1).replace(",", "")) / (cut + left), note=LEFT.sub("", t.note))
