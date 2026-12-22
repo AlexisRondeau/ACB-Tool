@@ -423,6 +423,37 @@ def already_vested(found: list[Txn], existing: list[Txn], days: int = 3) -> list
     return out
 
 
+YE_RSU_PREFIX = YE_PREFIX + "rsu:"
+
+
+def grant_of(t: Txn) -> str:
+    return t.lot.split("@")[0]
+
+
+def same_value(a: Txn, b: Txn) -> bool:
+    """The same market value per share but for rounding: less than a cent apart, on the basis of the vest's date."""
+    return abs(a.price - b.price) * splits.factor(a.symbol, a.date) < Decimal("0.01")
+
+
+def in_both_files(found: list[Txn], existing: list[Txn], days: int = 3) -> list[tuple[Txn, Txn]]:
+    """(vest of `found`, the same vest in the app) when one is from its confirmation and the other from the year-end
+    report: same award and shares, dated within a few days (the report uses the business day before a weekend)."""
+    have = {x.source for x in existing}
+    kinds = lambda a, b: a.startswith(RSU_PREFIX) and b.startswith(YE_RSU_PREFIX)
+    pairs = sorted(((abs((x.date - t.date).days), i, j) for i, t in enumerate(found) for j, x in enumerate(existing)
+                    if t.kind == x.kind == Kind.VEST and t.source not in have
+                    and (kinds(t.source, x.source) or kinds(x.source, t.source))
+                    and (t.symbol, t.qty) == (x.symbol, x.qty) and grant_of(t) and grant_of(t) == grant_of(x)
+                    and abs((x.date - t.date).days) <= days))
+    out, mine, theirs = [], set(), set()
+    for _, i, j in pairs:
+        if i not in mine and j not in theirs:
+            mine.add(i)
+            theirs.add(j)
+            out.append((found[i], existing[j]))
+    return out
+
+
 REBUILT = "ESPP purchase rebuilt from Fidelity sale lots"
 
 

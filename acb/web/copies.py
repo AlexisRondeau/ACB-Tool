@@ -40,6 +40,8 @@ def _difference(a, b) -> tuple[list[str], str]:
     names = [n for k, _, n in COLUMNS if k in keys] + (["currency"] if a.currency != b.currency else [])
     if not names:
         return keys, "Every value is the same."
+    if names == ["date"] and a.account == b.account:
+        return keys, "Only the date differs. A broker's files can date the same transaction a day or two apart."
     if names == ["date"]:
         return keys, "Only the date differs. Two brokers often date the same transaction a day or two apart."
     return keys, "Different " + (", ".join(names[:-1]) + " and " if len(names) > 1 else "") + names[-1] + "."
@@ -93,7 +95,7 @@ def explain(store, rec: dict) -> dict:
                                "on": o["on"] if o else "", "same_file": bool(o and o["doc"] == rec["doc"]), "here": x.source in twins})
         if t and len(r["there"]) == 1:
             r["diff"], r["difference"] = _difference(t, by[r["there"][0]["source"]])
-            if r.get("unsure"):
+            if r.get("unsure") or r.get("ask"):
                 r["difference"] = r["why"]
         same_id = any(x["source"] == r["row"].get("source") for x in r["there"])
         r["fixed"] = r.get("fixed", False) or same_id and not r["row"].get("source") in twins           # the same row can't be added a second time
@@ -121,7 +123,12 @@ def explain(store, rec: dict) -> dict:
             counts["there"] += 1
             x = r["there"][0] if r["there"] else None
             if r["row"].get("source") in rec.get("took", []):
-                fold("~copy", "already in from Schwab's copy of your plan history", r, i)
+                year_end = "year-end report" in (r.get("why") or "")
+                if year_end or "Schwab's copy" in (r.get("why") or ""):
+                    fold("~report" if year_end else "~copy", "already in from " + (
+                        "your year-end report" if year_end else "Schwab's copy of your plan history"), r, i)
+                else:
+                    fold("~there", "already in your transactions", r, i)
             elif x is None:
                 fold("~there", "already in your transactions", r, i)
             elif x["same_file"]:

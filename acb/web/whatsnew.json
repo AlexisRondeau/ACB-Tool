@@ -51,6 +51,7 @@
     ],
     "smaller": [
       "This list is shorter: after an update you see only the important changes that are new to you. The rest is here.",
+      "A Fidelity RSU confirmation now has priority over the year-end report: the vest takes its exact date and transaction number, and the file is linked as proof with nothing to review. If the two give a different market value, the app asks which one to keep. The confirmations stay optional.",
       "VMware merger: the US tax withheld on the cash is shown on its own, no longer with your dividends. The app warns you not to report that cash as a dividend, and reminds you that you may be able to get the tax back. Your capital gain doesn't change.",
       "Quick start asks for your province, and the dashboard shows which one your tax estimate uses. If you never chose one, the dashboard asks once. Your province doesn't change your ACB or gains.",
       "Confirmations are told apart by their transaction number (Fidelity). When a trade confirmation has none (E*TRADE), the app shows both trades side by side and asks if it's a second one.",

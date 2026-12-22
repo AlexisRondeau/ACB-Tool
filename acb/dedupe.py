@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from itertools import combinations
 
@@ -116,6 +116,12 @@ def with_copy_note(note: str, kept: date, copy: date) -> str | None:
     if not extra or COPY_NOTE in (note or ""):
         return None
     return f"{note} | {extra}" if note else extra
+
+
+def copy_date(note: str) -> date | None:
+    """The date on Schwab's copy that copy_note wrote in a vest's note."""
+    m = re.search(re.escape(COPY_NOTE) + r" ([A-Z][a-z]{2} \d{1,2}, \d{4})", note or "")
+    return datetime.strptime(m.group(1), "%b %d, %Y").date() if m else None
 
 
 def copy_why(original: Txn) -> str:

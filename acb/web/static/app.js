@@ -304,7 +304,9 @@ function initReview() {
     const wrap = el("div", "compare-wrap"); wrap.append(t); td.append(wrap);
     const foot = el("div", "compare-foot"); foot.append(el("span", "", r.difference || r.why)); td.append(foot);
     if (!cb) return;
-    const skip = el("button", "small", "Same: skip it"), add = el("button", "small", "Different: add it");
+    const value = r.ask === "value";              // the same vest with two market values: which one to keep
+    const skip = el("button", "small", value ? `Keep ${r.there[0].cells.price}` : "Same: skip it");
+    const add = el("button", "small", value ? `Use ${r.cells.price} from this file` : "Different: add it");
     const show = () => { skip.setAttribute("aria-pressed", !cb.checked); add.setAttribute("aria-pressed", cb.checked); };
     for (const [b, on] of [[skip, false], [add, true]]) { b.type = "button";
       b.addEventListener("click", () => { cb.checked = on; cb.dispatchEvent(new Event("change")); }); foot.append(b); }
@@ -367,6 +369,7 @@ function initReview() {
     const box = el("div", "note-box"); box.append(b); td.append(box); head.append(el("tr")); head.firstChild.append(td);
     all.forEach(([r, i]) => addRow(body, r, i, true)); tbl.append(head, body);
   }
+  if (rows.length && rows.every(r => r.ask || r.status === "already_imported") && rows.some(r => r.ask) && $("#accept-btn")) $("#accept-btn").textContent = "Save my choice";
   $("#accept-btn")?.addEventListener("click", async () => {
     const picked = [];
     for (const cb of $$("input[type=checkbox][data-i]", tbl)) {
