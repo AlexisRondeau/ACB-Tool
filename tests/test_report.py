@@ -66,7 +66,8 @@ def test_a_scan_or_a_picture_is_not_a_problem_to_report(web, monkeypatch):
 
 
 def test_the_field_of_the_form(web, tmp_path, monkeypatch):
-    assert 'id="report-cfg"' in web.get("/").text
+    home = web.get("/").text
+    assert 'id="report-cfg"' in home and 'data-entry="entry.' in home and 'viewform" data-entry' in home    # a long link: a short one drops the details
     monkeypatch.setattr(version, "HERE", tmp_path)
     (tmp_path / "web").mkdir()
     for given, used in (("entry.42", "entry.42"), ("", ""), ("evil&x=1", "")):

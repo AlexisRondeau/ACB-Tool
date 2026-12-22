@@ -40,7 +40,7 @@ function reportControl(problem, facts, cls = "small") {
   const { form, entry } = cfg.dataset, text = reportText(problem, facts), el = document.createElement(entry ? "a" : "button");
   el.className = `btn ${cls}`; el.textContent = "Report this problem";
   if (entry) {
-    el.href = form + (form.includes("usp=pp_url") ? "" : (form.includes("?") ? "&" : "?") + "usp=pp_url") + `&${entry}=${encodeURIComponent(text)}`;
+    el.href = form + (form.includes("usp=pp_url") ? "" : (form.includes("?") ? "&" : "?") + "usp=pp_url") + `&${entry}=${encodeURIComponent("What I was doing: \n\nTechnical details:\n" + text)}`;
     el.target = "_blank"; el.rel = "noopener noreferrer";
     el.title = "Opens the feedback form with these details filled in. You can read and change them before you send it:\n\n" + text;
   } else { el.type = "button"; el.addEventListener("click", () => reportDialog(form, text)); }

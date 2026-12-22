@@ -1,6 +1,6 @@
 {
   "_help": "Feedback button (top right). url: your Google Form link (empty = no button). version_entry: optional pre-filled field id from the form's 'Get pre-filled link', e.g. entry.123456789, filled with the app version. details_entry: the same for the question that receives the technical details of \"Report this problem\" (needs the long docs.google.com link in url; empty = the details are shown, to be copied).",
-  "url": "https://forms.gle/FNr2okBLFKPnfgpf7",
+  "url": "https://docs.google.com/forms/d/e/1FAIpQLScbTjGx5A1nYKFMjAEu297NO7LToLomU7A0XEW4cVHn9OObAg/viewform",
   "version_entry": "",
-  "details_entry": ""
+  "details_entry": "entry.1602635062"
 }

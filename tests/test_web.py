@@ -399,7 +399,7 @@ def test_documents_page_is_a_page_and_feedback_button_needs_a_form_link(client, 
     bridge = (Path(__file__).parents[1] / "web" / "bridge.js").read_text()
     assert r"/^\/(export|documents\/|backup)/" in bridge          # /documents itself isn't a download
     home = c.get("/").text
-    assert ">Feedback</span></a>" in home and 'href="https://forms.gle/' in home and 'target="_blank"' in home
+    assert ">Feedback</span></a>" in home and 'href="https://docs.google.com/forms/' in home and 'target="_blank"' in home
     menu = home.split('class="side-nav side-bottom"', 1)[1].split("</nav>", 1)[0]
     assert menu.index(">Feedback</span></a>") < menu.index(">Buy me a coffee</span></a>")  # just below Feedback
     assert 'href="https://buymeacoffee.com/alexisrondeau"' in menu
