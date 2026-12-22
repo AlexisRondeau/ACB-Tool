@@ -125,10 +125,9 @@ def events(snap) -> list[Event]:
     # 2) ESPP purchases
     for t in txns:
         if t.kind == Kind.ESPP and t.source not in used:
-            paid = f" (paid {_usd(t.amount / t.qty)}/share)" if t.amount and t.qty else ""
             dep = espp_deps.get(t.source)
             moved = f" · {deposits_mod.deposited_text([dep])}" if dep else ""
-            ev("espp", "ESPP purchase", f"{_q(t.qty)} shares at market value {_usd(t.price, t.currency)}{paid}{moved}",
+            ev("espp", "ESPP purchase", f"{_q(t.qty)} shares · {t.paid_and_fmv}{moved}",
                [t] + ([dep] if dep else []))
 
     # 3) dividends: gross + withholding (+ DRIP) per day and account

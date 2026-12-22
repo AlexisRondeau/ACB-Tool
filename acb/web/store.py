@@ -762,7 +762,7 @@ class Store:
                                   "Fidelity year-end report or purchase confirmation (all shares bought, with their "
                                   "market value), so they "
                                   "aren't rebuilt from the sales again.")
-            m.warnings += fidelity.fill_espp_fmv(txns, existing)
+            fidelity.fill_espp_fmv(txns, existing)
         return txns
 
     @staticmethod
@@ -1489,6 +1489,17 @@ class Store:
             raise KeyError(import_id)
         return json.loads(p.read_text())
 
+    @staticmethod
+    def _paid_for_now(row: dict) -> dict:
+        """An ESPP row added without its market value keeps the price paid until a file or the person gives it: a cost of 0
+        would be worse. It's shown as missing until then (Txn.fmv)."""
+        if row.get("kind") == "ESPP" and not str(row.get("price") or "").strip():
+            try:
+                row = {**row, "price": str(Decimal(str(row["amount"]).strip()) / Decimal(str(row["qty"]).strip()))}
+            except (ArithmeticError, KeyError):
+                pass                                    # not a number, or nothing paid: row_to_txn says what's wrong
+        return row
+
     def accept(self, import_id: str, rows: list[dict]) -> dict:
         """rows: the (possibly edited) rows the user ticked."""
         rec = self.staged(import_id)
@@ -1510,7 +1521,7 @@ class Store:
             r = {k: v for k, v in dict(r).items() if not k.startswith("_")} | {"_status": r.get("_status", "new")}
             if not r.get("source"):
                 r["source"] = f"manual:{uuid.uuid4().hex[:12]}"
-            cleaned.append(r)
+            cleaned.append(self._paid_for_now(r))
         # Rows the user accepted as "new" are re-checked against the journal *now*: another import may
         # have added them since this file was staged. Rows the user ticked despite a duplicate warning
         # are an explicit override and are kept.

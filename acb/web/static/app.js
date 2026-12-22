@@ -387,6 +387,25 @@ function initReview() {
       b.addEventListener("click", () => { cb.checked = on; cb.dispatchEvent(new Event("change")); }); foot.append(b); }
     cb.addEventListener("change", show); show();
   }
+  // An ESPP purchase has two prices: the one paid (Amount) and the market value, which is the cost (Price). The box is left
+  // empty while the file only gave the price paid. Follows what is typed.
+  function esppLine(box, r, tr) {
+    const inp = c => $(`[data-col=${c}]`, tr), num = c => parseFloat(inp(c).value.replace(/[$,\s]/g, "")) || 0;
+    const sign = { USD: "US$", CAD: "C$" }, start = r.row.price, price = inp("price");
+    if (!r.espp.known) { price.value = ""; price.placeholder = "FMV"; }
+    const show = () => {
+      const cur = inp("currency").value, money = v => (sign[cur] || cur + " ") + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const paid = num("qty") > 0 && num("amount") > 0 ? num("amount") / num("qty") : 0, fmv = num("price"), known = fmv > 0 && Math.abs(fmv - paid) > 0.01;
+      const strong = el("b", "", known ? money(fmv) : "missing");
+      box.replaceChildren(paid ? `Paid ${money(paid)} · ` : "", "Market value (FMV) ", strong);
+      if (!known) box.append(". It's your cost for tax, not the price paid. " + r.espp.fix + " If you add it now, the price paid is used until then.");
+      else if (paid > fmv) box.append(". That's lower than the price paid: please check it.");
+      else box.append((paid ? ` · ${Math.round(100 * (1 - paid / fmv))}% discount` : "") + (r.espp.from && price.value === start ? ` (${r.espp.from})` : ""));
+      box.closest("tr").classList.toggle("missing", !known || paid > fmv);
+    };
+    for (const c of ["qty", "price", "amount", "currency"]) inp(c).addEventListener("input", show);
+    show();
+  }
   // One line under a row that is already there: the transaction it repeats, and where that one came from.
   function thereLine(td, r) {
     if (!r.there.length || !/^(Already in your transactions|Already counted)/.test(r.why || "")) td.append(el("div", "", r.why || ""));
@@ -446,6 +465,7 @@ function initReview() {
     }
     body.append(tr);
     if (r.odd) noteRow(body, "odd-note").textContent = r.odd.join(" ");      // looks odd next to the others
+    if (r.espp && staged && !folded) esppLine(noteRow(body, "espp-note"), r, tr);
     if (folded) { const td = noteRow(body, "there-note"); thereLine(td, r); if (cb && r.choices?.length) pickAction(td, r, tr, cb); }
     else if (r.status === "possible_duplicate" && r.there.length) comparison(noteRow(body, "compare-note"), r, tr, cb);
     else if (r.why && staged) noteRow(body, "there-note").textContent = r.why;

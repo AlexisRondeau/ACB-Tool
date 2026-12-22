@@ -803,13 +803,14 @@ def coverage(txns: list[Txn]) -> list[dict]:
     for t in sorted(txns, key=lambda t: t.date):
         text = ""
         if t.kind == Kind.ESPP:
-            paid = t.amount / t.qty if t.amount and t.qty else None
             if (v := fidelity.borrowed_fmv(t)):
                 text = f"ESPP purchase of {t.date}: market value borrowed from the RSU vest of {v}, not confirmed."
-            elif fidelity.ESPP_FMV_NOTE in (t.note or ""):
+            elif t.fmv is None and not t.price:
+                text = f"ESPP purchase of {t.date}: no market value, so these shares count as costing $0."
+            elif t.fmv is None and fidelity.ESPP_FMV_NOTE in (t.note or ""):
                 text = f"ESPP purchase of {t.date}: no market value, only the price paid (rebuilt from your sales)."
-            elif paid is not None and t.price and abs(paid - t.price) <= Decimal("0.01"):
-                text = (f"ESPP purchase of {t.date}: valued at the price paid (${paid:.2f}/share), not the market value "
+            elif t.fmv is None:
+                text = (f"ESPP purchase of {t.date}: valued at the price paid (${t.paid:.2f}/share), not the market value "
                         "on the purchase date. The discount is taxed as salary, so your cost is the market value.")
         elif t.kind == Kind.VEST and (not t.price or etrade.RELEASE_FMV_NOTE in (t.note or "")):
             text = f"RSU vest of {t.date} ({_q(t.qty)} shares): no market value, so these shares count as costing $0."

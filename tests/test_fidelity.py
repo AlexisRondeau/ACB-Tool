@@ -59,12 +59,13 @@ def test_sales_are_grouped_per_day_and_espp_rebuilt_from_sp_lots():
 def test_espp_fmv_comes_from_a_nearby_vest_or_is_asked_for():
     txns, _ = fidelity.parse_text(LINES)
     vest = Txn(date=date(2024, 9, 16), kind=Kind.VEST, symbol="AVGO", qty=D("10"), price=D("167.69"))
-    assert fidelity.fill_espp_fmv(txns, [vest]) == []
+    fidelity.fill_espp_fmv(txns, [vest])
     espp = [t for t in txns if t.kind == Kind.ESPP][0]
     assert espp.price == D("167.69") and "RSU vest of 2024-09-16" in espp.note
     txns, _ = fidelity.parse_text(LINES)
-    notes = fidelity.fill_espp_fmv(txns, [])
-    assert notes and "import the Fidelity year-end report of 2024" in notes[0]
+    fidelity.fill_espp_fmv(txns, [])
+    espp = [t for t in txns if t.kind == Kind.ESPP][0]
+    assert espp.fmv is None and espp.paid == 100 == espp.price and "FMV not in the Fidelity summary" in espp.note
 
 
 def test_borrowed_espp_value_is_flagged_until_confirmed_or_changed(tmp_path):

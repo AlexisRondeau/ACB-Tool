@@ -50,6 +50,33 @@ class Txn:
     def acquires_shares(self) -> bool:
         return self.kind in ACQUISITIONS
 
+    @property
+    def paid(self) -> Decimal | None:
+        """ESPP: the discounted price paid per share, when the record has it."""
+        return self.amount / self.qty if self.kind == Kind.ESPP and self.amount > 0 and self.qty > 0 else None
+
+    @property
+    def fmv(self) -> Decimal | None:
+        """ESPP: the market value per share on the purchase date (the cost in Canada). None when it isn't known: no price,
+        or only the price paid. It can't be worked out from the price paid: the discount is taken off the lower of the
+        prices at the start of the offering and on the purchase date, and the file doesn't say which one it was."""
+        if self.kind != Kind.ESPP or self.price <= 0:
+            return None
+        return None if self.paid is not None and abs(self.price - self.paid) <= Decimal("0.01") else self.price
+
+    @property
+    def paid_and_fmv(self) -> str:
+        """ESPP: "paid US$100.00 · market value US$150.00 (33% discount)"."""
+        sign = "US$" if self.currency == "USD" else "C$" if self.currency == "CAD" else self.currency + " "
+        paid, fmv = self.paid, self.fmv
+        parts = [f"paid {sign}{paid:,.2f}"] if paid is not None else []
+        if fmv is None:
+            parts.append("market value missing" + (": the price paid is used for now" if paid is not None and self.price else ""))
+        else:
+            off = f" ({(1 - paid / fmv) * 100:.0f}% discount)" if paid is not None and paid < fmv else ""
+            parts.append(f"market value {sign}{fmv:,.2f}{off}")
+        return " · ".join(parts)
+
 
 @dataclass
 class LedgerRow:

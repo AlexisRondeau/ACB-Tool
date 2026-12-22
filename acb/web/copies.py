@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from .. import journal
+from ..importers import fidelity
 from ..models import Kind
 
 LABELS = {Kind.OPENING: "Opening balance", Kind.BUY: "Purchase", Kind.VEST: "RSU vest", Kind.ESPP: "ESPP", Kind.DRIP: "DRIP",
@@ -18,6 +19,13 @@ COLUMNS = [("date", "Date", "date"), ("kind", "Type", "type"), ("symbol", "Symbo
 def _day(iso: str) -> str:
     d = date.fromisoformat(iso[:10])
     return f"{d:%b} {d.day}, {d.year}"
+
+
+def _espp_fix(t) -> str:
+    if not t.source.startswith("fidelity:"):
+        return "Enter it in Price."
+    report = f" or the Fidelity year-end report of {t.date.year}" if t.date.year < date.today().year else ""
+    return f"Enter it in Price, or import the purchase confirmation{report}, which fills it in."
 
 
 def _money(v: Decimal, currency: str) -> str:
@@ -88,6 +96,10 @@ def explain(store, rec: dict) -> dict:
         except (ValueError, ArithmeticError):
             t = None                                            # refused with its own message when it's added
         r["cells"] = _cells(t) if t else {k: str(r["row"].get(k) or "") for k, _, _ in COLUMNS}
+        if t and t.kind == Kind.ESPP:                          # its two prices, on a line under the row
+            v = fidelity.borrowed_fmv(t)
+            r["espp"] = {"known": t.fmv is not None, "from": f"from the RSU vest of {_day(v.isoformat())}, to confirm" if v else "",
+                         "fix": _espp_fix(t)}
         r["there"] = []
         for x in (by[s] for s in r.get("match") or [] if s in by):
             o = origins.get(x.source)

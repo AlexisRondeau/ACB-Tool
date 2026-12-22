@@ -519,20 +519,19 @@ def parse_text(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
                         "Fidelity RSU distribution confirmations (one PDF per vest) or another equity plan export.")
     if espp:
         warnings.append("ESPP purchases are rebuilt from the shares sold through Fidelity. If some of those shares "
-                        "were moved elsewhere instead, raise the quantity. Their cost must be the fair market value "
-                        "on the purchase date (in Price); the amount you paid stays in Amount.")
+                        "were moved elsewhere instead, raise the quantity.")
     if txns and "Dividend income" in text:
         warnings.append("Dividends and US withholding in this summary aren't imported (mostly cash-fund pennies). "
                         "If you report them, add one Dividend and one Withholding per year from Fidelity's 1042-S.")
     return txns, warnings
 
 
-def fill_espp_fmv(txns: list[Txn], existing: list[Txn], days: int = 4) -> list[str]:
-    """Use the FMV of an RSU vest a few days away (same market price) for ESPP rows missing it."""
-    notes = []
+def fill_espp_fmv(txns: list[Txn], existing: list[Txn], days: int = 4) -> None:
+    """Use the FMV of an RSU vest a few days away (same market price) for ESPP rows missing it. (The review says it under
+    each row that still misses it, see web/copies.py.)"""
     vests = [t for t in existing + txns if t.kind == Kind.VEST and t.price]
     for t in txns:
-        if t.kind != Kind.ESPP or ESPP_FMV_NOTE not in t.note:
+        if t.kind != Kind.ESPP or ESPP_FMV_NOTE not in t.note or t.fmv is not None:      # (or typed in the review)
             continue
         near = sorted((v for v in vests if v.symbol == t.symbol and abs((v.date - t.date).days) <= days),
                       key=lambda v: abs((v.date - t.date).days))
@@ -540,8 +539,3 @@ def fill_espp_fmv(txns: list[Txn], existing: list[Txn], days: int = 4) -> list[s
             v = near[0]
             t.price = v.price
             t.note = t.note.replace(ESPP_FMV_NOTE, f"FMV US${v.price} taken from the RSU vest of {v.date}: {CHECK_FMV}")
-        else:
-            notes.append(f"ESPP purchase of {t.qty.normalize():f} {t.symbol} on {t.date}: import the Fidelity "
-                         f"year-end report of {t.date.year}, which fills in the market value per share on the purchase "
-                         "date (and adds the shares not sold yet), or enter it in Price from your purchase confirmation.")
-    return notes

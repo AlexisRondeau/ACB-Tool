@@ -157,6 +157,9 @@ def browser_edition(p) -> None:
         pg.screenshot(path=str(OUT / "browser-2-demo.png"))
         in_view = """id => { const e = document.getElementById(id); if (!e) return false;
             const y = e.getBoundingClientRect().top; return y >= -1 && y < innerHeight - 40; }"""
+        espp = pg.evaluate("fetch('/transactions').then(r => r.text())")
+        check(re.search(r"paid US\$[\d.,]+ · market value US\$[\d.,]+ \(\d+% discount\)", espp) is not None,
+              "ESPP purchases show the price paid and the market value")
         pg.set_viewport_size({"width": 1280, "height": 500})
         for link in ("/settings#backup", "/settings#about", "/import#history"):
             pg.evaluate("u => acbGo(u)", link)

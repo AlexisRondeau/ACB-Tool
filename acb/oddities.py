@@ -50,7 +50,7 @@ def odd_prices(txns: list[Txn], new: set[str]) -> list[Odd]:
     unconverted = {id(t) for _, rows, _ in splits.split_mix(txns) for t in rows}     # these have their own message
     by = defaultdict(list)
     for t in txns:
-        if t.kind in PRICED and t.price > 0 and id(t) not in unconverted:
+        if t.kind in PRICED and t.price > 0 and id(t) not in unconverted and not (t.kind == Kind.ESPP and t.fmv is None):
             by[(t.symbol, t.currency)].append(t)
     ratios = defaultdict(list)
     for t in txns:

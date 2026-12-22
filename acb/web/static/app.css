@@ -394,7 +394,9 @@ details.menu > summary::-webkit-details-marker { display: none; }
 
 /* import review: where a duplicate is, and what differs */
 #review-table .row-note td { padding-top: 0; white-space: normal; font-size: 13px; }
-#review-table .there-note td { color: var(--text-2); }
+#review-table .there-note td, #review-table .espp-note td { color: var(--text-2); }
+#review-table .espp-note.missing td { color: var(--warn); }
+.espp-prices { font-size: 11px; white-space: normal; min-width: 120px; }
 #review-table tr:has(+ .row-note) td { border-bottom: 0; }
 #review-table .there { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .review-wrap { container-type: inline-size; }
