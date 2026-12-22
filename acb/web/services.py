@@ -440,13 +440,10 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
               "confirm": "Leave your transactions as they are, and stop showing this?"}])
     for level, title, detail, actions in schwab_checks(snap.txns):
         add(level, title, detail, actions)
-    gaps = [g for g in coverage(snap.txns) if g["espp"] and "borrowed" not in g["text"]]
+    gaps = [g for g in coverage(snap.txns) if g["espp"]]
     if gaps:
-        add("error", f"{len(gaps)} ESPP purchase(s) without their market value",
-            " ".join(f"{g['text']} {g['fix']}." for g in gaps[:5]) + (f" And {len(gaps) - 5} more." if len(gaps) > 5 else "")
-            + " Using the price paid as the cost reports the discount twice: once as salary, again as a capital gain.",
-            [{"label": "What's missing", "href": "/start#missing", "primary": True}]
-            + ([{"label": "Fix this transaction", "edit": gaps[0]["source"]}] if len(gaps) == 1 else []))
+        title, detail, _, actions = espp_gaps(gaps)
+        add("error", title, detail, actions)
     for sym, r in snap.results.items():
         if r.missing_shares:
             add("error", f"{sym}: {r.missing_shares.normalize():f} share(s) sold that were never bought",
@@ -562,18 +559,6 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
             "whether a refund applies to you (Form 1040-NR) and what your exact deadline is.",
             [{"label": "See the details", "href": "/years/2023#merger-tax", "primary": True},
              {"label": "Don't show again", "post": "/api/settings/hide-merger-refund"}])
-    borrowed = borrowed_espp(snap.txns)
-    if borrowed:
-        add("warn", f"{len(borrowed)} ESPP purchase(s) use the market value of a nearby RSU vest",
-            borrowed_detail(borrowed) + " The Fidelity summary doesn't give the market value on the purchase date, "
-            "so the vest's was used. These shares cost their market value on the purchase date: import the Fidelity "
-            "year-end report of each of those years, which fills in the exact value (and adds the shares not sold "
-            "yet), or compare with your ESPP purchase confirmation and fix any that differ.",
-            [{"label": "Import year-end report", "href": "/import?broker=fidelity", "primary": True},
-             {"label": "Fix this transaction", "edit": borrowed[0][0].source},
-             {"label": "The values are right", "post": "/api/espp-values/confirm",
-              "confirm": f"Mark the market value of these {len(borrowed)} ESPP purchase(s) as checked?"},
-             {"label": "View ESPP purchases", "href": "/transactions?view=rows&kind=ESPP"}])
     odd = oddities.find(store.txns(), snap.fx, ok=store.odd_ok())
     for o in odd[:5]:
         fix = ({"label": "Fix it", "edit": o.txn.source, "primary": True} if o.txn else
@@ -784,9 +769,12 @@ def _fix(t: Txn, what: str) -> tuple[str, str]:
     b, y = _broker(t), t.date.year
     if b == "fidelity":
         if t.kind == Kind.VEST and y < 2025:
-            return ("Import Schwab's Equity Awards file (it has your Fidelity vests), or this vest's Fidelity trade "
-                    "confirmation", "/import?broker=schwab")
-        return f"Import the Fidelity year-end investment report for {y}", "/import?broker=fidelity"
+            return ("Import this vest's Fidelity trade confirmation, or Schwab's Equity Awards file (it has a copy of your "
+                    "Fidelity vests)", "/import?broker=fidelity")
+        conf = "ESPP purchase confirmation" if t.kind == Kind.ESPP else "RSU trade confirmation"
+        if y >= date.today().year:
+            return f"Import its Fidelity {conf}", "/import?broker=fidelity"           # no year-end report yet
+        return f"Import the Fidelity year-end investment report for {y}, or its {conf}", "/import?broker=fidelity"
     if b == "schwab":
         return "Import the Schwab Equity Award Center file", "/import?broker=schwab"
     if b == "etrade":
@@ -804,7 +792,8 @@ def coverage(txns: list[Txn]) -> list[dict]:
         text = ""
         if t.kind == Kind.ESPP:
             if (v := fidelity.borrowed_fmv(t)):
-                text = f"ESPP purchase of {t.date}: market value borrowed from the RSU vest of {v}, not confirmed."
+                text = (f"ESPP purchase of {t.date}: an earlier version of the app used the price of the RSU vest of {v}, which can "
+                        "differ from the market value on the purchase date.")
             elif t.fmv is None and not t.price:
                 text = f"ESPP purchase of {t.date}: no market value, so these shares count as costing $0."
             elif t.fmv is None and fidelity.ESPP_FMV_NOTE in (t.note or ""):
@@ -817,7 +806,8 @@ def coverage(txns: list[Txn]) -> list[dict]:
         if text:
             fix, href = _fix(t, "market value per share on that day")
             out.append({"year": t.date.year, "date": t.date, "text": text, "fix": fix, "href": href,
-                        "source": t.source, "espp": t.kind == Kind.ESPP})
+                        "source": t.source, "espp": t.kind == Kind.ESPP, "symbol": t.symbol,
+                        "borrowed": bool(fidelity.borrowed_fmv(t))})
     return out
 
 
@@ -826,9 +816,24 @@ def borrowed_espp(txns: list[Txn]) -> list[tuple[Txn, date]]:
     return [(t, v) for t in txns if t.kind == Kind.ESPP and (v := fidelity.borrowed_fmv(t))]
 
 
-def borrowed_detail(items: list[tuple[Txn, date]]) -> str:
-    return ", ".join(f"{t.date} {t.symbol} (value of the {v} vest)" for t, v in items[:5]) + (
-        f" and {len(items) - 5} more" if len(items) > 5 else "") + "."
+def espp_gaps(gaps: list[dict]) -> tuple[str, str, str, list[dict]]:
+    """(title, detail, link, actions) asking for the files that hold the market value of these ESPP purchases."""
+    n, borrowed = len(gaps), [g for g in gaps if g["borrowed"]]
+    detail = (" ".join(f"{g['text']} {g['fix']}." for g in gaps[:5]) + (f" And {n - 5} more." if n > 5 else "")
+              + " The file fills in the market value by itself. Until then your ACB and gains aren't final"
+              + ("." if borrowed else ": using the price paid as the cost reports the discount twice, once as salary, again as "
+                 "a capital gain."))
+    href = next((g["href"] for g in gaps if g["href"]), "")
+    actions = [{"label": "Upload the file", "href": href, "primary": True}] if href else []
+    if n > 1:
+        actions.append({"label": "See the list", "href": "/start#missing"})
+    elif not href:
+        actions.append({"label": "Fix this transaction", "edit": gaps[0]["source"], "primary": True})
+    if len(borrowed) == n:
+        actions.append({"label": "I checked: it's right" if n == 1 else "I checked: they're right", "post": "/api/espp-values/confirm",
+                        "confirm": "Only if you compared the market value with your ESPP purchase confirmation. Mark "
+                                   f"{'it' if n == 1 else f'these {n}'} as checked?"})
+    return f"{n} ESPP purchase(s) without their market value", detail, "", actions
 
 
 def event_matches(e, q: str) -> bool:
@@ -977,12 +982,10 @@ def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = N
             + (f" {len(same_day)} of them had another trade the same day as the vest or sale: check its time "
                "against your broker's confirmation." if same_day else ""), f"/years/{year}#sales",
             key="designated", about=sales(designated))
-    borrowed = [(t, v) for t, v in borrowed_espp(snap.txns) if t.date.year == year]
-    if borrowed:
-        add("warn", f"{len(borrowed)} ESPP purchase(s) use the market value of a nearby RSU vest",
-            borrowed_detail(borrowed) + f" Import the Fidelity year-end report of {year}: it fills in the exact "
-            "value. Or compare with your ESPP purchase confirmation (Dashboard: confirm or fix).",
-            "/transactions?year=%d&kind=ESPP&view=rows" % year, key="espp", about=rows(t for t, _ in borrowed))
+    sold = {s for s, _ in disp}
+    gaps = [g for g in coverage(snap.txns) if g["espp"] and (g["year"] == year or g["year"] < year and g["symbol"] in sold)]
+    if gaps:
+        add("error", *espp_gaps(gaps))
     denied = [(s, d) for s, d in disp if d.denied_loss]
     if denied:
         add("info", f"{len(denied)} superficial loss(es) denied this year",

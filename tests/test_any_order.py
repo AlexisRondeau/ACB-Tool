@@ -1,8 +1,10 @@
 """The same made-up events reported by overlapping files, imported in random orders: some files wait for review, some are
 uploaded twice, some are reviewed first and some not. The totals must always be right, and a file that waits or is
 discarded must not change them. ORDERS=2000 pytest tests/test_any_order.py tries more of them."""
+import itertools
 import os
 import random
+from collections import Counter
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -169,6 +171,45 @@ def test_etrade(tmp_path, monkeypatch, part):
             assert sum(t.fees for t in rows) == D("9.99"), steps
         assert [t.price for t in st.txns() if t.kind == K.VEST] == [D("150.25")], steps
         assert [p for p in problems(st) if "twice" in p] == [], steps
+
+
+@pytest.mark.parametrize("part", range(3))
+def test_etrade_fidelity_and_schwab_together(tmp_path, monkeypatch, part):
+    """Oldest broker first, newest first or shuffled: the same shares, cost and dates."""
+    c = Case(tmp_path, monkeypatch, ESPP | FIDELITY | ETRADE)
+    brokers = {"E": ["benefits", "release.pdf", "gains", "trades.pdf"], "S": ["schwab"],
+               "F": ["summary.pdf", "report24.pdf", "report.pdf", "espp.pdf", "conf1.pdf", "conf2.pdf", "sale30.pdf", "sale20.pdf"]}
+    by_broker = [[f for b in p for f in brokers[b]] for p in itertools.permutations("EFS")]
+    seen = {}
+    for n in range(part, ORDERS, 3):
+        rnd, st = random.Random(n), c.store()
+        use = by_broker[n] if n < len(by_broker) else rnd.sample(by_broker[0], len(by_broker[0]))
+        if n % 2:
+            for f in use:
+                c.accept(st, c.up(st, f)["id"])
+        else:
+            for rid in [c.up(st, f)["id"] for f in use]:
+                c.accept(st, rid)
+        rows = Counter()                                        # (a purchase or sale can be in one row or two)
+        for t in st.txns():
+            rows[t.kind.name, t.symbol, t.date, round(t.price, 2)] += t.qty
+        res = services.snapshot(st, FX).results
+        seen[repr((sorted(rows.items(), key=str), [(s, r.shares.normalize(), round(r.acb, 2)) for s, r in sorted(res.items())]))] = use
+    assert len(seen) == 1, list(seen.values())
+
+
+def test_a_missing_market_value_is_the_same_whichever_file_came_first(tmp_path, monkeypatch):
+    lapse = _lapse("G1", "100", "54", "46")
+    lapse[0]["Date"] = "09/16/2024"                             # a vest 3 days after the purchase
+    c = Case(tmp_path, monkeypatch, {"summary.pdf": LINES, "schwab": eac(lapse)})
+    acb = set()
+    for order in (("summary.pdf", "schwab"), ("schwab", "summary.pdf")):
+        st = c.store()
+        for f in order:
+            c.accept(st, c.up(st, f)["id"])
+        assert problems(st) == ["1 ESPP purchase(s) without their market value"], order
+        acb.add(services.snapshot(st, FX).results["AVGO"].acb)
+    assert len(acb) == 1
 
 
 # ---------------------------------------------------------------- the shortest way to each mistake that was found

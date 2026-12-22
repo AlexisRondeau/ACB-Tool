@@ -418,11 +418,14 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             a = cover.setdefault(t.account or "Entered by hand", [t.date, t.date, 0])
             a[0], a[1], a[2] = min(a[0], t.date), max(a[1], t.date), a[2] + 1
         chosen = quickstart.load(store).get("brokers", [])
-        tab = broker if broker in quickstart.BROKERS else (chosen[0] if chosen else "schwab")
         waiting, history = quickstart.import_groups(store)
+        chosen = [b for b in quickstart.ORDER if b in chosen]
+        lists = quickstart.files(store, quickstart.ORDER)
+        lists.sort(key=lambda b: b["key"] not in chosen)                              # the chosen ones first
+        todo = [b["key"] for b in lists if b["key"] in chosen and not b["done"]]      # the next one, oldest first
+        tab = broker if broker in quickstart.BROKERS else (todo + chosen + quickstart.ORDER)[0]
         return page(request, "import.html", settle=store.may_settle(), settled=store.settled(), waiting=waiting, history=history, coverage=sorted(cover.items()),
-                    chosen=chosen, tab=tab, 
-                    broker_files=quickstart.files(store, chosen + [b for b in quickstart.ORDER if b not in chosen]))
+                    chosen=chosen, tab=tab, broker_files=lists)
 
     @app.get("/import/{import_id}", response_class=HTMLResponse)
     def review(request: Request, import_id: str):

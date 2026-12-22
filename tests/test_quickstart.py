@@ -1,5 +1,6 @@
 """Quick start guide: steps tick themselves off from the data; the import page shows the chosen brokers' files."""
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -45,8 +46,8 @@ def test_guide_ticks_steps_off_as_the_data_comes_in(client):
     page = c.get("/start").text
     assert "Quick start" in page and "0 of 6 done" in page and 'name="broker" value="schwab"' in page
     assert c.post("/api/quickstart", json={"brokers": ["nope"]}).status_code == 400
-    assert c.post("/api/quickstart", json={"brokers": ["fidelity", "schwab"]}).json()["brokers"] == ["schwab", "fidelity"]
-    assert json.loads((data / "quickstart.json").read_text())["brokers"] == ["schwab", "fidelity"]
+    assert c.post("/api/quickstart", json={"brokers": ["fidelity", "schwab"]}).json()["brokers"] == ["fidelity", "schwab"]
+    assert json.loads((data / "quickstart.json").read_text())["brokers"] == ["fidelity", "schwab"]
     page = c.get("/start").text
     assert "1 of 6 done" in page and "Equity Awards history" in page and '<li class="missing">' in page
 
@@ -268,7 +269,7 @@ def test_files_to_review_come_first_then_move_to_their_place(client):
     page = c.get("/import").text
     at = page.index
     assert 'id="to-review"' in page and at("1 file waiting for your review") < at("f2024.pdf") < at('id="dropzone"')
-    assert at('id="dropzone"') < at("eac.csv") < at("f2025.pdf") < at("f2023.pdf")
+    assert at('id="dropzone"') < at("f2025.pdf") < at("f2023.pdf") < at("eac.csv")
     st = Store(data)
     recs = st.imports()
     recs[3]["status"] = "accepted"
@@ -314,3 +315,16 @@ def test_a_lost_import_record_doesnt_stop_the_pages(client):
                             ("fidelity-year-end", "schwab-eac", "fidelity-rsu-confirmation", "fidelity-netbenefits")])
     for url in ("/", "/import", "/start", "/transactions", "/years/2025"):
         assert c.get(url).status_code == 200, url
+
+
+def test_import_page_goes_from_the_oldest_broker_to_the_newest(client):
+    c, data = client
+    tabs = lambda: re.findall(r'data-tab="(\w+)" aria-selected="(\w+)"', c.get("/import").text)
+    opened = lambda: next(k for k, on in tabs() if on == "true")
+    assert [k for k, _ in tabs()] == ["etrade", "fidelity", "schwab", "questrade", "other"] and opened() == "etrade"
+    assert "Start with your oldest broker" in c.get("/import").text
+    Store(data)._write_json("quickstart.json", {"brokers": ["schwab", "fidelity"]})         # saved by an earlier version
+    assert [k for k, _ in tabs()][:2] == ["fidelity", "schwab"] and opened() == "fidelity"
+    done = {"status": "accepted", "filename": "x.pdf", "years": [2025]}
+    _imports(Store(data), {**done, "format": "fidelity-netbenefits"}, {**done, "format": "fidelity-year-end"})
+    assert opened() == "schwab"                                                            # Fidelity is in: the next one

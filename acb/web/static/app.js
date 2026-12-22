@@ -398,7 +398,7 @@ function initReview() {
       const paid = num("qty") > 0 && num("amount") > 0 ? num("amount") / num("qty") : 0, fmv = num("price"), known = fmv > 0 && Math.abs(fmv - paid) > 0.01;
       const strong = el("b", "", known ? money(fmv) : "missing");
       box.replaceChildren(paid ? `Paid ${money(paid)} · ` : "", "Market value (FMV) ", strong);
-      if (!known) box.append(". It's your cost for tax, not the price paid. " + r.espp.fix + " If you add it now, the price paid is used until then.");
+      if (!known) box.append(". It's your cost for tax, not the price paid. " + r.espp.fix + " Until then, the price paid is used and your ACB isn't final.");
       else if (paid > fmv) box.append(". That's lower than the price paid: please check it.");
       else box.append((paid ? ` · ${Math.round(100 * (1 - paid / fmv))}% discount` : "") + (r.espp.from && price.value === start ? ` (${r.espp.from})` : ""));
       box.closest("tr").classList.toggle("missing", !known || paid > fmv);

@@ -54,6 +54,8 @@
       }
     ],
     "smaller": [
+      "An ESPP purchase without its market value now asks for the file that has it. The app no longer uses the price of a nearby RSU vest instead.",
+      "The Import page goes from your oldest broker to the newest: E*TRADE, Fidelity, then Schwab.",
       "The Fidelity file list names the vests that still use Schwab's copy, whose date can be a day or two off: their trade confirmations are recommended.",
       "ESPP purchases show both prices, the one you paid and the market value (your cost for tax), and say when the market value is missing.",
       "Uploading many files at once is quicker again, and the upload box shows how many are left and what was found so far.",

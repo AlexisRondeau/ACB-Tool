@@ -56,37 +56,52 @@ def test_sales_are_grouped_per_day_and_espp_rebuilt_from_sp_lots():
         assert any("2 RSU lot(s)" in w for w in warnings)
 
 
-def test_espp_fmv_comes_from_a_nearby_vest_or_is_asked_for():
-    txns, _ = fidelity.parse_text(LINES)
-    vest = Txn(date=date(2024, 9, 16), kind=Kind.VEST, symbol="AVGO", qty=D("10"), price=D("167.69"))
-    fidelity.fill_espp_fmv(txns, [vest])
-    espp = [t for t in txns if t.kind == Kind.ESPP][0]
-    assert espp.price == D("167.69") and "RSU vest of 2024-09-16" in espp.note
-    txns, _ = fidelity.parse_text(LINES)
-    fidelity.fill_espp_fmv(txns, [])
-    espp = [t for t in txns if t.kind == Kind.ESPP][0]
-    assert espp.fmv is None and espp.paid == 100 == espp.price and "FMV not in the Fidelity summary" in espp.note
+def test_espp_without_its_market_value_asks_for_the_file(tmp_path, monkeypatch):
+    """The price of a vest a few days away is never used instead, whichever file came first."""
+    from fastapi.testclient import TestClient
+    from acb.fx import FixedFx
+    from acb.importers import pdf_text
+    from acb.web.app import create_app
+    from acb.web.store import Store
+    monkeypatch.setattr(pdf_text, "extract_text", lambda p: p.read_bytes()[9:].decode())
+    c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    st = Store(tmp_path / "data")
+    st.add({"date": "2024-09-16", "kind": "VEST", "symbol": "AVGO", "qty": "100", "price": "167.69", "currency": "USD", "source": "v1"})
+    rec = st.stage("summary.pdf", b"%PDF-1.4 " + LINES.encode(), "")
+    (espp,) = [r["row"] for r in rec["rows"] if r["row"]["kind"] == "ESPP"]
+    assert "vest" not in espp["note"]
+    review = c.get(f"/import/{rec['id']}").text
+    assert "Please also upload the Fidelity year-end report of 2024 or this purchase" in review
+    st.accept(rec["id"], [{**r["row"], "_status": r["status"]} for r in rec["rows"] if r["include"]])
+    row = next(t for t in st.txns() if t.kind == Kind.ESPP)
+    assert row.fmv is None and row.price == row.paid == 100
+    for url in ("/", "/years/2024"):                      # the year its shares were sold too
+        page = c.get(url).text
+        assert "1 ESPP purchase(s) without their market value" in page and "Upload the file" in page
+        assert "Import the Fidelity year-end investment report for 2024, or its ESPP purchase confirmation" in page
+        assert "/import?broker=fidelity" in page and "I checked" not in page
 
 
-def test_borrowed_espp_value_is_flagged_until_confirmed_or_changed(tmp_path):
+def test_a_vest_price_used_by_an_earlier_version_is_kept_but_the_file_is_asked_for(tmp_path):
     from fastapi.testclient import TestClient
     from acb import journal
     from acb.fx import FixedFx
     from acb.web.app import create_app
     from acb.web.store import Store
     txns, _ = fidelity.parse_text(LINES)
-    vest = Txn(date=date(2024, 9, 16), kind=Kind.VEST, symbol="AVGO", qty=D("10"), price=D("167.69"), source="v1")
-    fidelity.fill_espp_fmv(txns, [vest])
     espp = [t for t in txns if t.kind == Kind.ESPP][0]
+    espp.price = D("167.69")
+    espp.note = espp.note.replace(fidelity.ESPP_FMV_NOTE, f"FMV US$167.69 taken from the RSU vest of 2024-09-16: {fidelity.CHECK_FMV}")
     assert fidelity.borrowed_fmv(espp) == date(2024, 9, 16)
     store = Store(tmp_path / "data")
-    journal.write(store.journal_path, [vest, espp])
+    journal.write(store.journal_path, [espp])
     c = TestClient(create_app(tmp_path / "data", fx=FixedFx("1.35")), headers={"x-acb": "1"})
-    page = c.get("/").text
-    assert "ESPP purchase(s) use the market value of a nearby RSU vest" in page and "The values are right" in page
-    assert "use the market value of a nearby RSU vest" in c.get(f"/years/{espp.date.year}").text
-    assert c.post("/api/espp-values/confirm").json()["updated"] == 1
-    assert "nearby RSU vest" not in c.get("/").text
+    for url in ("/", f"/years/{espp.date.year}"):
+        page = c.get(url).text
+        assert "without their market value" in page and "used the price of the RSU vest of 2024-09-16" in page and "Upload the file" in page
+    assert Store(tmp_path / "data").get(espp.source).price == D("167.69")
+    assert c.post("/api/espp-values/confirm").json()["updated"] == 1       # compared with the confirmation
+    assert "without their market value" not in c.get("/").text
     assert fidelity.CONFIRMED_FMV in Store(tmp_path / "data").get(espp.source).note
     # a price changed by hand isn't the borrowed one any more
     espp.price = D("170.01")

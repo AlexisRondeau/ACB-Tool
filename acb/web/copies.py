@@ -23,9 +23,9 @@ def _day(iso: str) -> str:
 
 def _espp_fix(t) -> str:
     if not t.source.startswith("fidelity:"):
-        return "Enter it in Price."
-    report = f" or the Fidelity year-end report of {t.date.year}" if t.date.year < date.today().year else ""
-    return f"Enter it in Price, or import the purchase confirmation{report}, which fills it in."
+        return "Enter it in Price, from your purchase confirmation."
+    report = f"the Fidelity year-end report of {t.date.year} or " if t.date.year < date.today().year else ""
+    return f"Please also upload {report}this purchase's confirmation: it fills it in by itself."
 
 
 def _money(v: Decimal, currency: str) -> str:

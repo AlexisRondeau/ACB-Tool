@@ -17,14 +17,19 @@ from ..models import Kind
 
 # For each broker, its files: what each one gives (why), where to click (path), and for a file that only some people
 # need, when (only_if). yearly: one file per year ("gaps": a year without one is worth asking about).
+# In the order most people had them, oldest first: the tabs, the guide and the files to review follow it.
 BROKERS = {
-    "schwab": {"label": "Schwab", "short": "Schwab", "login": "Log in at schwab.com. Export each account separately.", "files": [
-        {"format": "schwab-eac", "label": "Equity Awards history", "type": "CSV", "needed": True,
-         "why": "RSU vests and ESPP purchases",
-         "path": ["Accounts", "Transaction History", "account Equity Award Center", "widest date range", "Export"]},
-        {"format": "schwab-brokerage", "label": "Individual account history", "type": "CSV", "needed": True,
-         "why": "sales and dividends",
-         "path": ["Accounts", "Transaction History", "account Individual", "widest date range", "Export"]}]},
+    "etrade": {"label": "E*TRADE / VMware", "short": "E*TRADE / VMware", "login": "Log in at etrade.com.", "files": [
+        {"format": "etrade-benefit-history", "label": "Benefit History", "type": "Excel", "needed": True,
+         "alt": "adjustedcostbase.ca", "why": "ESPP purchases and RSU vests",
+         "path": ["Stock Plan", "My Account", "Benefit History", "Download Expanded"]},
+        {"format": "etrade-gains-losses", "label": "Gains & Losses", "type": "Excel", "needed": False, "yearly": True,
+         "only_if": "you sold shares at E*TRADE: one file for each year with a sale",
+         "path": ["Stock Plan", "My Account", "Gains & Losses", "pick a year", "Download Expanded"]},
+        {"format": "etrade-merger-statement", "label": "October–November 2023 statement", "type": "PDF", "needed": False,
+         "only_if": "you held VMware shares on Nov 22, 2023 (Broadcom merger)", "path": ["Documents", "Statements"]},
+        {"format": "etrade-trade-confirmation", "label": "Trade confirmations", "type": "PDF", "needed": False,
+         "only_if": "you want the exact commission and fees of each sale", "path": ["Documents", "Confirmations"]}]},
     "fidelity": {"label": "Fidelity NetBenefits", "short": "Fidelity", "login": "Log in at netbenefits.com, then open Stock plans.",
                  "files": [
         {"format": "fidelity-netbenefits", "label": "Custom transaction summary", "type": "PDF", "needed": True,
@@ -38,17 +43,13 @@ BROKERS = {
          "label": "Trade confirmations", "type": "PDF", "needed": False, "confirms": "schwab-eac",
          "only_if": "you have no Schwab Equity Awards file, for RSU vests before 2025 or since your last year-end report",
          "path": ["Statements & records", "Trade confirmations", "save each one as PDF"]}]},
-    "etrade": {"label": "E*TRADE / VMware", "short": "E*TRADE / VMware", "login": "Log in at etrade.com.", "files": [
-        {"format": "etrade-benefit-history", "label": "Benefit History", "type": "Excel", "needed": True,
-         "alt": "adjustedcostbase.ca", "why": "ESPP purchases and RSU vests",
-         "path": ["Stock Plan", "My Account", "Benefit History", "Download Expanded"]},
-        {"format": "etrade-gains-losses", "label": "Gains & Losses", "type": "Excel", "needed": False, "yearly": True,
-         "only_if": "you sold shares at E*TRADE: one file for each year with a sale",
-         "path": ["Stock Plan", "My Account", "Gains & Losses", "pick a year", "Download Expanded"]},
-        {"format": "etrade-merger-statement", "label": "October–November 2023 statement", "type": "PDF", "needed": False,
-         "only_if": "you held VMware shares on Nov 22, 2023 (Broadcom merger)", "path": ["Documents", "Statements"]},
-        {"format": "etrade-trade-confirmation", "label": "Trade confirmations", "type": "PDF", "needed": False,
-         "only_if": "you want the exact commission and fees of each sale", "path": ["Documents", "Confirmations"]}]},
+    "schwab": {"label": "Schwab", "short": "Schwab", "login": "Log in at schwab.com. Export each account separately.", "files": [
+        {"format": "schwab-eac", "label": "Equity Awards history", "type": "CSV", "needed": True,
+         "why": "RSU vests and ESPP purchases",
+         "path": ["Accounts", "Transaction History", "account Equity Award Center", "widest date range", "Export"]},
+        {"format": "schwab-brokerage", "label": "Individual account history", "type": "CSV", "needed": True,
+         "why": "sales and dividends",
+         "path": ["Accounts", "Transaction History", "account Individual", "widest date range", "Export"]}]},
     "questrade": {"label": "Questrade", "short": "Questrade", "login": "Log in at questrade.com.", "files": [
         {"format": "questrade-activities", "label": "Account activity", "type": "Excel", "needed": True,
          "why": "trades, dividends and tax withheld",
@@ -201,7 +202,7 @@ def files(store, brokers: list[str] | None = None) -> list[dict]:
     """For each chosen broker, its files and whether each was imported (added, waiting for review, or missing)."""
     imports = store.imports()
     out = []
-    for b in brokers if brokers is not None else load(store).get("brokers", []):
+    for b in sorted(load(store).get("brokers", []) if brokers is None else brokers, key=lambda b: ORDER.index(b) if b in ORDER else 99):
         spec = BROKERS.get(b)
         if not spec:
             continue
@@ -227,7 +228,7 @@ def files(store, brokers: list[str] | None = None) -> list[dict]:
 
 _GROUPS = [(b["short"], set().union(*(_formats(f) for f in b["files"])) - {"adjustedcostbase.ca"})
            for b in BROKERS.values() if b["files"]]
-_GROUPS[2][1].add("etrade-release-confirmation")
+_GROUPS[ORDER.index("etrade")][1].add("etrade-release-confirmation")
 _GROUPS += [("TD Direct Investing", {"td-statement"}), ("AdjustedCostBase.ca", {"adjustedcostbase.ca"})]
 _KINDS = {f["format"]: f["label"] for b in BROKERS.values() for f in b["files"]} | {
     "fidelity-rsu-confirmation": "RSU confirmation", "fidelity-trade-confirmation": "Sale confirmation",

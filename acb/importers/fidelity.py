@@ -45,8 +45,8 @@ BORROWED = re.compile(r"FMV US\$([\d.]+) taken from the RSU vest of (\d{4}-\d{2}
 
 
 def borrowed_fmv(t: Txn) -> date | None:
-    """The vest date, if this ESPP purchase still uses the market value borrowed from that vest (not confirmed
-    against the purchase confirmation, and not changed since)."""
+    """The vest date, if this ESPP purchase still uses the market value that versions before Dec 23, 2026 borrowed from
+    a vest a few days away (not confirmed against the purchase confirmation, and not changed since)."""
     m = BORROWED.search(t.note or "") if t.kind == Kind.ESPP else None
     return date.fromisoformat(m.group(2)) if m and Decimal(m.group(1)) == t.price else None
 
@@ -524,18 +524,3 @@ def parse_text(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
         warnings.append("Dividends and US withholding in this summary aren't imported (mostly cash-fund pennies). "
                         "If you report them, add one Dividend and one Withholding per year from Fidelity's 1042-S.")
     return txns, warnings
-
-
-def fill_espp_fmv(txns: list[Txn], existing: list[Txn], days: int = 4) -> None:
-    """Use the FMV of an RSU vest a few days away (same market price) for ESPP rows missing it. (The review says it under
-    each row that still misses it, see web/copies.py.)"""
-    vests = [t for t in existing + txns if t.kind == Kind.VEST and t.price]
-    for t in txns:
-        if t.kind != Kind.ESPP or ESPP_FMV_NOTE not in t.note or t.fmv is not None:      # (or typed in the review)
-            continue
-        near = sorted((v for v in vests if v.symbol == t.symbol and abs((v.date - t.date).days) <= days),
-                      key=lambda v: abs((v.date - t.date).days))
-        if near:
-            v = near[0]
-            t.price = v.price
-            t.note = t.note.replace(ESPP_FMV_NOTE, f"FMV US${v.price} taken from the RSU vest of {v.date}: {CHECK_FMV}")

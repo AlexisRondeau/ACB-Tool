@@ -762,7 +762,6 @@ class Store:
                                   "Fidelity year-end report or purchase confirmation (all shares bought, with their "
                                   "market value), so they "
                                   "aren't rebuilt from the sales again.")
-            fidelity.fill_espp_fmv(txns, existing)
         return txns
 
     @staticmethod
