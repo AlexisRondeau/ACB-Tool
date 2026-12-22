@@ -61,6 +61,37 @@ def launch(p):
 TRAIL: list[str] = []                                       # recent page events, printed if a step times out
 
 
+LAYOUT = """() => {
+  // Anything drawn outside its box (card, column) that isn't inside a scrolling area.
+  const out = [], name = e => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + (e.classList[0] ? "." + e.classList[0] : "");
+  const d = document.documentElement;
+  if (d.scrollWidth > innerWidth + 1) out.push(`page is ${d.scrollWidth - innerWidth}px too wide`);
+  for (const e of document.querySelectorAll("main *")) {
+    const r = e.getBoundingClientRect();
+    if (!r.width || !r.height || e.closest("svg svg, dialog, .tooltip")) continue;
+    for (let p = e.parentElement; p && p.tagName !== "BODY"; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      if (/auto|scroll|hidden|clip/.test(s.overflowX)) break;
+      if (s.display === "inline" || s.display === "contents") continue;
+      const over = r.right - p.getBoundingClientRect().right;
+      if (over > 2) { out.push(`${name(e)} sticks out of ${name(p)} by ${Math.round(over)}px`); break; }
+    }
+  }
+  return [...new Set(out)];
+}"""
+
+
+def check_layout(pg, urls, where):
+    """No page has content drawn over its neighbour or past the edge, on a phone, a tablet and a computer."""
+    bad = []
+    for url in urls:
+        pg.evaluate("async u => { location.hash = u; await acbGo(null); }", url)
+        for width in (390, 1024, 1280):
+            pg.set_viewport_size({"width": width, "height": 900})
+            bad += [f"{url} at {width}px: {m}" for m in pg.evaluate(LAYOUT)[:3]]
+    check(not bad, f"nothing overlaps or runs off the edge ({where}, {len(urls)} pages, 3 screen sizes) " + "; ".join(bad))
+
+
 def watch_errors(page, errors: list) -> None:
     page.on("console", lambda m: TRAIL.append(f"console {m.type}: {m.text[:300]}"))
     page.on("framenavigated", lambda fr: TRAIL.append(f"navigated: {fr.url}") if fr == page.main_frame else None)
@@ -164,6 +195,8 @@ def browser_edition(p) -> None:
         pg.wait_for_selector("form.filterbar .chip.on:text('Sales')", timeout=30_000)
         check("year=2025" in pg.url and not pg.is_visible("text=valid integer"), "event type chip keeps the other filters")
         step("filter form")
+        check_layout(pg, ["/", "/start", "/transactions", "/transactions?view=rows", "/import", "/documents", "/history",
+                          "/settings", "/vmware", "/opening", "/compare", "/years/2025", "/holdings/ACMX"], "demo")
         pg.click("text=Leave demo")
         pg.wait_for_selector("text=Welcome to ACB Tracker", timeout=60_000)
         step("leave demo: own data is separate and still empty")
@@ -207,6 +240,8 @@ def browser_edition(p) -> None:
         pg.evaluate("location.hash = '#health'")
         pg.wait_for_timeout(500)
         check(pg.locator("#health").count() == 1, "an old #health address opens the dashboard")
+        check_layout(pg, ["/", "/start", "/import", "/years/2025"], "imported files")
+        pg.evaluate("acbGo('/')")
         pg.set_viewport_size({"width": 1280, "height": 900})
 
         pg.evaluate("acbGo('/import')")

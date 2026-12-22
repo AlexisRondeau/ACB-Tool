@@ -319,7 +319,7 @@ dialog.pass-dialog { width: min(480px, 96vw); }
 .filecheck li.waiting .icon { color: var(--warn); }
 .filecheck li.missing .icon { color: var(--muted); }
 .import-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; }
-@media (max-width: 960px) { .import-grid { grid-template-columns: 1fr; } }
+@media (max-width: 960px) { .import-grid { grid-template-columns: minmax(0, 1fr); } }
 .nowrap { white-space: nowrap; }
 @media (max-width: 600px) { .qs-body { margin-left: 0; } }
 button.linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
@@ -344,3 +344,6 @@ details.more { margin-top: 10px; font-size: 13px; } details.more summary { curso
 details.more ul { margin: 6px 0 0; padding-left: 18px; } details.more li { margin: 3px 0; }
 .to-review { border: 2px solid var(--warn); margin-bottom: 16px; }
 .imported tr.group th { padding-top: 14px; color: var(--text); font-size: 13px; text-transform: none; letter-spacing: 0; }
+/* long file names wrap instead of running past the edge */
+.check > div { min-width: 0; }
+.check, .filecheck, main li, main p { overflow-wrap: anywhere; }

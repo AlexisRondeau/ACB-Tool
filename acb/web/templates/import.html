@@ -20,11 +20,6 @@
 </div>
 <div class="row" style="margin-top:8px"><label class="muted">Default symbol for PDFs without a ticker:
   <input id="defsym" placeholder="XYZ" size="8"></label></div>
-{% if coverage %}<div class="card" style="margin-top:12px"><b>Your data so far</b>
-  <table style="margin-top:6px"><tr><th>Account</th><th>From</th><th>To</th><th class="n">Transactions</th></tr>
-  {% for acc, c in coverage %}<tr><td>{{ acc }}</td><td class="nowrap">{{ c[0] }}</td><td class="nowrap">{{ c[1] }}</td><td class="n">{{ c[2] }}</td></tr>{% endfor %}
-  </table><div class="muted" style="font-size:12px; margin-top:4px">If one account starts much later than the other, export
-  its older history too.</div></div>{% endif %}
 </div>
 <div class="card" id="files-needed">
   <b>Which files do I need?</b>
@@ -36,6 +31,14 @@
 <h2>Prefer typing it in?</h2>
 <p><button class="primary" onclick="openTxn()">{{ icon("plus") }}Add a transaction manually</button>
   <span class="muted">with hints for each type (buy, sell, RSU vest, ESPP, dividend, DRIP, split, return of capital…)</span></p>
+
+{% if coverage %}<h2>Your data so far</h2>
+<div class="tablewrap"><table>
+  <tr><th>Account</th><th>From</th><th>To</th><th class="n">Transactions</th></tr>
+  {% for acc, c in coverage %}<tr><td>{{ acc }}</td><td class="nowrap">{{ c[0] }}</td><td class="nowrap">{{ c[1] }}</td><td class="n">{{ c[2] }}</td></tr>{% endfor %}
+</table></div>
+<p class="muted" style="font-size:12px; margin-top:4px">If one account starts much later than the others, export its older history too.</p>
+{% endif %}
 
 <h2 id="history">Imported files</h2>
 <div class="tablewrap"><table class="imported">
