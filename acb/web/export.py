@@ -109,17 +109,34 @@ TRANSACTION_COLUMNS = [
     "ACB per share (CAD)", "Gain/(loss) CAD", "Superficial loss denied CAD", "Broker", "Notes"]
 
 
+TAX_DAYS = 5                        # a broker can date the tax a few days from its dividend
+TAX_SHARE = Decimal("0.35")         # a dividend's tax is 15% with form W-8BEN and 30% without
+
+
 def _taxes_by_dividend(snap) -> dict[str, list]:
-    """{dividend's id: the tax withheld from it}: same security, day and currency, at the same broker if possible. With
-    several dividends that day, the tax goes with the largest."""
-    out = {}
-    for tax in snap.txns:
-        if tax.kind != Kind.WITHHOLDING:
-            continue
-        day = [d for d in snap.txns if d.kind == Kind.DIVIDEND and (d.symbol, d.date, d.currency) == (tax.symbol, tax.date, tax.currency)]
-        day = [d for d in day if d.account == tax.account] or day
+    """{dividend's id: the tax withheld from it}, for the export only: nothing is calculated from it.
+    Same day: same security, currency and broker; with several dividends, the tax goes with the largest. A few days apart:
+    only when there's no doubt, i.e. a single dividend fits, no other tax fits it, it has no tax yet, the amount is plausible
+    and both are in the same calendar year (the tax counts in the year of its own date). Otherwise the tax keeps its row."""
+    divs = [t for t in snap.txns if t.kind == Kind.DIVIDEND]
+    out, left = {}, []
+
+    def fits(tax, d) -> bool:
+        return (d.symbol, d.currency) == (tax.symbol, tax.currency) and (d.account == tax.account or not d.account or not tax.account)
+
+    for tax in (t for t in snap.txns if t.kind == Kind.WITHHOLDING):
+        day = [d for d in divs if d.date == tax.date and fits(tax, d)]
         if day:
-            out.setdefault(max(day, key=lambda d: d.amount).source, []).append(tax)
+            out.setdefault(max(day, key=lambda d: (d.account == tax.account, d.amount)).source, []).append(tax)
+        else:
+            left.append(tax)
+    near = {tax.source: [d for d in divs if d.source not in out and fits(tax, d) and d.date.year == tax.date.year
+                         and abs((d.date - tax.date).days) <= TAX_DAYS and 0 < tax.amount <= d.amount * TAX_SHARE] for tax in left}
+    for tax in left:
+        if len(near[tax.source]) == 1:
+            d = near[tax.source][0]
+            if sum(d in ds for ds in near.values()) == 1:
+                out[d.source] = [tax]
     return out
 
 
@@ -175,7 +192,8 @@ def transaction_rows(snap, fx, sources: set[str]) -> list[list]:
                     sum((w.amount for w in tax), ZERO) if tax else None, cents(tax_cad),
                     x.shares_after if x else None, cents(x.acb_after) if x else None,
                     x.acb_per_share.quantize(Decimal("0.0001")) if x and x.shares_after else None,
-                    cents(gain), cents(denied) or None, t.account, t.note])
+                    cents(gain), cents(denied) or None, t.account,
+                    t.note + "".join(f"{' | ' if t.note else ''}Foreign tax dated {w.date}" for w in tax if w.date != t.date)])
     return out
 
 

@@ -150,3 +150,51 @@ def test_shares_add_up_and_a_split_is_not_shares(app):
     st.add({"date": "2025-08-02", "kind": "SPLIT", "symbol": "ACME", "qty": "0.1", "currency": "USD"})
     r = [x for x in rows(c.get("/export/transactions.csv?symbol=ACME")) if "Split" in x["Type"]]
     assert [(x["Type"], x["Shares"]) for x in r] == [("Split 10-for-1", ""), ("Split 1-for-10", "")]
+
+
+def paid(st, day, kind, amount, **k):
+    st.add({"date": day, "kind": kind, "symbol": "ACME", "amount": amount, "currency": "USD", "account": "B", **k})
+
+
+def taxed(c):
+    return [(x["Date"], x["Type"], x[TAX]) for x in rows(c.get("/export/transactions.csv?view=rows&q=ACME")) if x["Type"] in ("Dividend", "Foreign tax withheld")
+            and x["Date"] != "2025-07-02"]
+
+
+def test_tax_a_few_days_after_joins_its_dividend_and_keeps_its_own_rate_and_date(tmp_path):
+    from datetime import date
+    fx = FixedFx({("USD", date(2025, 9, 30)): "1.30", ("USD", date(2025, 10, 1)): "1.40"})
+    st = Store(tmp_path / "d")
+    paid(st, "2025-09-30", "DIVIDEND", "60")
+    paid(st, "2025-10-01", "WITHHOLDING", "9")
+    snap = services.snapshot(st, fx)
+    out = [dict(zip(export.TRANSACTION_COLUMNS, r)) for r in export.transaction_rows(snap, fx, {t.source for t in snap.txns})]
+    assert len(out) == 1 and out[0][TAX] == 9 and out[0][TAX_CAD] == Decimal("12.60") and out[0]["Value CAD"] == 78
+    assert "Foreign tax dated 2025-10-01" in out[0]["Notes"]
+    assert services.income(snap, fx, 2025)[0].withheld_cad == Decimal("12.60")
+
+
+@pytest.mark.parametrize("why, entries", [
+    ("another year", [("2025-12-31", "DIVIDEND", "60"), ("2026-01-02", "WITHHOLDING", "9")]),
+    ("too far apart", [("2025-09-20", "DIVIDEND", "60"), ("2025-09-30", "WITHHOLDING", "9")]),
+    ("too much for this dividend", [("2025-09-30", "DIVIDEND", "10"), ("2025-10-01", "WITHHOLDING", "9")]),
+    ("a refund", [("2025-09-30", "DIVIDEND", "60"), ("2025-10-01", "WITHHOLDING", "-9")]),
+    ("two dividends fit", [("2025-09-29", "DIVIDEND", "60"), ("2025-09-30", "DIVIDEND", "60"), ("2025-10-01", "WITHHOLDING", "9")]),
+    ("two taxes fit", [("2025-09-30", "DIVIDEND", "60"), ("2025-10-01", "WITHHOLDING", "9"), ("2025-10-02", "WITHHOLDING", "9")]),
+    ("already taxed", [("2025-09-30", "DIVIDEND", "60"), ("2025-09-30", "WITHHOLDING", "9"), ("2025-10-01", "WITHHOLDING", "1")])])
+def test_a_doubtful_tax_keeps_its_own_row(app, why, entries):
+    c, st = app
+    for e in entries:
+        paid(st, *e)
+    assert taxed(c)[-1][1] == "Foreign tax withheld", why
+    snap = services.snapshot(st, FX)                             # each year's tax is the one on the year's page
+    for year in (2025, 2026):
+        mine = sum(r[14] or 0 for r in export.transaction_rows(snap, FX, {t.source for t in snap.txns}) if r[0].year == year)
+        assert mine == sum(t.amount for t in snap.txns if t.kind.value == "WITHHOLDING" and t.date.year == year), why
+
+
+def test_another_brokers_dividend_never_gets_the_tax(app):
+    c, st = app
+    paid(st, "2025-09-30", "DIVIDEND", "60", account="C")
+    paid(st, "2025-09-30", "WITHHOLDING", "9")
+    assert taxed(c)[-1][1] == "Foreign tax withheld"

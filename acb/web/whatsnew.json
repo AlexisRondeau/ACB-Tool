@@ -2,7 +2,7 @@
   {
     "date": "2026-12-22",
     "items": [
-      "Export your transactions to Excel or CSV from the Transactions page: all of them, or only those your filters show. Each row has its amounts in Canadian dollars, the share price in US dollars, the running ACB and the gain of each sale. The foreign tax on a dividend is on the dividend's row.",
+      "Export your transactions to Excel or CSV from the Transactions page: all of them, or only those your filters show. Each row has its amounts in Canadian dollars, the share price in US dollars, the running ACB and the gain of each sale. The foreign tax on a dividend is on the dividend's row, even when your broker dated it a few days apart.",
       "The estimated tax rate and the tax forms now follow your province. Pick it in Settings, or type your own rate.",
       "Mark a tax year as filed: its card turns green, and the app tells you if the numbers change later. You can also mark a single message as reviewed. It comes back if what it's about changes. The year statuses are now Not started, In progress, Filed and Amended.",
       "The app now points out transactions that look odd: a price that doesn't fit, a wrong currency or exchange rate, a vest without shares withheld for tax, or a missing vest or ESPP purchase. You see it before you add a file, and in the Data health check, where you can fix it or say it's correct.",
