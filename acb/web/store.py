@@ -30,7 +30,7 @@ from .. import dedupe
 from ..importers import PARSERS, acbca, schwab
 from ..importers import etrade, fidelity, pdf_text, questrade, td
 from ..models import Kind, Txn
-from . import quickstart
+from . import quickstart, report
 
 DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "hide_merger_refund": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": provinces.AUTO,
                     "province": "QC", "inclusion_rate": "0.5",
@@ -409,7 +409,7 @@ class Store:
         replaces: dict[str, str] = {}     # vest added -> Schwab's copy of it in the journal, removed on accept
         copy_dates: dict[str, str] = {}   # vest added -> the date on Schwab's copy (noted on the vest on accept)
         name = _safe_name(filename)
-        unreadable = ""
+        unreadable = error = ""
         numbered = False
         try:
             if ext == ".csv":
@@ -514,7 +514,7 @@ class Store:
                 fmt = "other"
 
         except Exception as e:                 # damaged file, or one that only looks like a known format
-            unreadable = "damaged"
+            unreadable, error = "damaged", report.where(e)
             txns, m, warnings = [], _Match(), []
             self.log("import.unreadable", filename=filename, format=fmt or ext, error=f"{type(e).__name__}: {e}")
         if fmt == "pdf-text" and not text.strip() and not unreadable:
@@ -568,6 +568,8 @@ class Store:
                                   "transactions, from other files. See Details in the list of imported files."}
         else:
             outcome = upload_outcome(fmt, ext, bool(rows or m.updates or m.proof), unreadable, warnings)
+        if outcome["kind"] in ("unrecognised", "empty") or unreadable == "damaged":       # for "Report this problem"
+            outcome["report"] = report.of_file(ext, fmt, FORMAT_LABELS, error)
         status = {"rows": "staged", "completed": "accepted"}.get(outcome["kind"], "stored")
         rec = {"id": uuid.uuid4().hex[:10], "filename": _safe_name(filename), "doc": doc_hash, "format": fmt,
                "created": _now(), "status": status,

@@ -270,7 +270,6 @@ async function render(url, { scroll = true } = {}) {
   window.acbInit();
   if (newerVersion) showUpdateBanner();
   if (scroll && !scrollToSection(section)) window.scrollTo(0, 0);
-  if (r.status >= 500) toast("Something went wrong on this page.", true);
 }
 
 // ---------- a newer version published while this tab is open ----------
@@ -344,7 +343,7 @@ async function openFile(url, win) {
     setTimeout(() => URL.revokeObjectURL(href), 120000);
   } catch (e) {
     if (win) win.close();
-    toast(String(e.message || e), true);
+    toast(String(e.message || e), true, e.message === "Error 500" ? reportControl("App error while making a file") : null);
   }
 }
 

@@ -6,6 +6,7 @@ in acb/_build.json inside the package; a source checkout reads git directly.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -60,6 +61,15 @@ def news() -> dict[str, list[dict]]:
     major = [(kind, i) for r in whats_new() for kind in ("fixes", "items") for i in r.get(kind, [])
              if isinstance(i, dict)][:NEWS_MAX]
     return {kind: [i for k, i in major if k == kind] for kind in ("fixes", "items")}
+
+
+def report_entry() -> str:
+    """The form's field for the technical details of "Report this problem" ("" = they're shown, to be copied)."""
+    try:
+        entry = json.loads((HERE / "web" / "feedback.json").read_text()).get("details_entry") or ""
+    except (OSError, ValueError):
+        return ""
+    return entry.strip() if re.fullmatch(r"entry\.\d+", entry.strip()) else ""
 
 
 def feedback_url(app_version: str = "") -> str:

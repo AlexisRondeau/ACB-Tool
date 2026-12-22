@@ -173,6 +173,7 @@ td input { width: 100%; min-width: 70px; padding: 3px 5px; }
 details.source-pane { position: static; max-height: none; } details.source-pane summary { cursor: pointer; }
 details.source-pane[open] summary { margin-bottom: 8px; } details.source-pane pre { max-height: 50vh; overflow: auto; }
 #toast { position: fixed; bottom: 18px; right: 18px; background: var(--text); color: var(--surface); padding: 10px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 420px; }
+#toast.act { pointer-events: auto; } #toast.act .btn, #toast.act button { display: block; margin-top: 8px; width: fit-content; }
 #toast.show { opacity: .95; } #toast.err { background: var(--error); color: #fff; }
 /* charts */
 .chart { position: relative; }

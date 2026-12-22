@@ -51,6 +51,7 @@
 <footer class="muted">{% if BROWSER %}Runs in your browser · your data never leaves this device · keep a backup (Settings){% else %}Runs locally · data stays in your <code>data/</code> folder{% endif %} · not tax advice: review with your accountant<br><span class="version">Version {{ APP.version }}{% if APP.updated %} · updated <time class="local-time" datetime="{{ APP.updated }}">{{ APP.updated[:16].replace("T", " ") }} UTC</time>{% endif %} · <a href="/settings#about">What's new</a></span><br><a class="support" href="https://buymeacoffee.com/alexisrondeau" target="_blank" rel="noopener noreferrer">{{ icon("coffee", 14) }} Find this useful? Buy me a coffee</a></footer>
 </div>
 </div>
+{% if FEEDBACK_URL %}<div id="report-cfg" hidden data-form="{{ FEEDBACK_URL }}" data-entry="{{ REPORT_ENTRY }}" data-version="{{ APP.version }}" data-edition="{{ 'browser' if BROWSER else 'local' }}"></div>{% endif %}
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/static/app.js?v={{ STATIC_VERSION }}"></script>
 {% block scripts %}{% endblock %}

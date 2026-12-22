@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Something went wrong · ACB Tracker{% endblock %}
+{% block content %}
+<h1>Something went wrong</h1>
+<p class="sub">This page can't be shown because of an error in the app. Opening it didn't change your data.
+  Reload the page; if it happens again, please report it.</p>
+<div class="row" style="gap:8px"><a class="btn primary" href="/">Back to dashboard</a>
+  <span data-report="App error" data-error="{{ error }}" data-page="{{ at }}"></span></div>
+{% endblock %}

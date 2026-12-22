@@ -34,7 +34,7 @@ from ..models import ZERO, Kind, Txn
 from . import events as events_mod
 from .. import version
 from .. import provinces
-from . import changelog, copies, export, icons, quickstart, security, services
+from . import changelog, copies, export, icons, quickstart, report, security, services
 from .store import IMAGE_EXT, OPERATION, YEAR_STATUSES, Store
 
 HERE = Path(__file__).parent
@@ -179,6 +179,19 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     store = Store(data_dir)
     fx = fx or BankOfCanadaFx(Path(data_dir) / "fx_cache.json")
     app = FastAPI(title="ACB Tracker", docs_url=None, redoc_url=None)
+
+    def went_wrong(request: Request, error: str):
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"error": "Something went wrong, so this may not be finished. Reload the page and check "
+                                          "before you try again.", "report": error}, status_code=500)
+        at = report.page_of(request.url.path)
+        try:                                  # without what needs the transactions: they may be the cause
+            resp = page(request, "error.html", error=error, at=at, pending=0, qs_left=0, issues=None)
+        except Exception:
+            return HTMLResponse("<h1>Something went wrong</h1><p>Your data hasn't changed. Reload the page.</p>", status_code=500)
+        resp.status_code = 500
+        return resp
+    app.add_middleware(report.ShowErrors, respond=went_wrong)
     app.add_middleware(DropBlankQuery)
 
     if not browser:                       # network protections (the browser edition has no network surface)
@@ -193,7 +206,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     tpl.env.globals.update(icon=icons.icon, sparkline=icons.sparkline, EVENT_ICONS=icons.EVENT_ICONS, KINDS=KINDS, YEAR_STATUSES=YEAR_STATUSES, BROWSER=browser, STATIC_VERSION=static_version,
                            missing_actions=services.missing_actions,
                            APP=version.info(), WHATS_NEW=version.whats_new(), NEWS=version.news(),
-                           FEEDBACK_URL=version.feedback_url(version.info().get("version", "")))
+                           FEEDBACK_URL=version.feedback_url(version.info().get("version", "")),
+                           REPORT_ENTRY=version.report_entry())
 
     def rate_from(settings: dict) -> str:
         """Where the rate of the tax estimates comes from: the province's name, or the person's own rate."""

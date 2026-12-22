@@ -313,6 +313,15 @@ def browser_edition(p) -> None:
               and pg.locator("#accept-btn").count() == 0,
               "a file that can't be imported: the upload box says why, no empty review")
         pg.screenshot(path=str(OUT / "browser-2c-upload-message.png"))
+        rep = pg.locator(".upload-results >> text=Report this problem")
+        if rep.get_attribute("href"):                         # the form has a field for the details
+            details = rep.get_attribute("title")
+        else:
+            rep.click()
+            details = pg.input_value("#report-dialog textarea")
+            pg.click("#report-dialog >> text=Cancel")
+        check("File type: TXT" in details and "(browser edition)" in details and "notes" not in details,
+              "Report this problem: technical details only, no file name")
         pg.click(".upload-results >> text=Remove it")
         pg.wait_for_selector(".upload-results", state="detached", timeout=30_000)
         check(pg.url.endswith("#/import") and "notes.txt" not in pg.inner_text("body"),

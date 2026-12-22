@@ -12,16 +12,74 @@ function go(url) { if (inBrowserEdition()) window.acbGo(url); else location.href
 function reloadPage() { if (inBrowserEdition()) return window.acbGo(null); location.reload(); }
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-function toast(msg, err = false) {
-  const t = $("#toast"); t.textContent = msg; t.className = "show" + (err ? " err" : "");
-  clearTimeout(t._h); t._h = setTimeout(() => (t.className = ""), err ? 6000 : 2500);
+function toast(msg, err = false, report = null) {       // report: a control from reportControl
+  const t = $("#toast"); t.textContent = msg; t.className = "show" + (err ? " err" : "") + (report ? " act" : "");
+  if (report) t.append(report);
+  clearTimeout(t._h); t._h = setTimeout(() => (t.className = ""), report ? 20000 : err ? 6000 : 2500);
 }
+
+/* ---------------- "Report this problem" ---------------- */
+/* Opens the feedback form with a few technical facts filled in (or shows them to copy, when the form has no field set up
+   for them). Never a file name, an amount, an error message or anything read from a file: see report.py. The person sees
+   the text and submits the form; the app sends nothing itself. */
+function browserName() {
+  const ua = navigator.userAgent, m = /(Edg|OPR|Firefox|Chrome|CriOS|FxiOS)\/(\d+)/.exec(ua) || /(Version)\/(\d+).*Safari/.exec(ua);
+  const name = { Edg: "Edge", OPR: "Opera", CriOS: "Chrome", FxiOS: "Firefox", Version: "Safari" };
+  const edge = /(Edg|OPR)\/(\d+)/.exec(ua) || m;           // these also say Chrome
+  const os = /Windows|Android|iPhone|iPad|Mac OS|Linux|CrOS/.exec(ua);
+  return (edge ? `${name[edge[1]] || edge[1]} ${edge[2]}` : "other") + (os ? `, ${os[0]}` : "");
+}
+const pageName = () => { const p = "/" + acbPath().split("/")[1]; return /^\/[a-z-]*$/.test(p) ? p : "/"; };
+function reportText(problem, { file, format, error, page } = {}) {
+  const c = $("#report-cfg").dataset;
+  return [`Problem: ${problem}`, file && `File type: ${file}`, format && `Broker file: ${format}`, error && `Error: ${error}`,
+    `Page: ${page || pageName()}`, `Version: ${c.version} (${c.edition} edition)`, `Browser: ${browserName()}`].filter(Boolean).join("\n");
+}
+function reportControl(problem, facts, cls = "small") {
+  const cfg = $("#report-cfg"); if (!cfg) return null;
+  const { form, entry } = cfg.dataset, text = reportText(problem, facts), el = document.createElement(entry ? "a" : "button");
+  el.className = `btn ${cls}`; el.textContent = "Report this problem";
+  if (entry) {
+    el.href = form + (form.includes("usp=pp_url") ? "" : (form.includes("?") ? "&" : "?") + "usp=pp_url") + `&${entry}=${encodeURIComponent(text)}`;
+    el.target = "_blank"; el.rel = "noopener noreferrer";
+    el.title = "Opens the feedback form with these details filled in. You can read and change them before you send it:\n\n" + text;
+  } else { el.type = "button"; el.addEventListener("click", () => reportDialog(form, text)); }
+  return el;
+}
+function reportDialog(form, text) {
+  $("#report-dialog")?.remove();
+  const d = document.createElement("dialog"); d.id = "report-dialog"; d.className = "pass-dialog";
+  d.innerHTML = '<div class="head"><b>Report this problem</b></div><div class="body"><p>Paste these details in the feedback form and ' +
+    'say what you were doing. They have no names, amounts or file contents. Nothing is sent until you submit the form.</p>' +
+    '<textarea rows="8" style="width:100%" aria-label="Details to paste in the form"></textarea></div>' +
+    '<div class="foot"><button type="button">Cancel</button><a class="btn primary" target="_blank" rel="noopener noreferrer">Copy and open the form</a></div>';
+  const box = $("textarea", d), open = $("a", d); box.value = text; open.href = form;
+  $("button", d).addEventListener("click", () => d.close());
+  open.addEventListener("click", () => {
+    box.select();
+    if (navigator.clipboard) navigator.clipboard.writeText(box.value).catch(() => document.execCommand("copy")); else document.execCommand("copy");
+    toast("Details copied: paste them in the form"); setTimeout(() => d.close(), 0);
+  });
+  d.addEventListener("close", () => d.remove());
+  document.body.append(d); d.showModal();
+}
+// A mistake in the page's own script: a button that silently does nothing. Answers from the server already have their message.
+const WENT_WRONG = "Something went wrong, so this may not be finished. Reload the page and check before you try again.";
+function scriptError(e) {
+  if (!["TypeError", "ReferenceError", "RangeError", "PythonError"].includes(e?.name) || /fetch|network|load failed/i.test(e.message)) return;
+  const at = /(app|bridge)\.js[^:\s]*:(\d+)/.exec(e.stack || "");
+  if (at || e.name === "PythonError") toast(WENT_WRONG, true, reportControl("App error", { error: e.name + (at ? ` in ${at[1]}.js:${at[2]}` : "") }));
+}
+window.addEventListener("error", (ev) => scriptError(ev.error));
+window.addEventListener("unhandledrejection", (ev) => scriptError(ev.reason));
+function initReport() { for (const s of $$("[data-report]")) { const c = reportControl(s.dataset.report, s.dataset, ""); if (c) s.replaceWith(c); } }
+
 async function api(method, url, body) {
   // X-ACB marks requests as coming from this page (the server refuses changes without it: anti-CSRF)
   const r = await fetch(url, { method, headers: { "x-acb": "1", ...(body ? { "content-type": "application/json" } : {}) },
                                body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { toast(j.error || `Error ${r.status}`, true); throw new Error(j.error || r.status); }
+  if (!r.ok) { toast(j.error || `Error ${r.status}`, true, j.report ? reportControl("App error", { error: j.report }) : null); throw new Error(j.error || r.status); }
   return j;
 }
 const fmtMoney = v => Number(v).toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -103,6 +161,8 @@ function uploadResults(problems, waiting, newer = null) {
       h.textContent = "A newer version of the app is available and may read this file: reload (button at the top) and drop it again.";
       $(".up-msg", it).after(h);
     }
+    const rep = j.report && reportControl(j.title, j.report);
+    if (rep) $(".up-actions", it).prepend(rep);
     $("[data-act=hand]", it).textContent = "Add transactions by hand";
     $("[data-act=hand]", it).addEventListener("click", () => go(j.url + "?from=" + from));
     $("[data-act=remove]", it).addEventListener("click", async () => {
@@ -135,7 +195,7 @@ async function uploadFiles(files, symbol = "") {
         const r = await fetch("/api/upload", { method: "POST", body: f,
           headers: { "x-acb": "1", "x-filename": encodeURIComponent(f.name), "x-symbol": symbol } });
         const j = await r.json().catch(() => ({}));
-        if (!r.ok) { failed++; toast(`${f.name}: ${j.error || r.status}`, true); continue; }
+        if (!r.ok) { failed++; toast(`${f.name}: ${j.error || r.status}`, true, j.report ? reportControl("App error while uploading a file", { error: j.report }) : null); continue; }
         last = j; done.push(j);
       } catch (e) { failed++; toast(`${f.name}: ${e.message || e}`, true); }
     }
@@ -706,7 +766,7 @@ function initQuickstart() {
 }
 
 window.acbInit = () => {
-  initDropzone(); initQuickstart();
+  initReport(); initDropzone(); initQuickstart();
   try { initReview(); } catch (e) {              // never an empty table: say it, and don't let anything be added
     console.error(e); $("#accept-btn")?.remove();
     const p = document.createElement("div"); p.className = "hint-box backup-warn"; p.id = "review-broken"; p.setAttribute("role", "alert");
