@@ -20,6 +20,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from ..models import Kind, Txn
+from . import splits
 
 HEADER = ("Transaction Date", "Action", "Symbol", "Description", "Quantity", "Price", "Commission", "Net Amount",
           "Currency", "Activity Type", "Account Type")
@@ -141,12 +142,17 @@ def parse_xlsx(path: Path) -> tuple[list[Txn], list[str]]:
                     grossed += 1
             else:
                 txns.append(Txn(kind=Kind.DIVIDEND, symbol=sym, amount=net, note=f"Questrade: {desc[:80]}", **common))
+        elif _dec(r["Quantity"]) and "split" in f"{action} {activity} {desc}".lower() and splits.is_known_split(
+                str(r["Symbol"] or "").strip() if str(r["Symbol"] or "").strip() in splits.KNOWN else
+                next((s for n, s in names.items() if n and desc.upper().startswith(n)), ""), d):
+            continue                         # the rows before a known split are restated below, so it adds nothing
         elif _dec(r["Quantity"]):            # shares moved by something not read here (transfer, DRIP, split…)
             unknown.append(f"{d}: {action or activity} {r['Symbol'] or ''} {r['Quantity']}")
         else:
             label = activity or action or "other"
             skipped[label] = skipped.get(label, 0) + 1
 
+    warnings += splits.notes_for(*splits.restate_all(txns))
     if grossed:
         warnings.append(f"{grossed} US dividend(s): Questrade shows them after the 15% US tax, so the app rebuilt "
                         "the gross and the tax withheld (net ÷ 0.85). Compare with your Questrade T5 and edit if "

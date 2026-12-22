@@ -155,7 +155,7 @@ def test_release_confirmation_fills_the_value_of_a_benefit_history_release(tmp_p
     bh, _ = etrade.parse_xlsx(_benefit(tmp_path))
     vest = [t for t in bh if t.kind == Kind.VEST][0]
     assert vest.source == found[0].source                               # same release, same id: no duplicate
-    assert etrade.fill_release_values(found, bh) == [(vest, D("150.250000"))]
+    assert etrade.fill_release_values(found, bh) == [(vest, found[0])]
 
 
 def test_yearly_recap_without_tax_says_where_it_is():

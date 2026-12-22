@@ -30,6 +30,7 @@ from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal
 
+from ..dedupe import different_grant
 from ..models import Kind, Txn
 from . import splits
 
@@ -392,15 +393,29 @@ def _distributed(t: Txn) -> Decimal:
 def already_vested(found: list[Txn], existing: list[Txn], days: int = 3) -> list[Txn]:
     """Vests of `found` already in the app from another source (typed by hand, another export): same security,
     a date within a few days (distribution vs trade date) and the same shares, net or before withholding."""
-    out = []
-    for t in found:
+    # One to one: two awards of the same size vesting the same day are two vests.
+    out, used = [], set()
+    ids = {t.source for t in found}
+    for t in sorted(found, key=lambda t: t.lot not in {x.lot for x in existing if x.lot}):    # same award first
         distributed = _distributed(t)
-        for x in existing:
-            if (x.kind == Kind.VEST and x.symbol == t.symbol and x.source != t.source
-                    and abs((x.date - t.date).days) <= days and x.qty in (t.qty, distributed)):
-                out.append(t)
-                break
+        x = next((x for x in sorted(existing, key=lambda x: x.lot != t.lot) if id(x) not in used and x.kind == Kind.VEST and x.symbol == t.symbol
+                  and x.source not in ids and abs((x.date - t.date).days) <= days
+                  and x.qty in (t.qty, distributed) and not different_grant(x, t)), None)
+        if x is not None:
+            used.add(id(x))
+            out.append(t)
     return out
+
+
+REBUILT = "ESPP purchase rebuilt from Fidelity sale lots"
+
+
+def rebuilt_twice(txns: list[Txn]) -> list[tuple[Txn, Txn]]:
+    """ESPP purchases rebuilt from the sales of a summary although a year-end report or purchase confirmation already
+    has the whole purchase: (rebuilt row to remove, complete row)."""
+    whole = {(t.symbol, t.date): t for t in txns if t.kind == Kind.ESPP and _completed(t)}
+    return [(t, whole[(t.symbol, t.date)]) for t in txns if t.kind == Kind.ESPP and (t.symbol, t.date) in whole
+            and (t.note or "").startswith(REBUILT) and not _completed(t)]
 
 
 def _d(s: str) -> date:
@@ -446,7 +461,7 @@ def parse_text(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
     for (sym, d), (qty, paid) in sorted(espp.items(), key=lambda kv: kv[0][1]):
         txns.append(Txn(date=d, kind=Kind.ESPP, symbol=sym, qty=qty, price=paid / qty, amount=paid, currency="USD",
                         account=account, source=src_id("espp", sym, d, qty, paid),
-                        note=f"ESPP purchase rebuilt from Fidelity sale lots: paid US${paid / qty:,.2f}/sh; "
+                        note=f"{REBUILT}: paid US${paid / qty:,.2f}/sh; "
                              f"{ESPP_FMV_NOTE}"))
     warnings = []
     if txns:

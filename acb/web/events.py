@@ -96,7 +96,7 @@ def events(snap) -> list[Event]:
         if t.kind == Kind.VEST:
             vest_days[(t.symbol, t.date)].append(t)
     for (sym, d), vests in sorted(vest_days.items(), key=lambda kv: kv[0][1]):
-        sells = [s for v in vests for s in by_lot.get(v.lot, [])] if any(v.lot for v in vests) else []
+        sells = [s for lot in dict.fromkeys(v.lot for v in vests) for s in by_lot.get(lot, [])]
         deposits = vest_deps.get((sym, d), [])
         vested = sum((v.qty for v in vests), ZERO)
         withheld = sum((Decimal(m.group(1)) for v in vests for m in [re.search(r"(\d+(?:\.\d+)?) (?:sh )?withheld", v.note)] if m),
@@ -443,7 +443,7 @@ def reconcile(snap, files: list[Path], symbol: str) -> Reconciliation:
 
     def qtys(t: Txn) -> list[Decimal]:
         if t.kind == Kind.VEST and t.lot and stc.get(t.lot):
-            return [t.qty, t.qty - stc[t.lot]]
+            return [t.qty, t.qty - (t.sell_to_cover_qty or stc[t.lot])]    # (awards sold together share a lot)
         return [t.qty]
 
     def kind_of(r: dict) -> str:
@@ -609,7 +609,7 @@ def _explain(p: Pair, ledger: dict, stc: dict, qtys) -> None:
         p.reasons.append(f"{len(p.theirs)} AdjustedCostBase.ca row{'s' if len(p.theirs) != 1 else ''} for "
                          f"{len(p.ours)} app row{'s' if len(p.ours) != 1 else ''} (e.g. grants recorded together).")
     if abs(p.our_qty - p.their_qty) > SAME and any(t.kind == Kind.VEST for t in p.ours):
-        sold = sum((stc.get(t.lot, ZERO) for t in p.ours if t.kind == Kind.VEST), ZERO)
+        sold = sum((stc.get(lot, ZERO) for lot in {t.lot for t in p.ours if t.kind == Kind.VEST}), ZERO)
         p.reasons.append(f"The app records the full vest ({p.our_qty.normalize():f} shares) and the "
                          f"{sold.normalize():f} sold to cover as a sale; AdjustedCostBase.ca records the "
                          f"{p.their_qty.normalize():f} kept. Normal.")

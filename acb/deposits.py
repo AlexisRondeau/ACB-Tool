@@ -72,6 +72,9 @@ def unmatched_vests(txns: list[Txn]) -> list[tuple[str, date, Decimal, Decimal]]
     out = []
     for (sym, d), (net, gross) in sorted(days.items(), key=lambda kv: kv[0][1]):
         dep = sum((x.qty for x in vests.get((sym, d), [])), Decimal(0))
+        if not dep and any(t.kind == Kind.SELL and t.symbol == sym and t.date >= d and t.source.startswith(EAC_PREFIX)
+                           for t in txns):
+            continue                               # sold directly from Equity Awards, so never deposited
         if net > 0 and dep not in (net, gross):    # sell-to-cover: all shares are deposited, the tax part sold there
             out.append((sym, d, net, dep))
     return out

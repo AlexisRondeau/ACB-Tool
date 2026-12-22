@@ -54,6 +54,8 @@ If a sale produces a loss and the same security was acquired in the 61-day windo
 ```
 denied = loss × min(qty sold, qty acquired in window, qty held at window end) / qty sold
 ```
+The sales of one day made at a loss count as one sale, so the result doesn't depend on how the broker filled the order.
+Loss sales on different days are each compared with all the shares acquired in their own window. [verify]
 Denied loss is added to the ACB of the remaining pool. RSU vests, ESPP purchases and DRIPs
 count as acquisitions. Each adjustment is explained in the report.
 
@@ -118,4 +120,7 @@ All imports land in a **review queue**; nothing is committed until the user conf
   (denied and added to the ACB of the shares kept). [verify]
 - s.47(3) applies to RSUs/ESPP shares acquired under an employee plan and sold within 30 days; the
   designation is made in the return for the year of the sale. [verify for each plan]
+- VMware/Broadcom merger (Nov 22, 2023): calculated as fully taxable; a rollover (s.85.1(5)) on the shares exchanged only
+  for shares may be possible. [verify]
+- Form T1135: the app shows the highest total cost of its foreign shares each year; other foreign property counts too.
 - How the plan reports the vest FMV (closing price on vest date?) and that it matches the T4/RL-1 benefit.

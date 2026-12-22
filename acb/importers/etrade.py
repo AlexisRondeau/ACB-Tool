@@ -64,6 +64,19 @@ def _n(v) -> Decimal:
         return Decimal(0)
 
 
+# Between the merger and the July 2024 split a Broadcom share cost US$900 to 1,900, so US$90 to 190 on today's basis:
+# a row priced below this was downloaded after the split and already restated by E*TRADE.
+_AVGO_RESTATED_BELOW = Decimal(400)
+
+
+def _today_basis(t: Txn) -> bool:
+    """Put a row dated before a split on today's shares. False if there was nothing to change."""
+    if splits.factor(t.symbol, t.date) == 1 or (t.symbol == "AVGO" and 0 < t.price < _AVGO_RESTATED_BELOW):
+        return False
+    splits.restate(t)
+    return True
+
+
 def _symbol(sym: str, d: date) -> str:
     sym = (sym or "").strip().upper()
     return "VMW" if sym in ("AVGO", "VMW") and d < MERGER_CLOSE else sym
@@ -134,9 +147,7 @@ def parse_gains_losses(path: Path) -> tuple[list[Txn], list[str]]:
                      + (" (VMware shares; E*TRADE now shows them as AVGO)" if sym == "VMW" else ""))
         if sym == "AVGO" and MERGER_CLOSE <= d <= MERGER_CLOSE + timedelta(days=10) and qty < 1:
             t.note += " " + CASH_IN_LIEU
-        if splits.factor(t.symbol, t.date) != 1:
-            splits.restate(t)
-            adjusted += 1
+        adjusted += _today_basis(t)
         txns.append(t)
     warnings = [f"{path.name}: {len(txns)} sale(s) read (lots of the same day added together)."]
     if any(t.symbol == "VMW" for t in txns):
@@ -225,9 +236,13 @@ def parse_benefit_history(path: Path) -> tuple[list[Txn], list[str]]:
                                     f"market value US${value.normalize():f}/sh {GAIN_FMV_NOTE} (taxable gain / shares "
                                     "vested; a release confirmation gives the exact value)" if value else
                                     f"{RELEASE_FMV_NOTE} (on the release confirmation)")))
-    for t in txns:
-        if splits.factor(t.symbol, t.date) != 1:
-            splits.restate(t)
+    adjusted = [t for t in txns if _today_basis(t)]
+    if adjusted:
+        blank = sum(not t.price for t in adjusted)
+        warnings.append(f"{len(adjusted)} Broadcom row(s) before the 2024 10-for-1 split were converted to today's shares "
+                        "(e.g. 6 shares at US$1,300 become 60 at US$130)."
+                        + (f" {blank} of them have no price to confirm which shares the file uses: compare them with your "
+                           "release confirmations." if blank else ""))
     if txns:
         warnings.append(f"{path.name}: {sum(t.kind == Kind.ESPP for t in txns)} ESPP purchase(s) and {releases} RSU "
                         "release(s) read. Sales come from the Gains & Losses files, not from this one.")
@@ -308,8 +323,10 @@ def parse_merger_statement(text: str, filename: str = "") -> tuple[list[Txn], li
         "2024 split), the figure in Broadcom's Form 8937 per published summaries: check it, and edit the Price if your "
         "accountant uses another value.",
         "The fraction of a Broadcom share paid in cash shows up as a small sale in your 2023 Gains & Losses file.",
-        "In Canada this is treated as a taxable exchange (no rollover because cash was received): confirm with your "
-        "accountant. Your VMware ACB comes from your VMware history (Benefit History + Gains & Losses, or an "
+        "The app treats the whole exchange as taxable in Canada. A tax deferral (rollover, subsection 85.1(5) of the "
+        "Income Tax Act) might be possible for the VMware shares exchanged only for Broadcom shares: ask a tax "
+        "professional before filing. With a deferral, that part's gain is reported when the Broadcom shares are sold, "
+        "and they keep the cost of the VMware shares. Your VMware ACB comes from your VMware history (Benefit History + Gains & Losses, or an "
         "opening balance).",
     ]
     return rows, warnings
@@ -359,8 +376,7 @@ def _parse_ms(flat: str, plan: bool) -> list[Txn]:
                 source=CONF_PREFIX + _src("conf", sym, d, kind.value, qty, price, fees)[len("etrade:"):],
                 note=f"E*TRADE trade confirmation: {kind.value.lower()} {qty.normalize():f} @ US${price.normalize():f}, "
                      f"settled {settle}" + "".join(f", {n.lower()} US${v:,.2f}" for n, v in charges))
-        if splits.factor(t.symbol, t.date) != 1:
-            splits.restate(t)
+        _today_basis(t)
         txns.append(t)
     return txns
 
@@ -387,8 +403,7 @@ def parse_trade_confirmation(text: str, filename: str = "") -> tuple[list[Txn], 
                                                                                fees)[len("etrade:"):],
                 note=f"E*TRADE trade confirmation: {kind.value.lower()} {qty.normalize():f} @ US${price.normalize():f}, "
                      f"settled {settle}" + "".join(f", {n.lower()} US${v:,.2f}" for n, v in charges))
-        if splits.factor(t.symbol, t.date) != 1:
-            splits.restate(t)
+        _today_basis(t)
         txns.append(t)
     if not found:
         txns = _parse_ms(flat, True)               # the E*TRADE files the app reads are the stock plan account's
@@ -457,17 +472,17 @@ def parse_release(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
                 note=f"E*TRADE RSU release, grant {grant}: {released.normalize():f} released, "
                      f"{issued.normalize():f} received after tax, market value US${fmv.normalize():f}/sh "
                      "(release confirmation)")
-        if splits.factor(t.symbol, t.date) != 1:
-            splits.restate(t)
+        _today_basis(t)
         txns.append(t)
     warnings = [f"{filename}: {len(txns)} release(s) read." if txns else
                 f"{filename}: no release found in this confirmation."]
     return txns, warnings
 
 
-def fill_release_values(found: list[Txn], existing: list[Txn], exact: bool = True) -> list[tuple[Txn, Decimal]]:
-    """Releases already in the journal (from Benefit History) to give a value: (existing row, value to set). Those
-    without a value always; with exact=True (a release confirmation), also those valued from the taxable gain."""
+def fill_release_values(found: list[Txn], existing: list[Txn], exact: bool = True) -> list[tuple[Txn, Txn]]:
+    """Releases already in the journal (from Benefit History) to give a value: (existing row, the release holding the
+    value to set). Those without a value always; with exact=True (a release confirmation), also those valued from the
+    taxable gain. The release is on today's split basis: its shares are set with its price."""
     by_src = {t.source: t for t in existing if t.kind == Kind.VEST}
     out = []
     for f in found:
@@ -475,5 +490,5 @@ def fill_release_values(found: list[Txn], existing: list[Txn], exact: bool = Tru
         if x is None or not f.price:
             continue
         if not x.price or (exact and GAIN_FMV_NOTE in (x.note or "") and x.price != f.price):
-            out.append((x, f.price))
+            out.append((x, f))
     return out

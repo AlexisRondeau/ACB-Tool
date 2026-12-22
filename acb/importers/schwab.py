@@ -4,7 +4,8 @@ Two exports exist and both are needed:
 - Brokerage account ("Individual_XXX123_Transactions_*.csv"): sales, dividends, and "Stock Plan
   Activity" share deposits. The deposits have no price, so they are TRANSFERs (no ACB effect).
 - Equity Award Center ("EquityAwardsCenter_Transactions_*.csv"): RSU lapses with fair market
-  value, sell-to-cover / withheld share counts, ESPP purchases. These are the acquisitions.
+  value, sell-to-cover / withheld share counts, ESPP purchases. These are the acquisitions, plus any
+  sale made directly from that account.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ EAC_HEADER_START = ["Date", "Action", "Symbol", "Description", "Quantity", "Fees
 # Brokerage actions that only move cash and never affect ACB or income.
 CASH_ONLY = {"wire sent", "wire received", "journal", "moneylink transfer", "moneylink deposit",
              "funds received", "service fee"}
+EAC_SALES = {"sale", "sell", "quick sale", "forced quick sell"}      # sold directly from the Equity Awards account
 
 
 def money(s: str) -> Decimal:
@@ -132,21 +134,25 @@ def parse_brokerage(path: Path) -> tuple[list[Txn], list[str]]:
 def parse_eac(path: Path) -> tuple[list[Txn], list[str]]:
     ids = _Ids("schwab-eac")
     account = "Schwab Equity Awards"
-    txns, warnings = [], []
+    txns, warnings, sales = [], [], 0
     with path.open(newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
     i = 0
     while i < len(rows):
         r = rows[i]
-        detail = rows[i + 1] if i + 1 < len(rows) and not rows[i + 1]["Date"] else None
-        i += 2 if detail else 1
+        j = i + 1
+        while j < len(rows) and not rows[j]["Date"]:
+            j += 1
+        details = rows[i + 1:j]                    # one line, or one per lot sold
+        detail = details[0] if details else None
+        i = j
         if not r["Date"]:
             continue
         action = r["Action"].strip()
         a = action.lower()
         d, sym = parse_date(r["Date"]), r["Symbol"].strip().upper()
         qty, amount = money(r["Quantity"]), money(r["Amount"])
-        src = ids(*r.values(), *(detail.values() if detail else ()))
+        src = ids(*r.values(), *(v for x in details for v in x.values()))
         common = dict(date=d, symbol=sym, currency="USD", account=account, source=src)
 
         if a == "lapse" and detail:
@@ -177,6 +183,23 @@ def parse_eac(path: Path) -> tuple[list[Txn], list[str]]:
         elif a == "deposit" and r["Description"].strip().lower() == "div reinv" and detail:
             txns.append(Txn(kind=Kind.DRIP, qty=qty, price=money(detail["PurchasePrice"]),
                             note="Schwab EAC dividend reinvestment", **common))
+        elif a in EAC_SALES and qty:
+            fees = abs(money(r["FeesAndCommissions"]))
+            lots = [(money(x.get("Shares") or ""), money(x.get("SalePrice") or "")) for x in details]
+            prices = {p for _, p in lots if p}
+            if all(q and p for q, p in lots) and lots and sum(q for q, _ in lots) == abs(qty):
+                price = (sum(q * p for q, p in lots) / abs(qty)).quantize(Decimal("0.000001"))
+            elif len(prices) == 1:
+                price = prices.pop()
+            else:
+                price = ((abs(amount) + fees) / abs(qty)).quantize(Decimal("0.000001"))
+            txns.append(Txn(kind=Kind.SELL, qty=abs(qty), price=price, fees=fees,
+                            note=f"Schwab EAC {action}: sold directly from Equity Awards, proceeds US${abs(amount):,.2f}",
+                            **common))
+            sales += 1
+            if not price:
+                warnings.append(f"{path.name}: no price found for the sale of {abs(qty).normalize():f} {sym} on {d}: enter "
+                                "it in Price before adding the row.")
         elif a == "dividend reinvestment":
             continue  # cash debit paying for the DRIP shares (the Div Reinv deposit row)
         elif a == "dividend":
@@ -189,4 +212,7 @@ def parse_eac(path: Path) -> tuple[list[Txn], list[str]]:
         else:
             warnings.append(f"{path.name}: skipped unrecognized action '{action}' on {d} "
                             f"({sym} qty={qty} amount={amount}); send a sample so it can be supported.")
+    if sales:
+        warnings.append(f"{sales} sale(s) made directly from your Equity Awards account were read: compare the shares, "
+                        "price and fees with your Schwab confirmations.")
     return txns, warnings

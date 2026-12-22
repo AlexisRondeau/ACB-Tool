@@ -6,22 +6,31 @@
    source (same stock, within a few days, same shares received after tax) is that copy. The vest is kept from the
    broker where it happened; the copy is left out.
 
-2. A Fidelity summary sale and its trade confirmations. The custom transaction summary adds up the lots sold on a day;
-   a trade confirmation is one order. Confirmations of a day that add up to less than the summary's shares are part
-   of it: the summary row keeps only the remainder (shares and proceeds), so nothing is counted twice.
+2. A summary sale and its trade confirmations. Fidelity's custom transaction summary and E*TRADE's Gains & Losses add
+   up the lots sold on a day; a trade confirmation is one order. Confirmations of a day that add up to less than the
+   summary's shares are part of it: the summary row keeps only the remainder (shares and proceeds), so nothing is
+   counted twice.
+
+3. An AdjustedCostBase.ca export and the broker files it was typed from: the same purchases, vests and sales, often with
+   several vests of a day added together.
 """
 from __future__ import annotations
 
 import re
 from datetime import date
 from decimal import Decimal
+from itertools import combinations
 
-from .models import Kind, Txn
+from .models import ACQUISITIONS, Kind, Txn
 
 COPY_PREFIX = "schwab-eac:"
 DAYS = 5
-SALE_PREFIX = "fidelity:sale:"              # Fidelity trade confirmations (fidelity.SALE_PREFIX)
-SUMMARY_NOTE = "Fidelity sale:"             # Fidelity custom transaction summary sales
+# (note of a day's summary sale, id prefix of the trade confirmations of the same broker, name of the summary)
+SALES = (("Fidelity sale:", "fidelity:sale:", "Fidelity summary"),
+         ("E*TRADE sale:", "etrade:conf:", "E*TRADE Gains & Losses file"))
+ACBCA_PREFIX = "acbca:"
+_ID = re.compile(r"[0-9a-f]{12,}")            # the part of a source id that identifies the row
+NOT_A_COPY = "confirmed: not a copy of a broker row"
 REDUCED = "shares of this day are in trade confirmations"
 COPY_WHY = ("History copied by Schwab: when your plan moved to Schwab, it copied your earlier vests into its Equity "
             "Awards account. This vest happened at {broker} on {day} ({qty} shares received) and is already in your "
@@ -86,12 +95,28 @@ def copy_why(original: Txn) -> str:
                            qty=f"{received(original).normalize():f}")
 
 
+def different_grant(a: Txn, b: Txn) -> bool:
+    """Two vests of different awards from the same kind of file: never the same vest, even with the same shares and
+    date. (Two kinds of files may write an award's number differently, so there only the shares are compared.)"""
+    return (a.kind == b.kind == Kind.VEST and "@" in a.lot and "@" in b.lot
+            and _ID.split(a.source)[0] == _ID.split(b.source)[0] and a.lot.split("@")[0] != b.lot.split("@")[0])
+
+
 def is_summary_sale(t: Txn) -> bool:
-    return t.kind == Kind.SELL and t.note.startswith(SUMMARY_NOTE) and not t.source.startswith(SALE_PREFIX)
+    return t.kind == Kind.SELL and any(t.note.startswith(n) and not t.source.startswith(p) for n, p, _ in SALES)
 
 
 def is_confirmation(t: Txn) -> bool:
-    return t.kind == Kind.SELL and t.source.startswith(SALE_PREFIX)
+    return t.kind == Kind.SELL and t.source.startswith(tuple(p for _, p, _ in SALES))
+
+
+def summary_name(t: Txn) -> str:
+    return next((name for n, _, name in SALES if t.note.startswith(n)), "summary")
+
+
+def _sale_key(t: Txn) -> tuple:
+    """Stock, day and broker account of a summary sale or a trade confirmation (they pair up when equal)."""
+    return t.symbol, t.date, t.account
 
 
 def remainder(summary: Txn, confirmed: list[Txn]) -> dict | None:
@@ -103,7 +128,9 @@ def remainder(summary: Txn, confirmed: list[Txn]) -> dict | None:
         return None
     gross = summary.qty * summary.price - sum((c.qty * c.price for c in confirmed), Decimal(0))
     price = (gross / left).quantize(Decimal("0.000001"))
-    note = f"{summary.note} | {q.normalize():f} {REDUCED}, {left.normalize():f} left in this row"
+    before = LEFT.search(summary.note)               # already cut down for another confirmation: one total
+    q += Decimal(before.group(1)) if before else 0
+    note = f"{LEFT.sub('', summary.note)} | {q.normalize():f} {REDUCED}, {left.normalize():f} left in this row"
     return {"qty": str(left), "price": str(price), "note": note}
 
 
@@ -114,18 +141,16 @@ PROCEEDS = re.compile(r"proceeds US\$([\d,]+(?:\.\d+)?)")
 def lost_confirmations(txns: list[Txn]) -> list[tuple[Txn, Decimal, dict]]:
     """Summary sales cut down for trade confirmations that aren't in the journal (left out at import): their shares
     are counted nowhere. (summary sale, shares missing, changes that restore it from the summary's own proceeds)."""
-    confs: dict[tuple[str, date], list[Txn]] = {}
-    for t in txns:
-        if is_confirmation(t):
-            confs.setdefault((t.symbol, t.date), []).append(t)
+    confs = _confirmations(txns)
     out = []
     for t in txns:
-        m = LEFT.search(t.note) if is_summary_sale(t) else None
-        p = PROCEEDS.search(t.note) if m else None
+        cuts = list(LEFT.finditer(t.note)) if is_summary_sale(t) else []
+        p = PROCEEDS.search(t.note) if cuts else None
         if not p:
             continue
-        cut, left = Decimal(m.group(1)), Decimal(m.group(2))
-        have = confs.get((t.symbol, t.date), [])
+        left = Decimal(cuts[-1].group(2))
+        cut = Decimal(cuts[0].group(1)) + Decimal(cuts[0].group(2)) - left
+        have = confs.get(_sale_key(t), [])
         missing = cut - sum((c.qty for c in have), Decimal(0))
         if missing <= 0:
             continue
@@ -137,16 +162,60 @@ def lost_confirmations(txns: list[Txn]) -> list[tuple[Txn, Decimal, dict]]:
     return out
 
 
-def summary_overlaps(txns: list[Txn]) -> list[tuple[Txn, list[Txn]]]:
-    """Fidelity summary sales still holding shares that trade confirmations of the same day already count:
-    (summary sale, its confirmations). A summary row already reduced isn't listed again."""
-    confs: dict[tuple[str, date], list[Txn]] = {}
+def _confirmations(txns: list[Txn]) -> dict[tuple, list[Txn]]:
+    confs: dict[tuple, list[Txn]] = {}
     for t in txns:
         if is_confirmation(t):
-            confs.setdefault((t.symbol, t.date), []).append(t)
-    out = []
+            confs.setdefault(_sale_key(t), []).append(t)
+    return confs
+
+
+def summary_overlaps(txns: list[Txn], again: bool = False) -> list[tuple[Txn, list[Txn]]]:
+    """Summary sales still holding shares that trade confirmations of the same day already count:
+    (summary sale, its confirmations). A summary row already reduced isn't listed again, unless `again` (when the
+    confirmations given are known to be new to it)."""
+    confs = _confirmations(txns)
+    return [(t, confs[_sale_key(t)]) for t in txns
+            if is_summary_sale(t) and (again or REDUCED not in t.note) and _sale_key(t) in confs]
+
+
+def acbca_copies(txns: list[Txn], days: int = 3) -> list[tuple[Txn, list[Txn]]]:
+    """AdjustedCostBase.ca rows that repeat broker rows: (its row, the broker rows of one day that add up to the same
+    shares). People add the vests of a day together there, and record them before or after the shares sold for tax, and
+    before or after a later split. One to one: single rows first, then the closest day."""
+    from .importers import splits
+    theirs = [t for t in txns if t.source.startswith(ACBCA_PREFIX) and NOT_A_COPY not in (t.note or "")
+              and (t.kind in ACQUISITIONS or t.kind == Kind.SELL) and t.qty > 0]
+    if not theirs:
+        return []
+    symbols = {t.symbol for t in theirs}
+    ours: dict[tuple, list[Txn]] = {}
     for t in txns:
-        if is_summary_sale(t) and REDUCED not in t.note and (t.symbol, t.date) in confs:
-            out.append((t, confs[(t.symbol, t.date)]))
+        if (t.symbol in symbols and t.account and not t.source.startswith((ACBCA_PREFIX, "manual:"))
+                and (t.kind in ACQUISITIONS or t.kind == Kind.SELL)):
+            ours.setdefault((t.symbol, t.kind == Kind.SELL, t.date), []).append(t)
+    used: set[int] = set()
+    out: list[tuple[Txn, list[Txn]]] = []
+
+    def find(a: Txn, sizes) -> list[Txn] | None:
+        want = {a.qty, a.qty * splits.factor(a.symbol, a.date)}
+        near = sorted((k for k in ours if k[:2] == (a.symbol, a.kind == Kind.SELL) and abs((k[2] - a.date).days) <= days),
+                      key=lambda k: abs((k[2] - a.date).days))
+        for k in near:
+            free = [t for t in ours[k] if id(t) not in used][:10]
+            for n in sizes(len(free)):
+                for c in combinations(free, n):
+                    if sum(t.qty for t in c) in want or sum(received(t) for t in c) in want:
+                        return list(c)
+        return None
+    left = []
+    for sizes, rows in ((lambda n: range(1, min(n, 1) + 1), theirs), (lambda n: range(2, n + 1), left)):
+        for a in rows:
+            c = find(a, sizes)
+            if c:
+                used.update(id(t) for t in c)
+                out.append((a, c))
+            elif rows is theirs:
+                left.append(a)
     return out
 

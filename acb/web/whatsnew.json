@@ -1,5 +1,20 @@
 [
   {
+    "date": "2026-12-22",
+    "items": [
+      "Tax audit: the calculations were checked against hand-worked examples and a second, separate calculator, and broker files were imported in every order. The points below were fixed, and the checks now run before every update.",
+      "Check your past years: if a loss sale was filled in several parts, too much of the loss may have been denied. The loss sales of one day now count as one sale, however your broker split the order.",
+      "Schwab: sales made directly from the Equity Awards account are now read. If your file had some, the dashboard asks you to import it again.",
+      "Schwab: shares sold to cover tax are removed once, even when Schwab sold several awards in one order or one award in several parts.",
+      "Files uploaded together no longer count a sale or ESPP purchase twice (E*TRADE Gains & Losses with trade confirmations, Fidelity summary with a year-end report or confirmations). The dashboard flags the ones already in, with a one-click fix.",
+      "Two RSU grants of the same size vesting the same day are both kept, even from separate files.",
+      "An AdjustedCostBase.ca export next to broker files: the rows that repeat each other are flagged, even when several vests were added together.",
+      "E*TRADE vests, Questrade and TD rows from before a stock split (Broadcom, NVIDIA and others) are converted to today's shares.",
+      "Tax years: a reminder about form T1135 when your foreign shares cost more than C$100,000, US dividends paid in Canadian dollars are shown as foreign, and settlement dates are dates again in the Excel file.",
+      "VMware merger: the page now says that a tax deferral might be possible on the shares exchanged for Broadcom shares, to check with a tax professional. The calculation hasn't changed."
+    ]
+  },
+  {
     "date": "2026-12-17",
     "items": [
       "Quick start guide (in the menu, and the first button on the welcome screen): pick the brokers that held your shares and it shows only the files you need and where to get them, then walks you through review, checking your share count against your broker, DRIP and a backup. Each step ticks itself off.",

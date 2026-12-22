@@ -83,6 +83,7 @@ class Disposition:
     warnings: list[str] = field(default_factory=list)
     kind: str = "SALE"         # or "ROC_EXCESS"
     vest_date: date | None = None   # the vest this sell-to-cover sale came from (s.47(3) / s.7(1.31))
+    source: str = ""           # id of the sale's transaction
     blocked_47_3: str = ""     # why the designation could not apply (another trade in between)
 
     @property

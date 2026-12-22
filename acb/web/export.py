@@ -42,7 +42,10 @@ def method_notes(snap, year: int) -> list[str]:
         "Shares withheld for tax are never received; sell-to-cover shares are acquired then sold.",
         "ESPP purchases: cost = fair market value on the purchase date; the discount is employment income (T4/RL-1).",
         f"Superficial loss rule (s.54): {'applied' if s['superficial_loss'] else 'NOT applied'}; a denied loss is "
-        "added to the ACB of the identical shares still held.",
+        "added to the ACB of the identical shares still held."
+        + (" The part denied is the smallest of the shares sold at a loss that day, the shares acquired within 30 days "
+           "before or after, and the shares still held 30 days after, divided by the shares sold at a loss that day."
+           if s["superficial_loss"] else ""),
         f"Capital gains inclusion rate used: {Decimal(str(s['inclusion_rate'])):.0%}. Tax year of a sale = year of "
         "its settlement date.",
         "Dividends are reported as (foreign) income from the T5 / RL-3 / 1042-S slips, not as capital gains; "
@@ -132,6 +135,10 @@ def excel(store: Store, fx, year: int, snap=None) -> bytes:
         if last:
             rows.append((f"  {sym}: {last[-1].shares_after.normalize():f} shares, ACB/share "
                          f"{last[-1].acb_per_share:,.2f}", last[-1].acb_after))
+    cost = services.foreign_cost(snap, year)
+    if cost:
+        rows += [("", ""), ("Foreign shares: highest total cost in the year (for form T1135)", cost["total"])]
+        rows += [(f"  {sym}, on {cost['date']}", v) for sym, v in cost["by"].items()]
     rows += [("", ""), ("Method notes", "")] + [(f"• {n}", "") for n in method_notes(snap, year)]
     if ystat.get("notes"):
         rows += [("", ""), ("Notes", ystat["notes"])]
@@ -148,13 +155,10 @@ def excel(store: Store, fx, year: int, snap=None) -> bytes:
         row[0].alignment = Alignment(wrap_text=True, vertical="top")
 
     disp = services.dispositions(snap, year)
-    sells = {}
-    for t in snap.txns:
-        if t.kind == Kind.SELL:
-            sells.setdefault((t.symbol, t.date), t)
+    sells = {t.source: t for t in snap.txns if t.kind == Kind.SELL}
 
-    def sale_rate(s, d):
-        t = sells.get((s, d.trade_date))
+    def sale_rate(d):
+        t = sells.get(d.source)
         info = services.rate_info(t, fx, snap) if t else None
         if not t or t.currency == "CAD":
             return [t.currency if t else "", 1 if t else None, "", ""]
@@ -165,13 +169,13 @@ def excel(store: Store, fx, year: int, snap=None) -> bytes:
             "Superficial loss denied", "Reported gain/(loss)", "s.47(3) designated", "Type", "Notes",
             "Currency", "FX rate (to CAD)", "FX date used", "Rate source"],
            [[s, d.qty, splits.broker_qty(s, d.trade_date, d.qty), d.trade_date, d.settle_date, d.proceeds, d.acb, d.outlays, d.raw_gain, d.denied_loss, d.gain,
-             "yes, s.47(3)/s.7(1.31)" if d.designated_47_3 else "", d.kind, " | ".join(d.warnings)] + sale_rate(s, d)
+             "yes, s.47(3)/s.7(1.31)" if d.designated_47_3 else "", d.kind, " | ".join(d.warnings)] + sale_rate(d)
             for s, d in disp]
            + ([["Total", sum(d.qty for _, d in disp), None, None, None]
                + [sum(getattr(d, a) for _, d in disp) for a in ("proceeds", "acb", "outlays", "raw_gain",
                                                                "denied_loss", "gain")]
                + ["", "", ""]] if disp else []),
-           money_cols=(5, 6, 7, 8, 9, 10), widths={13: 60})
+           money_cols=(6, 7, 8, 9, 10, 11), widths={3: 20, 14: 60})
 
     led = []
     estimated = {t.source for t, _ in snap.provisional}

@@ -17,6 +17,7 @@ from datetime import date
 from decimal import Decimal
 
 from ..models import Kind, Txn
+from . import splits
 
 MONTHS = {"janv": 1, "jan": 1, "févr": 2, "fév": 2, "feb": 2, "mars": 3, "mar": 3, "avr": 4, "apr": 4, "mai": 5,
           "may": 5, "juin": 6, "jun": 6, "juil": 7, "jul": 7, "août": 8, "aug": 8, "sept": 9, "sep": 9, "oct": 10,
@@ -162,6 +163,7 @@ def parse_text(text: str, filename: str = "") -> tuple[list[Txn], list[str]]:
             pending = []
         if not sym:
             warnings.append(f"{d}: no ticker found for '{desc}': check the Symbol.")
+    warnings += splits.notes_for(*splits.restate_all(txns))
     if skipped:
         warnings.append("Rows not imported (no ACB effect, or not recognised): " + "; ".join(skipped[:8])
                         + (" …" if len(skipped) > 8 else ""))

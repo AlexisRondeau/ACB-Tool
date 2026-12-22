@@ -274,7 +274,9 @@ function initReview() {
     const [cls, label] = STATUS[r.status] || ["gray", r.status]; pill.className = "pill " + cls; pill.textContent = label;
     pill.title = r.why || ""; cs.append(pill);
     if (r.also_pending) { const p2 = document.createElement("span"); p2.className = "pill warn"; p2.style.marginLeft = "4px";
-      p2.textContent = "Also in another upload"; p2.title = r.why || ""; cs.append(p2); }
+      p2.textContent = r.also_pending === "AdjustedCostBase.ca" ? "Also from AdjustedCostBase.ca" : "Also in another upload"; p2.title = r.why || ""; cs.append(p2); }
+    if (r.completes) { const p3 = document.createElement("span"); p3.className = "pill info"; p3.style.marginLeft = "4px";
+      p3.textContent = "Counted once"; p3.title = r.why || ""; cs.append(p3); }
     tr.append(cs);
     for (const c of cols) {
       const td = document.createElement("td"), val = r.row[c] ?? "";
@@ -295,7 +297,7 @@ function initReview() {
       picked.push(row);
     }
     const j = await api("POST", acbPath().replace("/import/", "/api/import/") + "/accept", { rows: picked });
-    toast(`${j.added} transaction(s) added` + (j.late_duplicates ? ` · ${j.late_duplicates} skipped (added meanwhile by another import)` : ""));
+    toast(`${j.added} transaction(s) added` + (j.late_duplicates ? ` · ${j.late_duplicates} not added (already in from another file)` : ""));
     setTimeout(() => go(reviewBack()), 600);
   });
 }

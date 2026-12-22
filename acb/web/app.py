@@ -747,6 +747,20 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     async def fix_duplicates():
         return {"ok": True, "fixed": guard(services.fix_duplicates, store)}
 
+    @app.post("/api/split-basis/{symbol}/{what}")
+    def split_basis(symbol: str, what: str):
+        """Dashboard: rows still counted in shares from before a stock split: convert them, or keep them as they are."""
+        if what not in ("convert", "keep"):
+            raise HTTPException(404)
+        return {"ok": True, "changed": guard(services.convert_split_rows, store, symbol, what == "keep")}
+
+    @app.post("/api/acbca-copies/{what}")
+    def acbca_copies(what: str):
+        """Dashboard: AdjustedCostBase.ca rows that repeat broker rows: remove them, or keep them as different."""
+        if what not in ("remove", "keep"):
+            raise HTTPException(404)
+        return {"ok": True, "changed": guard(services.acbca_copies, store, what == "keep")}
+
     @app.post("/api/reset")
     async def reset(request: Request):
         b = await body(request)

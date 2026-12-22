@@ -5,7 +5,11 @@
 <p class="sub">If you held VMware shares when Broadcom bought VMware, part of them were paid in cash (US${{ cash_ps }} a share)
   and the rest exchanged for Broadcom shares ({{ ratio }} AVGO per VMware share, before the 2024 10-for-1 split).
   In Canada this is normally a <b>taxable exchange</b>: your VMware shares are disposed of for the cash plus the value of
-  the Broadcom shares, and those Broadcom shares start with that value as their ACB. Confirm with your accountant.</p>
+  the Broadcom shares, and those Broadcom shares start with that value as their ACB. That's what the app calculates.</p>
+<div class="hint-box">A <b>tax deferral</b> (rollover, subsection 85.1(5) of the Income Tax Act) might be possible for the
+  VMware shares exchanged only for Broadcom shares. That part's gain would then be reported when you sell the Broadcom
+  shares, which would keep the cost of your VMware shares. The app doesn't calculate this: ask a tax professional before you
+  file, or if you already filed.</div>
 
 {% if done %}<div class="hint-box backup-warn">The merger is already recorded (VMware sale on {{ close }}). To change it,
   edit its rows on the <a href="/transactions?view=rows&symbol=VMW">Transactions page</a>.</div>{% endif %}

@@ -341,6 +341,39 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
     for p in rate_problems(snap):
         add("error", p["title"], p["detail"], p["actions"])
     dup = duplicates(store.txns())
+    copies = dedupe.acbca_copies(store.txns())
+    if copies:
+        shown = "; ".join(f"{a.symbol} {_q(a.qty)} on {a.date} (from {dedupe.broker_of(b[0])}: "
+                          f"{' + '.join(_q(x.qty) for x in b)} on {b[0].date})" for a, b in copies[:5])
+        add("error", f"{len(copies)} AdjustedCostBase.ca transaction(s) probably counted twice",
+            f"They have the same shares and day as transactions from your broker files: {shown}"
+            + (f" and {len(copies) - 5} more" if len(copies) > 5 else "") + ". Keep one source per account: the broker "
+            "file is the better one. The AdjustedCostBase.ca export stays stored, so you can still compare it.",
+            [{"label": "Remove the AdjustedCostBase.ca copies", "post": "/api/acbca-copies/remove", "primary": True,
+              "confirm": f"Remove these {len(copies)} AdjustedCostBase.ca transaction(s)? The broker's stay. Each change is "
+                         "kept in the change log."},
+             {"label": "They're different transactions", "post": "/api/acbca-copies/keep",
+              "confirm": "Keep both, and stop showing this?"},
+             {"label": "View transactions", "href": "/transactions?view=rows"}])
+    for sym, rows, split in splits.split_mix(store.txns()):
+        ratio = splits.factor(sym, rows[0].date).normalize()
+        add("error", f"{sym}: {len(rows)} transaction(s) still count shares from before the stock split",
+            f"One share on {rows[0].date} is {ratio:f} today, but these rows have the shares as they were that day, "
+            "so they don't add up with the rest"
+            + (", and a Split transaction multiplies the others again" if split else "")
+            + ". Converting them multiplies the shares and divides the price: the total cost doesn't change.",
+            [{"label": "Convert them" + (" and remove the Split" if split else ""), "post": f"/api/split-basis/{sym}/convert",
+              "primary": True, "confirm": f"Convert {len(rows)} {sym} transaction(s) to today's shares"
+              + (" and delete the Split transaction" if split else "") + "? Each change is kept in the change log."},
+             {"label": "The shares are right", "post": f"/api/split-basis/{sym}/keep",
+              "confirm": f"Mark the shares of these {len(rows)} {sym} transaction(s) as already counted after the split?"},
+             {"label": "View them", "href": f"/transactions?view=rows&symbol={sym}&until={rows[-1].date}"}])
+    sold = skipped_eac_sales(store)
+    if sold:
+        add("error", "Sales made from your Schwab Equity Awards account are missing",
+            f"{sold} had sales that an earlier version of the app couldn't read, so those shares still count as yours and "
+            "the gain isn't reported. Import the same file again: only the missing rows are added.",
+            [{"label": "Import it again", "href": "/import?broker=schwab", "primary": True}])
     if dup:
         add("error", f"{len(dup)} transaction(s) counted twice or left out", " ".join(dup)
             + " Each one adds or removes shares (and cost) or sales, which makes your gains wrong.",
@@ -408,9 +441,10 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
                                       {"label": "View those vests", "href": "/transactions?view=rows&kind=VEST"}])
     for t in snap.txns:
         if t.kind == Kind.SPLIT and splits.is_known_split(t.symbol, t.date) and any(
-                x.symbol == t.symbol and x.date < t.date and x.account.startswith("Schwab") for x in snap.txns):
+                x.symbol == t.symbol and x.date < t.date and (x.account.startswith("Schwab") or splits.already_converted(x))
+                for x in snap.txns) and not any(s == t.symbol for s, _, _ in splits.split_mix(snap.txns)):
             add("error", f"{t.symbol}: split on {t.date} is probably counted twice",
-                "Schwab imports are already on the post-split basis (earlier quantities x ratio), so this Split "
+                "Your imported rows are already on the post-split basis (earlier quantities x ratio), so this Split "
                 "transaction multiplies your shares again. Delete it unless your other rows use pre-split numbers.",
                 [{"label": "Fix this transaction", "edit": t.source, "primary": True}])
     vmw = snap.results.get("VMW")
@@ -489,18 +523,64 @@ def _q(x: Decimal) -> str:
 
 
 def duplicates(txns: list[Txn]) -> list[str]:
-    """One line per real-world event that the journal holds twice: Schwab's copy of a vest from another broker, and
-    Fidelity summary sales that still count shares their trade confirmations count too."""
+    """One line per real-world event that the journal holds twice: Schwab's copy of a vest from another broker, 
+    summary sales that still count shares their trade confirmations count too, and ESPP purchases rebuilt from sales next
+    to the full purchase."""
     out = [f"{c.symbol} vest of {_q(dedupe.received(c))} shares on {o.date}: in from {dedupe.broker_of(o)} and again "
            f"from Schwab's copy of the plan history ({c.date})." for c, o in dedupe.copied_vests(txns, txns)]
     for s, confs in dedupe.summary_overlaps(txns):
         q = sum((c.qty for c in confs), Decimal(0))
-        out.append(f"{s.symbol} sale on {s.date}: the Fidelity summary's {_q(s.qty)} shares and trade confirmation(s) "
+        out.append(f"{s.symbol} sale on {s.date}: the {dedupe.summary_name(s)}'s {_q(s.qty)} shares and trade confirmation(s) "
                    f"for {_q(q)} of them are both counted.")
     for s, missing, _ in dedupe.lost_confirmations(txns):
-        out.append(f"{s.symbol} sale on {s.date}: {_q(missing)} sold shares are counted nowhere (the Fidelity summary "
-                   "row was cut down for a trade confirmation that isn't in your transactions).")
+        out.append(f"{s.symbol} sale on {s.date}: {_q(missing)} sold shares are counted nowhere (the "
+                   f"{dedupe.summary_name(s)} row was cut down for a trade confirmation that isn't in your transactions).")
+    for r, whole in fidelity.rebuilt_twice(txns):
+        out.append(f"{r.symbol} ESPP purchase of {r.date}: {_q(r.qty)} shares rebuilt from your sales are counted on top of "
+                   "the full purchase from the year-end report or purchase confirmation.")
     return out
+
+
+def skipped_eac_sales(store: Store) -> str:
+    """Names of the Equity Awards files imported before the app read the sales made from that account."""
+    if any(t.kind == Kind.SELL and t.source.startswith(deposits.EAC_PREFIX) for t in store.txns()):
+        return ""
+    imports = [r for r in store.imports() if r.get("format") == "schwab-eac" and r.get("status") == "accepted"]
+    names = [r["filename"] for r in imports if any(
+        re.search(r"skipped unrecognized action '(forced quick sell|quick sale|sale|sell)'", w, re.I)
+        for w in r.get("warnings", []))]
+    return ", ".join(dict.fromkeys(names))
+
+
+def convert_split_rows(store: Store, symbol: str, keep: bool = False) -> int:
+    """Dashboard: put the rows of `symbol` still counted in shares from before a split on today's basis and remove the
+    Split rows (or, with keep, mark their shares as right)."""
+    n = 0
+    for sym, rows, split in splits.split_mix(store.txns()):
+        if sym != symbol:
+            continue
+        if keep:
+            store.update_many([(t.source, {"note": (t.note + " | " if t.note else "") + splits.KEPT},
+                                "shares confirmed as after the split, from the dashboard") for t in rows])
+            return len(rows)
+        store.update_many([(t.source, {"qty": str(t.qty), "price": str(t.price), "note": t.note},
+                            "converted to today's shares (stock split)") for t in map(splits.restate, rows)])
+        for t in split:
+            store.delete(t.source, "the other rows are already counted in shares after this split")
+        n += len(rows)
+    return n
+
+
+def acbca_copies(store: Store, keep: bool = False) -> int:
+    """Dashboard: remove the AdjustedCostBase.ca rows that repeat broker rows (or mark them as different)."""
+    pairs = dedupe.acbca_copies(store.txns())
+    if keep:
+        store.update_many([(a.source, {"note": (a.note + " | " if a.note else "") + dedupe.NOT_A_COPY},
+                            "kept: not a copy of a broker row") for a, _ in pairs])
+    else:
+        for a, b in pairs:
+            store.delete(a.source, f"copy of {len(b)} transaction(s) from {dedupe.broker_of(b[0])} on {b[0].date}")
+    return len(pairs)
 
 
 def schwab_checks(txns: list[Txn]) -> list[tuple]:
@@ -547,7 +627,7 @@ def fix_duplicates(store: Store) -> int:
     for s, confs in dedupe.summary_overlaps(txns):
         ch = dedupe.remainder(s, confs)
         if ch is None:
-            store.delete(s.source, "Fidelity summary sale fully covered by trade confirmations of the same day")
+            store.delete(s.source, "Summary sale fully covered by trade confirmations of the same day")
         else:
             changes.append((s.source, ch, "Part of this summary sale is in trade confirmations of the same day"))
         n += 1
@@ -555,6 +635,9 @@ def fix_duplicates(store: Store) -> int:
         changes.append((s.source, ch, "Restore the shares of a trade confirmation that isn't in the transactions"))
         n += 1
     store.update_many(changes)
+    for r, whole in fidelity.rebuilt_twice(store.txns()):
+        store.delete(r.source, f"Rebuilt from sales, but the full purchase is already there ({whole.source})")
+        n += 1
     if n:
         store.log("fix.duplicates", count=n)
     return n
@@ -774,6 +857,16 @@ def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = N
             f"/transactions?year={year}&undocumented=1")
     elif year_txns:
         add("ok", "Every transaction this year is backed by a stored document")
+    cost = foreign_cost(snap, year)
+    if cost and cost["total"] > T1135_LIMIT:
+        add("info", "Form T1135 is probably required",
+            f"Your foreign shares cost C${cost['total']:,.0f} on {cost['date']} ("
+            + ", ".join(f"{s} C${v:,.0f}" for s, v in cost["by"].items())
+            + "). Form T1135 (Foreign Income Verification Statement) is due with your return for a year when all your "
+            "foreign property cost more than C$100,000 in total at any time, and there's a penalty for filing it late. The "
+            "app sees only the shares in it: add your other foreign property, such as cash in a US account. Shares in an "
+            "RRSP, TFSA or other registered account don't count, nor do shares of Canadian companies.",
+            actions=[{"label": "About form T1135 (CRA)", "href": T1135_URL, "external": True}])
     divs = [t for t in snap.txns if t.date.year == year and t.kind == Kind.DIVIDEND]
     if divs:
         add("info", "Dividends: compare with your slips",
@@ -961,6 +1054,34 @@ def reconcile(snap: Snapshot, symbol: str, broker_qty: Decimal | None = None) ->
             out["hints"].append(f"{len(snap.fallbacks)} sell-to-cover sale(s) weren't found in the brokerage file.")
     return out
 
+
+
+T1135_LIMIT = Decimal(100000)
+_CANADIAN = (".TO", ".V", ".NE", ".CN")
+T1135_URL = "https://www.canada.ca/cra-foreign-income-verification"
+
+
+def foreign_cost(snap: Snapshot, year: int) -> dict | None:
+    """The highest total cost (ACB) of foreign shares held at the end of any day of the year: {"total", "date", "by":
+    {symbol: cost that day}}, or None without any. A security counts as foreign when it has transactions in another
+    currency, foreign tax withheld or a foreign dividend, unless its ticker is Canadian."""
+    foreign = {t.symbol for t in snap.txns if not t.symbol.upper().endswith(_CANADIAN)
+               and (t.currency != "CAD" or t.dividend_type == "foreign" or (t.kind == Kind.WITHHOLDING and t.amount > 0))}
+    start, days = {}, defaultdict(dict)
+    for sym in foreign & set(snap.results):
+        for row in snap.results[sym].ledger:
+            if row.txn.date.year < year:
+                start[sym] = row.acb_after
+            elif row.txn.date.year == year:
+                days[row.txn.date][sym] = row.acb_after
+    now = dict(start)
+    best = (sum(now.values(), ZERO), date(year, 1, 1), dict(now))
+    for d in sorted(days):
+        now.update(days[d])
+        total = sum(now.values(), ZERO)
+        if total > best[0]:
+            best = (total, d, dict(now))
+    return {"total": best[0], "date": best[1], "by": {s: v for s, v in sorted(best[2].items()) if v}} if best[0] > 0 else None
 
 
 def usd_view(snap: Snapshot, fx) -> dict[str, dict]:
