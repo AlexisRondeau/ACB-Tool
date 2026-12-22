@@ -607,7 +607,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
             raise HTTPException(400, "Missing or invalid field: rows")
         rec = guard(store.accept, import_id, rows)
-        return {"added": len(rec["added"]), "late_duplicates": rec.get("late_duplicates", 0),
+        return {"added": len(rec["added"]) - rec["replaced"], "replaced": rec["replaced"], "late_duplicates": rec.get("late_duplicates", 0),
                 "already": rec["already"], "not_added": rec["not_added"]}
 
     @app.post("/api/import/{import_id}/remove")

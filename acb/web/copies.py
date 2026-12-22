@@ -99,6 +99,9 @@ def explain(store, rec: dict) -> dict:
                 r["difference"] = r["why"]
         same_id = any(x["source"] == r["row"].get("source") for x in r["there"])
         r["fixed"] = r.get("fixed", False) or same_id and not r["row"].get("source") in twins           # the same row can't be added a second time
+        r["choices"] = store.choices(r, by) if staged and t and r["status"] in ("already_imported", "possible_duplicate") else []
+        if r["status"] == "already_imported" and not r["choices"]:
+            r["fixed"] = True
         status = r["status"]
         if not staged:
             result = r.get("result") or ("added" if r["row"].get("source") in rec.get("added", []) else

@@ -146,3 +146,73 @@ def test_the_same_confirmation_again_has_nothing_to_review(st, monkeypatch):
     assert rec["status"] == "accepted" and rec["outcome"]["kind"] == "completed" and len(vests(st)) == 1
     st.delete(st.txns()[0].source, "mine")
     assert stage(st, monkeypatch, conf(), "c3.pdf")["rows"][0]["status"] == "deleted_before" and vests(st) == []
+
+
+# ---------- a row already there: keep, replace or add both ----------
+def reviewed(st, monkeypatch, text, name):
+    rec = st.reclassify(stage(st, monkeypatch, text, name)["id"])
+    return rec, copies.explain(st, rec)["rows"]
+
+
+def send(web, rec, picks):
+    """picks: {shares: "replace" or "add"}; the other rows are left alone."""
+    rows = [{**r["row"], "_status": r["status"], "_replace": picks[r["row"]["qty"]] == "replace"}
+            for r in rec["rows"] if r["row"]["qty"] in picks]
+    return web.post(f"/api/import/{rec['id']}/accept", json={"rows": rows})
+
+
+def test_replace_takes_the_files_values_and_counts_once(st, web, monkeypatch):
+    take(st, stage(st, monkeypatch, conf(), "c.pdf"))
+    rec, rows = reviewed(st, monkeypatch, YE, "ye.pdf")
+    assert next(r["choices"] for r in rows if r["row"]["qty"] == "46") == ["keep", "replace", "add"]
+    j = send(web, rec, {"46": "replace"}).json()
+    assert (j["added"], j["replaced"]) == (0, 1) and vests(st) == [("2025-03-14", 46, "150.00", "ye")]
+    assert names(st, 46) == ["c.pdf", "ye.pdf"] and st.deleted() == []
+    assert next(r for r in st.staged(rec["id"])["rows"] if r["row"]["qty"] == "46")["replaced"]
+    assert web.get(f"/import/{rec['id']}").status_code == 200
+    stage(st, monkeypatch, conf(), "c.pdf")                                      # the same file again: your choice stays
+    assert vests(st) == [("2025-03-14", 46, "150.00", "ye")]
+
+
+def test_keep_changes_nothing(st, web, monkeypatch):
+    take(st, stage(st, monkeypatch, conf(), "c.pdf"))
+    rec, _ = reviewed(st, monkeypatch, YE, "ye.pdf")
+    send(web, rec, {})
+    assert vests(st) == [BOTH[1]]
+
+
+def test_added_twice_is_found_and_fixed_on_the_dashboard(st, web, monkeypatch):
+    take(st, stage(st, monkeypatch, conf(), "c.pdf"))
+    rec, _ = reviewed(st, monkeypatch, YE, "ye.pdf")
+    send(web, rec, {"46": "add", "37": "add"})
+    assert len(vests(st)) == 3
+    (item,) = [i for i in services.health(st, services.snapshot(st, FX)) if i["level"] == "error"]
+    assert "its Fidelity confirmation and again from the year-end report" in item["detail"]
+    assert web.post("/api/fix-duplicates", json={}).json()["fixed"] == 1
+    assert vests(st) == BOTH and names(st, 46) == ["c.pdf", "ye.pdf"] and st.deleted() == []
+    assert not [i for i in services.health(st, services.snapshot(st, FX)) if i["level"] == "error"]
+
+
+def test_two_real_vests_are_not_called_duplicates(st, monkeypatch):
+    take(st, stage(st, monkeypatch, YE, "ye.pdf"))
+    rec = stage(st, monkeypatch, conf("OTHERG"), "c.pdf")
+    st.accept(rec["id"], [{**r["row"], "_status": r["status"]} for r in rec["rows"]])
+    assert len(vests(st)) == 3 and services.duplicates(st.txns()) == []
+
+
+def test_replace_is_refused_where_it_is_not_offered(st, web, monkeypatch):
+    take(st, stage(st, monkeypatch, YE, "ye.pdf"))
+    rec, rows = reviewed(st, monkeypatch, YE + "\n", "ye2.pdf")
+    assert all(r["choices"] == [] and r["fixed"] for r in rows)                  # the same rows: nothing to choose
+    assert send(web, rec, {"46": "replace"}).status_code == 400 and len(vests(st)) == 2
+
+
+def test_a_copy_from_schwab_has_no_choice_and_a_blank_never_replaces_a_value(st):
+    vest = {"date": "2025-03-14", "kind": "VEST", "symbol": "AVGO", "qty": "46", "price": "150", "currency": "USD"}
+    st.add({**vest, "source": "fidelity:ye:rsu:x", "account": "Fidelity"})
+    by = {t.source: t for t in st.txns()}
+    row = lambda **k: {"row": {**vest, "source": "other:1", **k}, "status": "already_imported", "match": ["fidelity:ye:rsu:x"]}
+    assert st.choices(row(date="2025-03-17", source="schwab-eac:1"), by) == []
+    assert st.choices(row(date="2025-03-17"), by) == ["keep", "replace", "add"]
+    assert st.choices(row(date="2025-03-17", price="0"), by) == ["keep", "add"]
+    assert st.choices(row(), by) == ["keep", "add"]                             # same values: replacing changes nothing

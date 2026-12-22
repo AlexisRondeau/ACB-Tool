@@ -20,7 +20,7 @@
   {% if counts.covered %}<span class="pill gray">{{ counts.covered }} covered by earlier history</span>{% endif %}
   {% if counts.deleted %}<span class="pill gray">{{ counts.deleted }} deleted earlier</span>{% endif %}
   {% if counts.other %}<span class="pill gray">{{ counts.other }} of other securities</span>{% endif %}
-  {% if rec.status == "staged" %}<div class="muted" style="font-size:12px; margin-top:4px">{% if not counts.new and not counts.check %}Nothing new in this file: you can press Discard.
+  {% if rec.status == "staged" %}<div class="muted" style="font-size:12px; margin-top:4px">{% if not counts.new and not counts.check %}Nothing new in this file: you can press Discard, or open a line below to replace what's there.
     {% else %}Only the new rows are ticked. Files that overlap are fine: a transaction already there isn't added twice.{% endif %}</div>{% endif %}
 </div>
 {% endif %}

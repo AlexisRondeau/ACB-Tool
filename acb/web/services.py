@@ -612,6 +612,11 @@ def duplicate_items(txns: list[Txn], out: list[Txn] = ()) -> list[dict]:
     for c, o in dedupe.copied_vests(txns, txns, out=out):
         add(f"{c.symbol} vest of {_q(dedupe.received(c))} shares on {o.date}: in from {dedupe.broker_of(o)} and again "
             f"from Schwab's copy of the plan history ({c.date}).", (c, REMOVES), (o, STAYS))
+    for c, y in fidelity.confirmed_twice(txns):
+        value = "" if fidelity.same_value(c, y) else (f" They give different market values: US${_q(c.price)} on the confirmation, "
+                                                      f"US${_q(y.price)} in the report. The fix keeps the confirmation's.")
+        add(f"{c.symbol} vest of {_q(c.qty)} shares on {c.date}: in from its Fidelity confirmation and again from the "
+            f"year-end report ({y.date}).{value}", (y, REMOVES), (c, STAYS))
     for s, confs in dedupe.summary_overlaps(txns):
         q = sum((c.qty for c in confs), Decimal(0))
         add(f"{s.symbol} sale on {s.date}: the {dedupe.summary_name(s)}'s {_q(s.qty)} shares and trade confirmation(s) "
@@ -730,7 +735,8 @@ def schwab_checks(txns: list[Txn]) -> list[tuple]:
 def fix_duplicates(store: Store) -> int:
     """Remove what duplicates() lists: Schwab's copies go, summary sales keep only the shares no confirmation has."""
     txns = store.txns()
-    n = 0
+    n = store.merge_confirmed()
+    txns = store.txns()
     pairs = dedupe.copied_vests(txns, txns, out=store.schwab_vests_out(txns))
     for c, o in pairs:
         store.delete(c.source, f"{store.COPY_REASON} {dedupe.broker_of(o)} ({o.source})")

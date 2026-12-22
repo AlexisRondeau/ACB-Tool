@@ -1050,6 +1050,34 @@ class Store:
             self.link(d, [new.source])
         return [new if x.source == old.source else x for x in journal_rows if x.source != new.source]
 
+    def merge_confirmed(self) -> int:
+        """Dashboard: vests counted from both their confirmation and the year-end report keep the confirmation's row."""
+        journal_rows = self.txns()
+        pairs = fidelity.confirmed_twice(journal_rows)
+        for c, y in pairs:
+            journal_rows = self._swap(journal_rows, y, c, "its confirmation")
+        if pairs:
+            self._save(journal_rows)
+        return len(pairs)
+
+    @staticmethod
+    def choices(r: dict, by: dict[str, Txn]) -> list[str]:
+        """What can be done with a row that is already there: keep the transaction there, replace it with this row, or add
+        this row too. Replace is offered when it changes something and loses nothing: one transaction, with another value
+        that this file does have. A copy from Schwab never comes before the broker where the vest happened."""
+        t = journal.row_to_txn(r["row"])
+        there = [by[s] for s in r.get("match") or [] if s in by]
+        if t.source in by or r.get("fixed"):
+            return []
+        if t.kind == Kind.VEST and dedupe.is_copy_source(t.source) and any(not dedupe.is_copy_source(x.source) for x in there):
+            return []
+        x = there[0] if len(there) == 1 else None
+        fields = ("qty", "price", "fees", "amount")
+        swap = (r["status"] == "already_imported" and x is not None and t.symbol == x.symbol and t.currency == x.currency
+                and any(getattr(t, k) != getattr(x, k) for k in ("date", "kind", *fields))
+                and all(getattr(t, k) or not getattr(x, k) for k in fields))
+        return ["keep", "replace", "add"] if swap else ["keep", "add"]
+
     def _ask_value(self, rows: list[dict], txns: list[Txn], doc: str) -> list[str]:
         """The confirmation and the year-end report give another market value for the same vest: that changes the ACB, so
         the person chooses. Not asked again for a file already linked to the vest. Returns the vests asked about."""
@@ -1077,11 +1105,19 @@ class Store:
         by = {x.source: x for x in journal_rows}
         pairs = {t.source: x for t, x in fidelity.in_both_files(txns, journal_rows)}
         day = lambda d: f"{d:%b} {d.day}, {d.year}"
+        links = self.documents_by_source()
         out, proof, swapped = {}, [], False
         for r, t in zip(rows, txns):
             if t.kind != Kind.VEST or t.source in settled or r.get("ask") or r["status"] not in ("new", "possible_duplicate", "already_imported"):
                 continue
             x = pairs.get(t.source)
+            if x is not None and self._from(doc, x, links):      # you chose the report's row over this file: it stays
+                out[t.source] = {"line": f"RSU vest of {t.qty.normalize():f} {t.symbol} on {day(x.date)}: kept from the "
+                                         "year-end report, as you chose.", "changed": False, "over": "", "match": x.source,
+                                 "why": "Already there, from the year-end report as you chose. This confirmation is linked to it "
+                                        "as proof. Nothing to do."}
+                r.update(status="already_imported", include=False, why=out[t.source]["why"], match=[x.source])
+                continue
             if x is not None:
                 changed = [f"{what} corrected to {a} (the year-end report said {b})" for what, a, b in (
                     ("date", day(t.date), day(x.date)),
@@ -1337,7 +1373,15 @@ class Store:
         have = {t.source for t in txns}
         added, late_dupes = [], 0
         cleaned = []
+        by = {t.source: t for t in txns}
+        staged = {r["row"].get("source"): r for r in rec["rows"]}
+        swaps: dict[str, str] = {}                # {row of this file: the transaction it replaces}
         for r in rows:
+            if r.get("_replace"):
+                s = staged.get(r.get("source"))
+                if s is None or "replace" not in self.choices(s, by) or s["match"][0] in swaps.values():
+                    raise ValueError("This row can't replace the transaction already there. Reload the page and choose again.")
+                swaps[r["source"]] = next(x for x in s["match"] if x in by)
             r = {k: v for k, v in dict(r).items() if not k.startswith("_")} | {"_status": r.get("_status", "new")}
             if not r.get("source"):
                 r["source"] = f"manual:{uuid.uuid4().hex[:12]}"
@@ -1387,9 +1431,11 @@ class Store:
         # A vest whose confirmation and year-end report give another value: the one chosen takes the place of the other.
         asked = {r["row"].get("source"): r["match"][0] for r in rec["rows"] if r.get("ask") and r.get("match")}
         by_src = {t.source: t for t in txns}
-        for s, x in asked.items():
+        replaced = []
+        for s, x in {**asked, **swaps}.items():
             if s in added and x in by_src:
                 txns = self._swap([t for t in txns if t.source != s], by_src[x], by_src[s], rec["filename"])
+                replaced.append(s)
         # Schwab's copy of a vest and the vest where it happened, from two files waiting for review at the same
         # time: each was checked before the other was in. Whichever comes second, the copy is left out.
         new = set(added)
@@ -1428,6 +1474,7 @@ class Store:
         for r in rec["rows"]:                     # what happened to each row, for the import's details
             src = r["row"].get("source")
             there = r["status"] in ("already_imported", "before_opening") or r.get("counted")
+            r["replaced"] = src in replaced
             r["result"] = "added" if src in added else "already" if src in ticked or there or r.get("ask") else "skipped"
             if r["result"] == "already":
                 r["match"] = repeats.get(src) or r.get("match", [])
@@ -1437,7 +1484,7 @@ class Store:
                 r["status"] = "already_imported"
             self._confirm_vests(left, [journal.row_to_txn(r["row"]) for r in left], rec["doc"], rec["filename"])
         already = sum(r["result"] == "already" for r in rec["rows"]) + len(rec.get("left_out", []))
-        rec.update(already=already, not_added=sum(r["result"] == "skipped" for r in rec["rows"]))
+        rec.update(already=already, replaced=len(replaced), not_added=sum(r["result"] == "skipped" for r in rec["rows"]))
         rec.update(status="accepted", added=added, skipped=len(rec["rows"]) - len(added), accepted_at=_now(),
                    late_duplicates=late_dupes)
         self._write_json(f"staging/{import_id}.json", rec)

@@ -454,6 +454,12 @@ def in_both_files(found: list[Txn], existing: list[Txn], days: int = 3) -> list[
     return out
 
 
+def confirmed_twice(txns: list[Txn]) -> list[tuple[Txn, Txn]]:
+    """(confirmation's row, year-end report's row) for each vest that both count."""
+    ye = [t for t in txns if t.source.startswith(YE_RSU_PREFIX)]
+    return in_both_files([t for t in txns if t.source.startswith(RSU_PREFIX)], ye)
+
+
 REBUILT = "ESPP purchase rebuilt from Fidelity sale lots"
 
 

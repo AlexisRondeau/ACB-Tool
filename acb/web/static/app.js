@@ -278,7 +278,7 @@ function initReview() {
   const STATUS = { new: ["ok", "New"], already_imported: ["gray", "Already there"],
                    before_opening: ["gray", "Covered by history"], possible_duplicate: ["warn", "Possible duplicate"],
                    deleted_before: ["gray", "Deleted earlier"], other_security: ["gray", "Other security"] };
-  const RESULT = { added: ["ok", "Added"], skipped: ["gray", "Not added"], already: ["gray", "Already there"] };
+  const RESULT = { added: ["ok", "Added"], skipped: ["gray", "Not added"], already: ["gray", "Already there"], replaced: ["ok", "Replaced"] };
   const el = (tag, cls = "", text = "") => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
   const pillFor = (cls, text) => { const p = el("span", "pill " + cls, text); p.style.marginRight = "4px"; return p; };
   const fileLink = x => {                       // the file a transaction came from, or where else it is from
@@ -323,6 +323,24 @@ function initReview() {
     }
     if (r.diff?.length) td.append(el("div", "", r.difference));
   }
+  // What to do with a row already there: nothing unless you choose otherwise.
+  function pickAction(td, r, tr, cb) {
+    const foot = el("div", "compare-foot"), says = el("span");
+    const LABEL = { keep: "Keep what's there", replace: "Replace with this file", add: "Add both" };
+    const SAYS = { keep: "", replace: "This file's values will take the place of the transaction there. It's still counted once.",
+                   add: "Both will be counted. Only for two different transactions: otherwise your shares and ACB will be wrong." };
+    foot.setAttribute("role", "group"); foot.setAttribute("aria-label", "What to do with this row");
+    const buttons = r.choices.map(k => { const b = el("button", "small", LABEL[k]); b.type = "button";
+      b.addEventListener("click", () => { r.picked = k; cb.checked = k !== "keep"; cb.dispatchEvent(new Event("change")); show(); }); return [k, b]; });
+    const show = () => { for (const [k, b] of buttons) b.setAttribute("aria-pressed", k === (r.picked || "keep"));
+      says.textContent = SAYS[r.picked || "keep"]; saveLabel(); };
+    foot.append(...buttons.map(([, b]) => b), says); td.append(foot); show();
+  }
+  function saveLabel() {                        // with a choice made (or to make), the button doesn't only add
+    const b = $("#accept-btn"); if (!b) return;
+    const only = rows.every(r => r.ask || r.status === "already_imported");
+    b.textContent = rows.some(r => r.picked && r.picked !== "keep") || only && rows.some(r => r.ask) ? "Save my choices" : "Add ticked rows";
+  }
   function addRow(body, r, i, folded) {
     const tr = el("tr"), plain = folded || !staged, c0 = el("td"); let cb = null;
     if (staged && !r.fixed) {
@@ -330,10 +348,11 @@ function initReview() {
       cb.setAttribute("aria-label", `Add ${r.cells.kind} of ${r.cells.date}`);
       cb.addEventListener("change", () => tr.classList.toggle("skip", !cb.checked)); c0.append(cb);
       tr.classList.toggle("skip", !r.include);
+      if (folded && r.choices?.length) cb.hidden = true;       // buttons under the row instead: a tick doesn't say what it does
     }
     tr.append(c0);
     const cs = el("td");
-    cs.append(pillFor(...((staged ? STATUS[r.status] : RESULT[r.result || "already"]) || ["gray", r.status])));
+    cs.append(pillFor(...((staged ? STATUS[r.status] : RESULT[r.replaced ? "replaced" : r.result || "already"]) || ["gray", r.status])));
     if (r.also_pending && staged) cs.append(pillFor("warn", r.also_pending === "AdjustedCostBase.ca" ? "Also from AdjustedCostBase.ca" : "Also in another upload"));
     if (r.completes) cs.append(pillFor("info", "Counted once"));
     if (r.odd) cs.append(pillFor("warn", "Looks odd"));
@@ -352,7 +371,7 @@ function initReview() {
     }
     body.append(tr);
     if (r.odd) noteRow(body, "odd-note").textContent = r.odd.join(" ");      // looks odd next to the others
-    if (folded) thereLine(noteRow(body, "there-note"), r);
+    if (folded) { const td = noteRow(body, "there-note"); thereLine(td, r); if (cb && r.choices?.length) pickAction(td, r, tr, cb); }
     else if (r.status === "possible_duplicate" && r.there.length) comparison(noteRow(body, "compare-note"), r, tr, cb);
     else if (r.why && staged) noteRow(body, "there-note").textContent = r.why;
   }
@@ -369,17 +388,17 @@ function initReview() {
     const box = el("div", "note-box"); box.append(b); td.append(box); head.append(el("tr")); head.firstChild.append(td);
     all.forEach(([r, i]) => addRow(body, r, i, true)); tbl.append(head, body);
   }
-  if (rows.length && rows.every(r => r.ask || r.status === "already_imported") && rows.some(r => r.ask) && $("#accept-btn")) $("#accept-btn").textContent = "Save my choice";
+  saveLabel();
   $("#accept-btn")?.addEventListener("click", async () => {
     const picked = [];
     for (const cb of $$("input[type=checkbox][data-i]", tbl)) {
       if (!cb.checked) continue;
-      const i = +cb.dataset.i, row = { ...rows[i].row, _status: rows[i].status };
+      const i = +cb.dataset.i, row = { ...rows[i].row, _status: rows[i].status, _replace: rows[i].picked === "replace" };
       for (const inp of $$(`[data-i="${i}"][data-col]`, tbl)) row[inp.dataset.col] = inp.value.trim();
       picked.push(row);
     }
     const j = await api("POST", acbPath().replace("/import/", "/api/import/") + "/accept", { rows: picked });
-    toast(`${j.added} added` + (j.already ? ` · ${j.already} already there` : "") + (j.not_added ? ` · ${j.not_added} skipped` : ""));
+    toast(`${j.added} added` + (j.replaced ? ` · ${j.replaced} replaced` : "") + (j.already ? ` · ${j.already} already there` : "") + (j.not_added ? ` · ${j.not_added} skipped` : ""));
     setTimeout(() => go(reviewBack()), 600);
   });
 }

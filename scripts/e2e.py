@@ -255,6 +255,8 @@ def browser_edition(p) -> None:
         check(pg.locator("tbody.fold-rows").is_hidden(), "rows already there are folded")
         pg.click("button.fold")
         check("Already there: 2025-09-30" in pg.inner_text("tbody.fold-rows"), "a folded row says which transaction it matches")
+        check(pg.locator("tbody.fold-rows input, tbody.fold-rows [aria-pressed]").count() == 0,
+              "the same row imported again can't be added a second time")
         box = pg.locator("tr:has(+ .compare-note) input[type=checkbox]")
         pg.click("text=Different: add it"); on = box.is_checked()
         pg.click("text=Same: skip it")
