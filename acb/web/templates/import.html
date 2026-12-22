@@ -4,6 +4,13 @@
 <h1>Import</h1>
 <p class="sub">{% if not chosen %}New here? Follow the <a href="/start">Quick start</a>. {% endif %}Nothing is added to your transactions until you review it.</p>
 
+{% if settle %}<span data-auto-post="/api/settle-waiting" hidden></span>{% endif %}
+{% if settled %}<div class="card settled" id="settled">
+  <div class="row"><b>{% if settled.files %}{{ settled.files|length }} waiting file{{ "s are" if settled.files|length != 1 else " is" }} done{% else %}{{ settled.lines|length }} vest{{ "s" if settled.lines|length != 1 }} updated{% endif %}: Fidelity's vests are used instead of Schwab's copies</b><span class="spacer"></span>
+    <button type="button" class="small" data-post="/api/settled/seen" data-confirm="">Got it</button></div>
+  <p class="muted" style="margin:4px 0 0">Nothing is counted twice, and each file is linked as proof.</p>
+  <details class="smaller"><summary>What changed ({{ settled.lines|length }})</summary><ul>{% for l in settled.lines %}<li>{{ l }}</li>{% endfor %}</ul></details>
+</div>{% endif %}
 {% if waiting %}<div class="card to-review" id="to-review">
   <div class="row"><b>{{ waiting|length }} file{{ "s" if waiting|length != 1 }} waiting for your review</b><span class="spacer"></span>
     <a class="btn primary" href="/import/{{ waiting[0].id }}?from=import">Review next</a></div>

@@ -67,6 +67,11 @@ def explain(store, rec: dict) -> dict:
     origins = _origins(store)
     staged = rec["status"] == "staged"
     rows = [dict(r) for r in rec["rows"]]
+    twins = {s for r in rows if r.get("unsure") for s in r.get("match") or [] if s not in by}
+    for r in rows:                                             # the same trade twice in this file: compared with its first row
+        if r["row"].get("source") in twins:
+            by[r["row"]["source"]] = journal.row_to_txn(r["row"])
+            origins[r["row"]["source"]] = {"file": rec["filename"], "doc": rec["doc"], "on": ""}
     left = [dict(r, status="already_imported", fixed=True) for r in rec.get("left_out", [])]
     folds: dict[str, dict] = {}
     counts = {"new": 0, "check": 0, "there": 0, "covered": 0, "deleted": 0, "other": 0, "added": 0, "skipped": 0}
@@ -85,11 +90,13 @@ def explain(store, rec: dict) -> dict:
         for x in (by[s] for s in r.get("match") or [] if s in by):
             o = origins.get(x.source)
             r["there"].append({"source": x.source, "cells": _cells(x), "file": o["file"] if o else "", "doc": o["doc"] if o else "",
-                               "on": o["on"] if o else "", "same_file": bool(o and o["doc"] == rec["doc"])})
+                               "on": o["on"] if o else "", "same_file": bool(o and o["doc"] == rec["doc"]), "here": x.source in twins})
         if t and len(r["there"]) == 1:
             r["diff"], r["difference"] = _difference(t, by[r["there"][0]["source"]])
+            if r.get("unsure"):
+                r["difference"] = r["why"]
         same_id = any(x["source"] == r["row"].get("source") for x in r["there"])
-        r["fixed"] = r.get("fixed", False) or same_id           # the same row can't be added a second time
+        r["fixed"] = r.get("fixed", False) or same_id and not r["row"].get("source") in twins           # the same row can't be added a second time
         status = r["status"]
         if not staged:
             result = r.get("result") or ("added" if r["row"].get("source") in rec.get("added", []) else

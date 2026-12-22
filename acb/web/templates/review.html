@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% if settle %}<span data-auto-post="/api/settle-waiting" hidden></span>{% endif %}
 <div class="row"><h1>{{ "Review import" if rec.status == "staged" else "Import details" }}</h1><span class="spacer"></span>
   {% if rec.status == "staged" %}
   <button id="discard-btn">Discard</button>

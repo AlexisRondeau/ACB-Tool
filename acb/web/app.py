@@ -396,7 +396,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         chosen = quickstart.load(store).get("brokers", [])
         tab = broker if broker in quickstart.BROKERS else (chosen[0] if chosen else "schwab")
         waiting, history = quickstart.import_groups(store)
-        return page(request, "import.html", waiting=waiting, history=history, coverage=sorted(cover.items()),
+        return page(request, "import.html", settle=store.may_settle(), settled=store.settled(), waiting=waiting, history=history, coverage=sorted(cover.items()),
                     chosen=chosen, tab=tab, 
                     broker_files=quickstart.files(store, chosen + [b for b in quickstart.ORDER if b not in chosen]))
 
@@ -411,7 +411,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         dates = sorted(r["row"]["date"] for r in rec["rows"])
         odd = services.mark_odd_rows(store, fx, rec)
         seen = copies.explain(store, rec)
-        return page(request, "review.html", rec=rec, odd=odd, doc=doc, is_image=is_image, counts=seen["counts"],
+        return page(request, "review.html", settle=rec["status"] == "staged" and rec["format"] in store.PRIORITY, rec=rec, odd=odd, doc=doc, is_image=is_image, counts=seen["counts"],
                     total=len(rec["rows"]) + len(rec.get("left_out", [])),
                     span=(dates[0], dates[-1]) if dates else None,
                     rows_json=script_json({"rows": seen["rows"], "folds": seen["folds"], "columns": [c[:2] for c in copies.COLUMNS],
@@ -830,6 +830,23 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/fix-duplicates")
     async def fix_duplicates():
         return {"ok": True, "fixed": guard(services.fix_duplicates, store)}
+
+    @app.post("/api/settle-waiting")
+    def settle_waiting():
+        """Opening the Import page or a review: the waiting files that only repeat Schwab's copies are done."""
+        return {"ok": True, "changed": len(guard(store.settle_waiting)["lines"])}
+
+    @app.post("/api/settled/seen")
+    def settled_seen():
+        store.settled(seen=True)
+        return {"ok": True, "message": "OK"}
+
+    @app.post("/api/missed-trades/{what}")
+    def missed_trades(what: str):
+        """Dashboard: transactions of imported confirmations that no row counts: add them, or leave them out."""
+        if what not in ("add", "keep-out"):
+            raise HTTPException(404)
+        return {"ok": True, "changed": guard(store.add_missed_trades, what == "keep-out")}
 
     @app.post("/api/restore-vests/{what}")
     def restore_vests(what: str):

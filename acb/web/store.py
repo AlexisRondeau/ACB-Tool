@@ -18,7 +18,7 @@ import json
 import re
 import tomllib
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -387,6 +387,7 @@ class Store:
         copy_dates: dict[str, str] = {}   # vest added -> the date on Schwab's copy (noted on the vest on accept)
         name = _safe_name(filename)
         unreadable = ""
+        numbered = False
         try:
             if ext == ".csv":
                 fmt = "adjustedcostbase.ca" if acbca.detect(path) else schwab.detect(path)
@@ -434,6 +435,7 @@ class Store:
                 elif etrade.detect_trade_confirmation(text):
                     fmt = "etrade-trade-confirmation"
                     txns, warnings = etrade.parse_trade_confirmation(text, name)
+                    existing, numbered = self._tell_apart(txns, existing, doc_hash), True
                     txns = self._match(fmt, txns, existing, name, m)
                 elif etrade.detect_merger_statement(text):
                     fmt = "etrade-merger-statement"
@@ -448,10 +450,12 @@ class Store:
                 elif fidelity.detect_sale_confirmation(text):
                     fmt = "fidelity-trade-confirmation"
                     txns, warnings = fidelity.parse_sale_confirmation(text, name)
+                    existing, numbered = self._tell_apart(txns, existing, doc_hash), True
                     txns = self._match(fmt, txns, existing, name, m)
                 elif fidelity.detect_rsu_confirmation(text):
                     fmt = "fidelity-rsu-confirmation"
                     txns, warnings = fidelity.parse_rsu_confirmation(text, _safe_name(filename))
+                    existing, numbered = self._tell_apart(txns, existing, doc_hash), True
                     self._replace_copies(txns, existing, replaces, copy_dates)
                     txns = self._match(fmt, txns, existing, name, m)
                 elif fidelity.detect_year_end(text):
@@ -496,12 +500,12 @@ class Store:
         warnings += m.warnings
         if m.updates:
             self.update_many(m.updates)
-            existing = self.txns()
+            existing = self.with_numbers(self.txns()) if numbered else self.txns()
         if m.proof:
             self.link(doc_hash, m.proof)
         # a confirmation is not a duplicate of the summary row just cut down to make room for it (same day, and
         # maybe the same shares: 30 of 60)
-        rows = self._mark_other_securities(self.classify(txns, [x for x in existing if x.source not in m.reduced]),
+        rows = self._mark_other_securities(self.classify(txns, [x for x in existing if x.source not in m.reduced], doc_hash),
                                            txns, existing)
         took = self._take_over(rows, txns, replaces, copy_dates, doc_hash, name)
         if replaces:
@@ -820,6 +824,103 @@ class Store:
         self._write_json("deleted.json", [d for d in self.deleted() if d["source"] not in gone])
         return len(found)
 
+    # ---------- files waiting since before their vests had priority ----------
+    PRIORITY = ("fidelity-rsu-confirmation", "fidelity-year-end")      # have priority over Schwab's copy (_take_over)
+
+    def may_settle(self) -> bool:
+        return any(r.get("format") in self.PRIORITY for r in self.pending_imports())
+
+    def settle_waiting(self) -> dict:
+        """Files that wait for a review only because of Schwab's copies: their vests take the place of the copies, as at
+        upload, and a file with nothing else to review is done. What was done is kept until the person has seen it."""
+        files, lines = [], []
+        for imp in self.pending_imports():
+            if imp.get("format") not in self.PRIORITY:
+                continue
+            rec = self.reclassify(imp["id"])
+            txns = [journal.row_to_txn(r["row"]) for r in rec["rows"]]
+            replaces, dates = {}, {}
+            self._replace_copies([t for t in txns if t.kind == Kind.VEST], self.with_numbers(self.txns()), replaces, dates)
+            took = self._take_over(rec["rows"], txns, replaces, dates, rec["doc"], rec["filename"]) if replaces else {}
+            if not took:
+                continue
+            lines += [x["line"] for x in took.values()]
+            rec.update(replaces=replaces, copy_dates=dates, took=sorted({*rec.get("took", []), *took}))
+            rec["known"] = {**rec.get("known", {}), **{s: x["why"] for s, x in took.items()}}
+            rec["known_match"] = {**rec.get("known_match", {}), **{s: [s] for s in took}}
+            rec["warnings"] = [w for w in rec["warnings"] if "Schwab's copy" not in w]
+            if all(r["status"] == "already_imported" for r in rec["rows"]):
+                files.append(rec["filename"])
+                rec.update(status="accepted", accepted_at=_now(), already=len(rec["rows"]) + len(rec.get("left_out", [])),
+                           outcome=took_over_message(list(took.values())))
+            self._write_json(f"staging/{rec['id']}.json", rec)
+            self._save_import({k: v for k, v in rec.items() if k not in NOT_IN_SUMMARY} | {
+                "proposed": len(rec["rows"]), "note": imp.get("note", "")})
+        if lines:
+            meta = self._read_json("meta.json", {})
+            old = meta.get("settled") or {"files": [], "lines": []}
+            meta["settled"] = {"files": old["files"] + files, "lines": old["lines"] + lines}
+            self._write_json("meta.json", meta)
+        return {"files": files, "lines": lines}
+
+    def settled(self, seen: bool = False) -> dict | None:
+        """What settle_waiting did, until the person has seen it."""
+        meta = self._read_json("meta.json", {})
+        if seen and meta.pop("settled", None):
+            self._write_json("meta.json", meta)
+        return meta.get("settled")
+
+    # ---------- trades missed because another one had the same values ----------
+    def missed_trades(self, txns: list[Txn]) -> list[tuple[Txn, str]]:
+        """(transaction, document) for confirmations already imported that hold a transaction no row counts: an earlier
+        version took it for another one with the same values. Only when their transaction numbers differ, and the day's
+        total is too low (a summary may count it in another row)."""
+        groups: dict[tuple, dict[str, tuple[Txn, str]]] = {}
+        for t, doc in self._confirmations_read():
+            if n := dedupe.number_of(t):
+                groups.setdefault((*journal.fingerprint(t), t.lot, t.account), {}).setdefault(n, (t, doc))
+        groups = {k: g for k, g in groups.items() if len(g) > 1}
+        if not groups:
+            return []
+        said = set(self._read_json("meta.json", {}).get("trades_not_missing", []))
+        gone = {tuple(d["fingerprint"]) for d in self.deleted() if not (d.get("reason") or "").startswith(self.COPY_REASON)}
+        numbered = self.with_numbers(txns)
+        out = []
+        for key, g in groups.items():
+            t0 = next(iter(g.values()))[0]
+            if key[:8] in gone:
+                continue                                       # deleted by the person: their decision
+            if t0.kind == Kind.VEST:                            # counted from this broker or from Schwab's copy
+                near = lambda x: (x.kind == Kind.VEST and x.symbol == t0.symbol and dedupe.received(x) == t0.qty
+                                  and abs((x.date - t0.date).days) <= dedupe.DAYS)
+                conf = {(t.lot, dedupe.number_of(t)) for t, _ in self._confirmations_read() if near(t) and dedupe.number_of(t)}
+                missing = len(conf) - sum(map(near, txns))
+            else:
+                day = lambda x: x.kind == t0.kind and (x.symbol, x.date, x.account) == (t0.symbol, t0.date, t0.account)
+                conf = {(journal.fingerprint(t), dedupe.number_of(t)): t.qty for t, _ in self._confirmations_read()
+                        if day(t) and dedupe.number_of(t)}
+                missing = int((sum(conf.values()) - sum((x.qty for x in txns if day(x)), Decimal(0))) / t0.qty)
+            have = {dedupe.number_of(x) for x in numbered if dedupe.same_kind_of_file(x, t0)}
+            left = [(n, t, doc) for n, (t, doc) in g.items() if n not in have]
+            out += [(replace(t, source=f"{t.source}:{n}"), doc) for n, t, doc in left[:max(0, min(missing, len(g) - 1))]
+                    if f"{t.source}:{n}" not in said]
+        return out
+
+    def add_missed_trades(self, keep_out: bool = False) -> int:
+        """Dashboard: add the transactions of missed_trades (or, with keep_out, stop saying they're missing)."""
+        found = self.missed_trades(self.txns())
+        if keep_out:
+            meta = self._read_json("meta.json", {})
+            meta["trades_not_missing"] = sorted(set(meta.get("trades_not_missing", [])) | {t.source for t, _ in found})
+            self._write_json("meta.json", meta)
+            self.log("trades.not_missing", sources=[t.source for t, _ in found])
+            return len(found)
+        for t, doc in found:
+            self.add(journal.txn_to_row(t), "in an imported confirmation, but an earlier version took it for another trade")
+            if doc in self.documents():
+                self.link(doc, [t.source])
+        return len(found)
+
     def note_copies(self, pairs: list[tuple[Txn, date]]) -> None:
         """(vest kept, date on Schwab's copy of it): say on the kept vest when Schwab lists it on another day."""
         changes = [(o.source, {"note": n}, "Schwab's copy of this vest has another date")
@@ -892,11 +993,12 @@ class Store:
         another row) stays in the review. Returns {vest: {"line", "why"}} and takes these out of `replaces`."""
         journal_rows = self.txns()
         by = {x.source: x for x in journal_rows}
+        of_schwab = lambda r: len(r["match"]) == 1 and dedupe.is_copy_source(r["match"][0])
         out, noted = {}, []
         for r, t in zip(rows, txns):
             old = by.get(replaces.get(t.source, ""))
-            if old is None or t.source in by or r["status"] not in ("new", "possible_duplicate") or (
-                    r["status"] == "possible_duplicate" and r["match"] != [old.source]):
+            if old is None or t.source in by or not (r["status"] == "new" or r["status"] in (
+                    "possible_duplicate", "already_imported") and of_schwab(r)):
                 continue
             day = lambda d: f"{d:%b} {d.day}, {d.year}"
             changed = [f"{what} corrected to {a} (Schwab's copy said {b})" for what, a, b in (
@@ -920,14 +1022,76 @@ class Store:
         self.log("import.take_over", filename=filename, added=list(out))
         return out
 
-    def classify(self, txns: list[Txn], existing: list[Txn] | None = None) -> list[dict]:
+    def _confirmations_read(self) -> list[tuple[Txn, str]]:
+        """(transaction, document) for each one in the confirmations already imported, read again from their text: earlier
+        versions didn't note the transaction number. Remembered until the imports change."""
+        stamp = self._stamp("imports.json")
+        cached = getattr(self, "_confs_read", None)
+        if not cached or cached[0] != stamp:
+            parsers = {"fidelity-rsu-confirmation": fidelity.parse_rsu_confirmation,
+                       "fidelity-trade-confirmation": fidelity.parse_sale_confirmation,
+                       "etrade-trade-confirmation": etrade.parse_trade_confirmation}
+            out = []
+            for imp in self.imports():
+                if imp.get("format") in parsers and imp["status"] == "accepted":
+                    try:
+                        found = parsers[imp["format"]](self.staged(imp["id"])["text"], imp["filename"])[0]
+                    except Exception:           # an old or damaged record: nothing to learn from it
+                        continue
+                    out += [(t, imp["doc"]) for t in found]
+            cached = self._confs_read = (stamp, out)
+        return cached[1]
+
+    def with_numbers(self, txns: list[Txn]) -> list[Txn]:
+        """These transactions with the transaction number of the confirmation they came from in the note (copies: the
+        journal isn't changed)."""
+        read = {(t.source, doc): dedupe.number_of(t) for t, doc in self._confirmations_read()}
+        if not any(read.values()):
+            return txns
+        links = self.documents_by_source()
+        out = []
+        for t in txns:
+            n = "" if dedupe.number_of(t) else next(
+                (n for d in links.get(t.source, []) if (n := read.get((t.source, d["sha256"])))), "")
+            out.append(replace(t, note=f"{t.note} | {dedupe.NUMBER_NOTE}{n}" if t.note else dedupe.NUMBER_NOTE + n) if n else t)
+        return out
+
+    def _tell_apart(self, txns: list[Txn], existing: list[Txn], doc: str) -> list[Txn]:
+        """Rows of a confirmation whose id is taken by another transaction with the same values (its number differs, or
+        there's no number and it's another file) get an id of their own. Returns `existing` with its numbers noted."""
+        existing = self.with_numbers(existing)
+        by = {x.source: x for x in existing}
+        links = self.documents_by_source()
+        mine: dict[str, Txn] = {}
+        for t in txns:
+            base, x = t.source, by.get(t.source)
+            if x is not None and dedupe.different_event(t, x):
+                t.source = f"{base}:{dedupe.number_of(t)}"
+            elif x is not None and dedupe.unnumbered(t, x) and not self._from(doc, x, links):
+                t.source = f"{base}:{dedupe.number_of(t) or doc[:8]}"
+            k = 2
+            while t.source in mine:                     # the same values twice in this file
+                n = dedupe.number_of(t)
+                t.source = f"{base}:{n}" if n and f"{base}:{n}" not in mine else f"{base}:{k}"
+                k += 1
+            mine[t.source] = t
+        return existing
+
+    @staticmethod
+    def _from(doc: str, x: Txn, links: dict) -> bool:
+        return any(d["sha256"] == doc for d in links.get(x.source, []))
+
+    def classify(self, txns: list[Txn], existing: list[Txn] | None = None, doc: str = "") -> list[dict]:
         """Decide, for each proposed row, whether it's already in the journal. Matching is one-to-one:
         each existing transaction can account for at most one proposed row, so two genuinely identical
         trades on the same day stay two while a re-imported copy is recognised.
 
         Order: same id (re-import of the same file) > same content (same transaction from another
         export, whatever its formatting) > before the covered history > deleted earlier > looks similar
-        (same kind of event, quantity, within 3 days: left for you to decide)."""
+        (same kind of event, quantity, within 3 days: left for you to decide).
+
+        Two confirmations with different transaction numbers are never the same transaction. When a trade confirmation has
+        no number, only its own file (`doc`) proves that it's the same one: otherwise it's left for you to decide."""
         existing = self.txns() if existing is None else existing
         by_source = {x.source: x for x in existing if x.source}
         by_fp: dict[tuple, list[Txn]] = {}
@@ -937,6 +1101,8 @@ class Store:
         tomb_src = {d["source"] for d in self.deleted()}
         tomb_fp: dict[tuple, int] = {}
         for d in self.deleted():
+            if (d.get("reason") or "").startswith(self.COPY_REASON):
+                continue                  # the app left out Schwab's copy: that says nothing about the vest itself
             fp = tuple(d["fingerprint"])
             tomb_fp[fp] = tomb_fp.get(fp, 0) + 1
         locks = self.locks()
@@ -951,16 +1117,34 @@ class Store:
             if x is not None and id(x) not in used:
                 used.add(id(x))
                 mark(i, "already_imported", "Already in your transactions (same row imported before).", x)
+        links = self.documents_by_source() if doc else {}
+        unsure = lambda t, x: bool(doc) and dedupe.unnumbered(t, x) and not self._from(doc, x, links)
         # (2 and 5: the same award first, so that two awards of one size vesting the same day find their own row)
         passes = [(i, t, own) for own in (True, False) for i, t in enumerate(txns)]
         for i, t, own in passes:                                  # 2) same content
             if out[i] is None:
-                x = next((c for c in by_fp.get(journal.fingerprint(t), []) if id(c) not in used
-                          and not dedupe.different_grant(c, t) and (not own or c.lot and c.lot == t.lot)), None)
-                if x is not None:
+                x = next((c for c in sorted(by_fp.get(journal.fingerprint(t), []), key=lambda c: unsure(t, c)) if id(c) not in used
+                          and not dedupe.different_event(c, t) and (not own or c.lot and c.lot == t.lot)), None)
+                if x is not None and unsure(t, x):
+                    used.add(id(x))
+                    mark(i, "possible_duplicate", "Same day, shares, price and fees as a trade already in from another file, and "
+                         "no transaction number to tell them apart. Is it the same trade, or a second one?", x)
+                    out[i]["unsure"] = True
+                elif x is not None:
                     used.add(id(x))
                     mark(i, "already_imported", f"Already in your transactions ({x.date} {x.kind.value} "
                                                 f"{x.qty.normalize():f} {x.symbol}, from {x.account or 'an earlier import'}).", x)
+        first: dict[tuple, Txn] = {}
+        for i, t in enumerate(txns):                              # the same trade twice in this file
+            if doc and out[i] is None and t.source.startswith(dedupe.SALE_CONFS):
+                x = first.setdefault(journal.fingerprint(t), t)
+                if x is not t and not dedupe.different_event(x, t):
+                    if dedupe.unnumbered(x, t):
+                        mark(i, "possible_duplicate", "This file has two trades with the same day, shares, price and fees, and no "
+                             "transaction number to tell them apart. Is it the same trade twice, or a second one?", x)
+                        out[i]["unsure"] = True
+                    else:
+                        mark(i, "already_imported", "This file has the same confirmation twice (same transaction number).", x)
         for i, t in enumerate(txns):                              # 3) covered history / opening balance
             if out[i] is None and t.kind != Kind.OPENING:
                 cover = [x.date for x in existing if x.kind == Kind.OPENING and x.symbol == t.symbol]
@@ -981,7 +1165,7 @@ class Store:
         for i, t, own in passes:                                  # 5) similar
             if out[i] is None:
                 x = next((c for c in existing if id(c) not in used and c.symbol == t.symbol
-                          and not dedupe.different_grant(c, t) and (not own or c.lot and c.lot == t.lot)
+                          and not dedupe.different_event(c, t) and (not own or c.lot and c.lot == t.lot)
                           and fam(c.kind) == fam(t.kind) and c.qty == t.qty and abs((c.date - t.date).days) <= 3
                           and (t.kind not in (Kind.DIVIDEND, Kind.WITHHOLDING)
                                or abs(c.amount - t.amount) < Decimal("0.02"))), None)
@@ -1001,13 +1185,13 @@ class Store:
         if rec["status"] != "staged":
             return rec
         txns = [journal.row_to_txn(r["row"]) for r in rec["rows"]]
-        existing = self.txns()
+        existing = self._tell_apart(txns, self.txns(), rec["doc"]) if "confirmation" in (rec["format"] or "") else self.txns()
         reduced = set(rec.get("reduced", []))          # (a summary row cut down for this file isn't a copy of its rows)
-        rows = self._mark_other_securities(self.classify(txns, [x for x in existing if x.source not in reduced]),
+        rows = self._mark_other_securities(self.classify(txns, [x for x in existing if x.source not in reduced], rec["doc"]),
                                            txns, existing)
         # Files accepted since the upload: rows that accept will complete, cut down or leave out (shown, not done yet)
         m = _Match()
-        copies = [journal.row_to_txn(r["row"]) for r in rec["rows"]]
+        copies = [replace(t) for t in txns]
         have = {x.source for x in existing}
         took = set(rec.get("took", []))
         m.known = {s: why for s, why in rec.get("known", {}).items() if s not in have or s in took}
@@ -1093,7 +1277,7 @@ class Store:
         claimed = [journal.row_to_txn(r["row"]) for r in rec["rows"] if r["row"].get("source") not in ticked
                    and r["status"] in ("already_imported", "possible_duplicate")]
         fresh = self.classify(claimed + [journal.row_to_txn(r) for r in cleaned],
-                              [t for t in txns if t.source not in cut])[len(claimed):]
+                              [t for t in self.with_numbers(txns) if t.source not in cut])[len(claimed):]
         self._mark_acbca_copies(fresh, [journal.row_to_txn(r) for r in cleaned], txns)
         for r, f in zip(cleaned, fresh):
             status = r.pop("_status")

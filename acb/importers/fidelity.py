@@ -30,7 +30,7 @@ from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal
 
-from ..dedupe import different_grant
+from ..dedupe import NUMBER_NOTE, different_event
 from ..models import Kind, Txn
 from . import splits
 
@@ -308,6 +308,15 @@ _RSU_GRANT = re.compile(r"Grant ID: ?([A-Z0-9]+)")
 _RSU_FMV = re.compile(r"Fair Market Value: ?\$([\d,]+\.\d+)")
 
 
+# "REF # 24260-1X2ABC": the part after the dash is the TRANS NO. of the confirmation.
+_REF = re.compile(r"REF ?# ?(?:\d+-)?([A-Z0-9]*\d[A-Z0-9]*)\b")
+
+
+def _number(block: str) -> str:
+    m = _REF.search(block)
+    return f" | {NUMBER_NOTE}{m.group(1)}" if m else ""
+
+
 def detect_rsu_confirmation(text: str) -> bool:
     flat = " ".join(text.split())
     return ("FIDELITY STOCK PLAN SERVICES" in flat and "TRANSACTION CONFIRMATION" in flat
@@ -339,6 +348,7 @@ def parse_rsu_confirmation(text: str, filename: str = "") -> tuple[list[Txn], li
                 f"{netted.normalize():f} netted for tax at the market value, {net.normalize():f} received")
         if f != 1:
             note += f" | split-adjusted x{f.normalize():f}"
+        note += _number(block)
         key = hashlib.sha1(f"{grant}|{sym}|{day}|{shares}|{fmv}".encode()).hexdigest()[:12]
         txns.append(Txn(date=day, kind=Kind.VEST, symbol=sym, qty=net * f, price=fmv / f, currency="USD",
                         account="Fidelity Stock Plan", lot=f"{grant}@{day.isoformat()}" if grant else "",
@@ -383,6 +393,7 @@ def parse_sale_confirmation(text: str, filename: str = "") -> tuple[list[Txn], l
         note = f"{SALE_CONF}: sold {qty.normalize():f} at US${price.normalize():f}, fees US${fees:,.2f}"
         if f != 1:
             note += f" | split-adjusted x{f.normalize():f}"
+        note += _number(block)
         key = hashlib.sha1(f"{sym.group(1)}|{d}|{qty}|{price}|{fees}|{a}".encode()).hexdigest()[:12]
         txns.append(Txn(date=d, kind=Kind.SELL, symbol=sym.group(1), qty=qty * f, price=price / f, fees=fees,
                         currency="USD", account="Fidelity Stock Plan", source=f"{SALE_PREFIX}{key}", note=note))
@@ -405,7 +416,7 @@ def already_vested(found: list[Txn], existing: list[Txn], days: int = 3) -> list
         distributed = _distributed(t)
         x = next((x for x in sorted(existing, key=lambda x: x.lot != t.lot) if id(x) not in used and x.kind == Kind.VEST and x.symbol == t.symbol
                   and x.source not in ids and abs((x.date - t.date).days) <= days
-                  and x.qty in (t.qty, distributed) and not different_grant(x, t)), None)
+                  and x.qty in (t.qty, distributed) and not different_event(x, t)), None)
         if x is not None:
             used.add(id(x))
             out.append((t, x))

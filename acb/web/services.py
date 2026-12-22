@@ -401,6 +401,22 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
              {"label": "View transactions", "href": rows_link([t for t, _, _ in lost])},
              {"label": "It's not missing", "post": "/api/restore-vests/keep-out",
               "confirm": "Leave your transactions as they are, and stop showing this?"}])
+    missed = [t for t, _ in store.missed_trades(rows_now)]
+    if missed:
+        n = len(missed)
+        what = lambda t: f"{'vest' if t.kind == Kind.VEST else 'sale' if t.kind == Kind.SELL else 'purchase'}"
+        add("error", f"{n} imported transaction{'s are' if n > 1 else ' is'} not counted",
+            " ".join(f"{t.symbol} {what(t)} of {_q(t.qty)} shares on {t.date} ({dedupe.broker_of(t)}, transaction number "
+                     f"{dedupe.number_of(t)})." for t in missed[:10]) + (f" And {n - 10} more." if n > 10 else "")
+            + " Another confirmation has the same day, shares and price but another transaction number, and an earlier version "
+            "of the app took them for the same one. Your share count and gains are wrong until you add "
+            + ("them." if n > 1 else "it."),
+            [{"label": "Add " + ("them" if n > 1 else "it"), "post": "/api/missed-trades/add", "primary": True,
+              "confirm": f"Add {n} transaction(s) from your imported confirmations? Your share count, ACB and gains are "
+                         "recalculated. It's kept in the change log."},
+             {"label": "View transactions", "href": rows_link(missed)},
+             {"label": "It's not missing", "post": "/api/missed-trades/keep-out",
+              "confirm": "Leave your transactions as they are, and stop showing this?"}])
     for level, title, detail, actions in schwab_checks(snap.txns):
         add(level, title, detail, actions)
     gaps = [g for g in coverage(snap.txns) if g["espp"] and "borrowed" not in g["text"]]

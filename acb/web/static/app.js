@@ -256,6 +256,14 @@ async function deleteTxn() {
   txnDialog().close(); toast("Deleted"); setTimeout(() => reloadPage(), 300);
 }
 
+// Something to do as soon as a page opens (data-auto-post): then the page is shown again if it changed anything.
+async function initAutoPost() {
+  const el = $("[data-auto-post]"); if (!el) return;
+  const url = el.dataset.autoPost; el.removeAttribute("data-auto-post");
+  const j = await api("POST", url, {});
+  if (j.changed && el.isConnected) reloadPage();
+}
+
 /* ---------------- import review ---------------- */
 function initReview() {
   // Discard works whether or not any rows could be read (e.g. a PDF with nothing recognised).
@@ -289,7 +297,7 @@ function initReview() {
     const line = (label, cells, from, open) => [["th", label], ...used.map(([k]) => ["td", cells[k] || "–", (r.diff || []).includes(k) ? "differs" : ""]),
                                                 ["td", from, "from"], ["td", open || ""]];
     let grid = [["", ...used.map(c => c[1]), "From", ""].map(name => ["th", name]), line("This file", r.cells, tbl.dataset.file),
-                ...r.there.map(x => line("Already there", x.cells, fileLink(x), openLink(x)))];
+                ...r.there.map(x => line(x.here ? "Also in this file" : "Already there", x.cells, fileLink(x), x.here ? "" : openLink(x)))];
     if (innerWidth < 700) grid = grid[0].map((_, i) => grid.map(l => l[i]));       // phone: one column per transaction
     const t = el("table", "compare");
     for (const l of grid) { const row = el("tr"); for (const [tag, content, cls] of l) { const c = el(tag, cls || ""); c.append(content); row.append(c); } t.append(row); }
@@ -681,7 +689,7 @@ window.acbInit = () => {
     p.textContent = "The rows of this file can't be shown. Your data is fine and nothing was added. Reload the page; if it happens again, close every ACB Tracker tab and open it again.";
     $("#review-table")?.before(p);
   }
-  initCharts(); initSymbolTabs(); localTimes(); versionTag(); whatsNew();
+  initCharts(); initSymbolTabs(); localTimes(); versionTag(); whatsNew(); initAutoPost();
   $("#reset-form")?.addEventListener("submit", acbReset);
   initWhatif(); initProvince();
   const of = $("#opening-form");

@@ -124,6 +124,33 @@ def copy_why(original: Txn) -> str:
                            qty=f"{received(original).normalize():f}")
 
 
+NUMBER_NOTE = "trans. no. "
+_NUMBER = re.compile(re.escape(NUMBER_NOTE) + r"([A-Z0-9]+)")
+SALE_CONFS = tuple(p for _, p, _ in SALES)
+
+
+def number_of(t: Txn) -> str:
+    """The broker's transaction number, noted from its confirmation."""
+    m = _NUMBER.search(t.note or "")
+    return m.group(1) if m else ""
+
+
+def same_kind_of_file(a: Txn, b: Txn) -> bool:
+    return bool(a.source and b.source) and _ID.split(a.source)[0] == _ID.split(b.source)[0]
+
+
+def unnumbered(a: Txn, b: Txn) -> bool:
+    """Two trade confirmations that nothing tells apart if their values are equal: at least one has no transaction number."""
+    return a.source.startswith(SALE_CONFS) and same_kind_of_file(a, b) and not (number_of(a) and number_of(b))
+
+
+def different_event(a: Txn, b: Txn) -> bool:
+    """From the same kind of file, with different transaction numbers or awards: never the same transaction, even when
+    every value is equal."""
+    x, y = number_of(a), number_of(b)
+    return bool(x and y and x != y and same_kind_of_file(a, b)) or different_grant(a, b)
+
+
 def different_grant(a: Txn, b: Txn) -> bool:
     """Two vests of different awards from the same kind of file: never the same vest, even with the same shares and
     date. (Two kinds of files may write an award's number differently, so there only the shares are compared.)"""
