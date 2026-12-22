@@ -2,6 +2,8 @@
   {
     "date": "2026-12-22",
     "items": [
+      "Simpler “What if I sell?”: just the security, shares and price, with a Sell all shortcut. When you'd sell at a loss, it says how much is denied because of a recent vest and between which dates the full loss would count. For Broadcom it knows the usual vest dates.",
+      "The menu on the left fits on the screen without scrolling, on tablets and small laptops too.",
       "Simpler Import page: files waiting for your review are in a box at the top. One short list per broker says which files you must have, which ones you need only in some cases, and where to click. It also shows the years you've imported and any that seem to be missing. Imported files are grouped by broker, newest year first. On a tablet or phone, tables and long file names no longer overlap or run off the page.",
       "Tax audit: the calculations were checked against hand-worked examples and a second, separate calculator, and broker files were imported in every order. The points below were fixed, and the checks now run before every update.",
       "Check your past years: if a loss sale was filled in several parts, too much of the loss may have been denied. The loss sales of one day now count as one sale, however your broker split the order.",

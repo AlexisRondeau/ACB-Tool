@@ -14,7 +14,7 @@ from ..engine import Options, SecurityResult, compute, fx_date, link_sell_to_cov
 from ..fx import FIRST_DAILY_SERIES_DATE, BankOfCanadaFx, FxError
 from ..importers import etrade, fidelity, splits
 from ..income import summarize as income_summary
-from ..models import Kind, Txn
+from ..models import ACQUISITIONS, Kind, Txn
 from .store import Store
 
 ZERO = Decimal(0)
@@ -912,72 +912,131 @@ def refresh_rates(fx) -> str:
             else f"Rates are up to date. Newest: {day}.")
 
 
-def expected_next_acquisition(txns: list[Txn], symbol: str, today: date) -> date | None:
-    """Guess the next vest/ESPP date from the usual gap between the last ones (e.g. quarterly vests)."""
-    days = sorted({t.date for t in txns if t.symbol == symbol and t.kind in (Kind.VEST, Kind.ESPP)})
-    if len(days) < 2:
-        return None
-    gaps = sorted((b - a).days for a, b in zip(days, days[1:]) if (b - a).days >= 20)[-6:]
-    if not gaps:
-        return None
-    gap = gaps[len(gaps) // 2]
-    nxt = days[-1] + timedelta(days=gap)
-    while nxt < today:
-        nxt += timedelta(days=gap)
-    return nxt
+# Usual vest days of plans we know: (month, day) of the RSU vests, and the months that are also ESPP purchases.
+PLAN_DATES = {"AVGO": ([(3, 15), (6, 15), (9, 15), (12, 15)], (3, 9))}
+WINDOW = timedelta(days=30)             # superficial loss: acquired from 30 days before to 30 days after the sale
+
+
+def plan_dates(txns: list[Txn], symbol: str, today: date) -> list[date]:
+    """The expected vest and ESPP dates, from a month ago to a year from now: the plan's usual days, or for another
+    company the usual gap between the last ones. Empty once nothing has vested for over a year (they left the plan)."""
+    past = sorted({t.date for t in txns if t.symbol == symbol and t.kind in (Kind.VEST, Kind.ESPP)})
+    if not past or (today - past[-1]).days > 370:
+        return []
+    out = []
+    if symbol in PLAN_DATES:
+        days, espp = PLAN_DATES[symbol]
+        if not any(t.symbol == symbol and t.kind == Kind.VEST for t in txns):
+            days = [d for d in days if d[0] in espp]
+        for y in (today.year - 1, today.year, today.year + 1):
+            for m, day in days:
+                d = date(y, m, day)
+                out.append(d - timedelta(days=max(0, d.weekday() - 4)))     # a weekend: the Friday before
+    else:
+        gaps = sorted((b - a).days for a, b in zip(past, past[1:]) if (b - a).days >= 20)[-6:]
+        if gaps:
+            d, gap = past[-1], timedelta(days=gaps[len(gaps) // 2])
+            while (d := d + gap) <= today + timedelta(days=370):
+                out.append(d)
+    return [d for d in out if today - WINDOW <= d <= today + timedelta(days=370)]
+
+
+def full_loss_dates(acquired: list[date], expected: list[date], today: date) -> tuple[date, date | None, date | None]:
+    """The next days when a loss would count in full: (from, until, next vest). No share is acquired in the 30 days
+    before or after any of them. until is None when no later vest is known."""
+    start = max([today] + [d + WINDOW + timedelta(days=1) for d in acquired])
+    for d in sorted(expected):
+        if start <= (end := d - WINDOW - timedelta(days=1)):
+            return start, end, d
+        start = max(start, d + WINDOW + timedelta(days=1))
+    return start, None, None
+
+
+def _day(d: date) -> str:
+    return f"{d:%b} {d.day}, {d.year}"
+
+
+def _loss_notes(store: Store, txns: list[Txn], symbol: str, today: date, denied: Decimal, sells_all: bool) -> list:
+    """Why part of a loss is denied, and when it would count in full."""
+    acquired = sorted({t.date for t in txns if t.symbol == symbol and t.kind in ACQUISITIONS and today - WINDOW <= t.date <= today})
+    expected = plan_dates(txns, symbol, today)
+    # a vest that should have happened by now, but isn't in the app (or was, on a slightly different day)
+    late = [d for d in expected if d <= today
+            and not any(t.symbol == symbol and t.kind in ACQUISITIONS and abs((t.date - d).days) <= 7 for t in txns)]
+    ahead = [d for d in expected if d > today and not any(abs((a - d).days) <= 7 for a in acquired)]
+    soon = [d for d in ahead if d <= today + WINDOW]
+    notes = []
+    if denied:
+        notes.append(("warn", f"C${denied:,.2f} of the loss is denied for now: you acquired {symbol} shares on "
+                              f"{' and '.join(_day(d) for d in acquired)}, within 30 days of this sale (superficial loss). "
+                              "It isn't lost: it's added to the ACB of the shares you keep."))
+    for d in late:
+        notes.append(("warn", f"The vest or ESPP purchase expected around {_day(d)} isn't in the app yet, and it can deny "
+                              "part of this loss. Import it first for the right amount."))
+    if soon:
+        notes.append(("warn", f"The next vest or ESPP purchase is expected around {_day(soon[0])}, within 30 days after "
+                              "this sale: more of the loss would be denied if you keep those shares."))
+    start, end, nxt = full_loss_dates(acquired + late, ahead, today)
+    then = f" (next vest or ESPP expected around {_day(nxt)})" if nxt else ""
+    if start == today:
+        if end:
+            notes.append(("info", f"The full loss counts if you sell by {_day(end)}{then}."))
+    elif sells_all and not denied and not soon and not late:
+        notes.append(("info", f"You'd keep no {symbol} shares, so the full loss counts as long as you acquire none until "
+                              f"{_day(today + WINDOW)}."))
+    elif end:
+        notes.append(("tip", f"To claim the full loss, sell between {_day(start)} and {_day(end)}{then}."))
+    else:
+        notes.append(("tip", f"To claim the full loss, sell on {_day(start)} or later."))
+    if drip_plan.state_on(store.drip().get(symbol, []), today):
+        notes.append(("warn", f"DRIP is on for {symbol}: a dividend reinvested in the 30 days before or after the sale "
+                              "also denies part of the loss. To avoid it, turn DRIP off at your broker first and record "
+                              "it in Settings."))
+    notes.append(("info", f"{symbol} shares bought in those 30 days by your spouse, or in your RRSP or TFSA, also count, "
+                          "and so do reinvested dividends. The app can't see purchases in those accounts."))
+    return notes
+
+
+def sellable(snap: Snapshot) -> list[dict]:
+    """The securities that can be sold, with the shares held and the currency they trade in."""
+    usd = {t.symbol for t in snap.txns if t.currency == "USD"} | set(PLAN_DATES)
+    return [{"symbol": s, "held": f"{r.shares.normalize():f}", "currency": "USD" if s in usd else "CAD"}
+            for s, r in snap.results.items() if r.shares > 0]
 
 
 def whatif(store: Store, fx, symbol: str, qty: Decimal, price: Decimal, currency: str, rate: Decimal | None,
-           fees: Decimal, next_acq: date | None) -> dict:
-    """Estimate a sale today without saving anything: same rules as the real calculation."""
+           today: date | None = None) -> dict:
+    """Estimate a sale today without saving anything: same rules as the real calculation. Fees aren't counted."""
     s = store.settings()
-    today = date.today()
+    today = today or date.today()
     symbol = symbol.upper()
     txns = store.txns()
     link_sell_to_cover(txns)
-    held = compute([t for t in txns if t.symbol == symbol], fx,
-                   Options(superficial_loss=bool(s["superficial_loss"]), designate_47_3=bool(s["designate_47_3"]),
-                           fx_settlement=bool(s["fx_settlement"])))
-    held = held[symbol].shares if symbol in held else ZERO
-    sale = Txn(today, Kind.SELL, symbol, qty=qty, price=price, fees=fees, currency=currency.upper(),
-               fx=rate if currency.upper() != "CAD" else None, source="whatif", note="what-if")
     opt = Options(superficial_loss=bool(s["superficial_loss"]), designate_47_3=bool(s["designate_47_3"]),
                   fx_settlement=bool(s["fx_settlement"]))
-    res = compute([t for t in txns if t.symbol == symbol] + [sale], fx, opt)[symbol]
-    d = [x for x in res.dispositions if x.trade_date == today][-1]
+    mine = [t for t in txns if t.symbol == symbol]
+    held = compute(mine, fx, opt)
+    held = held[symbol].shares if symbol in held else ZERO
+    sale = Txn(today, Kind.SELL, symbol, qty=qty, price=price, currency=currency.upper(),
+               fx=rate if currency.upper() != "CAD" else None, source="whatif", note="what-if")
+    res = compute(mine + [sale], fx, opt)[symbol]
+    d = next(x for x in res.dispositions if x.source == "whatif")
     inc, mr = Decimal(str(s["inclusion_rate"])), Decimal(str(s["marginal_rate"]))
     taxable = d.gain * inc
     notes = []
     if qty > held:
         notes.append(("error", f"You hold {held.normalize():f} {symbol} shares; selling {qty.normalize():f} is more than that."))
-    guess = expected_next_acquisition(txns, symbol, today)
-    nxt = next_acq or guess
     if d.raw_gain < 0:
+        if s["superficial_loss"]:
+            notes += _loss_notes(store, txns, symbol, today, d.denied_loss, qty >= held)
         notes.append(("info", "A capital loss only offsets capital gains: this year's, those of the 3 previous years "
                               "(form T1A / TP-1012.A) or future ones. It doesn't reduce tax on your salary."))
-        if d.denied_loss:
-            notes.append(("warn", f"Superficial loss: C${d.denied_loss:,.2f} of the loss would be denied, because "
-                                  f"{symbol} shares were acquired in the 30 days before (or you keep shares bought then). "
-                                  "It's added to the ACB of the shares you keep."))
-        if nxt and today < nxt <= today + timedelta(days=30):
-            notes.append(("warn", f"A vest or ESPP purchase {'is expected' if not next_acq else 'is planned'} on {nxt}, "
-                                  "within 30 days after this sale: the loss would be denied if you still hold those "
-                                  "shares 30 days after the sale."))
-        elif nxt:
-            notes.append(("info", f"Next vest/ESPP {'expected around' if not next_acq else 'on'} {nxt}: more than "
-                                  "30 days away, so it doesn't affect this loss."))
-        if drip_plan.state_on(store.drip().get(symbol, []), today):
-            notes.append(("warn", f"DRIP is on for {symbol}: a dividend reinvested in the 30 days after this sale buys "
-                                  "shares and denies part of the loss (in proportion to the shares bought). To avoid "
-                                  "it, turn DRIP off at your broker before selling and record it in Settings."))
-    else:
-        notes.append(("info", "A gain isn't affected by the superficial-loss rule."))
     return {"symbol": symbol, "held": f"{held.normalize():f}", "proceeds": f"{d.proceeds:,.2f}",
-            "outlays": f"{d.outlays:,.2f}", "acb": f"{d.acb:,.2f}", "gain": f"{d.gain:,.2f}",
+            "acb": f"{d.acb:,.2f}", "gain": f"{d.gain:,.2f}", "loss": d.raw_gain < 0,
             "denied": f"{d.denied_loss:,.2f}", "taxable": f"{taxable:,.2f}",
             "tax": f"{max(taxable, ZERO) * mr:,.2f}", "marginal_rate": f"{mr:.2%}", "inclusion": f"{inc:.0%}",
             "acb_per_share": f"{(d.acb / qty) if qty else ZERO:,.2f}", "negative": d.gain < 0,
-            "tax_year": d.settle_date.year, "next_expected": guess.isoformat() if guess else "",
+            "tax_year": d.settle_date.year,
             "notes": [{"level": lv, "text": t} for lv, t in notes]}
 
 

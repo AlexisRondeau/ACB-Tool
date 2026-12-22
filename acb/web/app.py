@@ -235,7 +235,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                     issues=services.issue_badge(store, lambda: snap, items=h),
                     series=script_json(services.series(snap)), year_cards=year_cards,
                     imports=list(reversed(data.imports))[:8], pending=len(data.pending), settings=snap.settings,
-                    usd=services.usd_view(snap, fx), this_year=date.today().year, YEAR_STATUSES=YEAR_STATUSES,
+                    usd=services.usd_view(snap, fx), sellable=services.sellable(snap), this_year=date.today().year, YEAR_STATUSES=YEAR_STATUSES,
                     daily={sym: services.daily_ledger(snap, sym) for sym, r in snap.results.items() if r.shares})
 
     @app.get("/transactions", response_class=HTMLResponse)
@@ -735,14 +735,12 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         try:
             qty, price = Decimal(str(b["qty"])), Decimal(str(b["price"]))
             rate = Decimal(str(b["fx"])) if b.get("fx") else None
-            fees = Decimal(str(b.get("fees") or 0))
-            nxt = date.fromisoformat(b["next_acq"]) if b.get("next_acq") else None
         except (KeyError, ArithmeticError, ValueError):
             raise HTTPException(400, "Enter the number of shares and a price")
         if qty <= 0 or price <= 0:
             raise HTTPException(400, "Shares and price must be above 0")
         try:
-            return guard(services.whatif, store, fx, b["symbol"], qty, price, b.get("currency", "USD"), rate, fees, nxt)
+            return guard(services.whatif, store, fx, b["symbol"], qty, price, b.get("currency", "USD"), rate)
         except FxError as e:
             raise HTTPException(400, f"{e} Enter the exchange rate yourself.")
 

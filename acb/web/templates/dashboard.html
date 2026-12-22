@@ -139,21 +139,23 @@
 {% endif %}
 <script type="application/json" id="series-json">{{ series|safe }}</script>
 
-{% set sellable = snap.results.items()|selectattr("1.shares")|map(attribute="0")|list %}
 {% if sellable %}
 <h2 id="whatif">What if I sell?</h2>
 <form id="whatif-form" class="card">
   <p class="muted" style="margin-top:0">Estimate the gain and tax of a sale today, with the same rules as your real numbers. Nothing is saved.</p>
-  <div class="form-grid">
-    <label>Security<select name="symbol">{% for s in sellable %}<option>{{ s }}</option>{% endfor %}</select></label>
+  <div class="form-grid whatif-grid">
+    <label>Security<select name="symbol">{% for s in sellable %}<option value="{{ s.symbol }}" data-held="{{ s.held }}" data-currency="{{ s.currency }}">{{ s.symbol }}</option>{% endfor %}</select></label>
     <label>Shares to sell<input name="qty" inputmode="decimal" required></label>
-    <label>Price per share<span style="display:flex; gap:4px"><input name="price" inputmode="decimal" required style="flex:1; min-width:0">
-      <select name="currency" style="width:auto"><option>USD</option><option>CAD</option></select></span></label>
-    <label>USD→CAD rate<input name="fx" inputmode="decimal" title="Latest Bank of Canada rate; you can change it"><span class="muted" id="whatif-fx-date" style="font-size:11px"></span></label>
-    <label>Selling fees<input name="fees" inputmode="decimal" placeholder="0"></label>
-    <label>Next vest / ESPP date<input name="next_acq" type="date"><span class="muted" id="whatif-next" style="font-size:11px"></span></label>
+    <label><span>Price per share (<span id="whatif-cur">US$</span>)</span><input name="price" inputmode="decimal" required></label>
+  </div>
+  <p style="margin:6px 0 0"><button type="button" class="linkish" id="whatif-all">Sell all</button></p>
+  <div class="form-grid" id="whatif-more" hidden style="margin-top:8px">
+    <label>Currency of the price<select name="currency"><option>USD</option><option>CAD</option></select></label>
+    <label>USD→CAD rate<input name="fx" inputmode="decimal"></label>
   </div>
   <div class="row" style="margin-top:10px"><button class="primary">Estimate</button></div>
+  <p class="muted" style="font-size:12px; margin:10px 0 0"><span id="whatif-rate"></span><button type="button" class="linkish" id="whatif-change">Change currency or rate</button><br>
+    Selling fees not included: usually a few dollars.</p>
   <div id="whatif-result" hidden style="margin-top:12px"></div>
 </form>
 {% endif %}

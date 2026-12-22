@@ -89,6 +89,13 @@ def check_layout(pg, urls, where):
         for width in (390, 1024, 1280):
             pg.set_viewport_size({"width": width, "height": 900})
             bad += [f"{url} at {width}px: {m}" for m in pg.evaluate(LAYOUT)[:3]]
+    for width, height in ((1280, 800), (1180, 700), (1024, 600), (1280, 500)):        # the menu needs no scrolling
+        pg.set_viewport_size({"width": width, "height": height})
+        over = pg.evaluate("(() => { const s = document.querySelector('.sidebar'), r = s.getBoundingClientRect(); "
+                           "return Math.max(s.scrollHeight - s.clientHeight, Math.round(r.bottom - innerHeight)); })()")
+        if over > 1:
+            bad.append(f"menu cut by {over}px at {width}x{height}")
+    pg.set_viewport_size({"width": 1280, "height": 900})
     check(not bad, f"nothing overlaps or runs off the edge ({where}, {len(urls)} pages, 3 screen sizes) " + "; ".join(bad))
 
 
@@ -273,7 +280,11 @@ def browser_edition(p) -> None:
         pg.wait_for_selector("#whatif-form", timeout=60_000)
         step("opening-balance wizard saves and the dashboard shows the sale calculator")
         pg.select_option("#whatif-form [name=symbol]", "E2EX")
+        pg.click("#whatif-change")
         pg.select_option("#whatif-form [name=currency]", "CAD")
+        pg.click("#whatif-all")
+        check(pg.input_value("#whatif-form [name=qty]") == "10" and pg.inner_text("#whatif-cur") == "C$",
+              "what-if: sell all fills in the shares held")
         pg.fill("#whatif-form [name=qty]", "4")
         pg.fill("#whatif-form [name=price]", "150")
         pg.click("#whatif-form button.primary")

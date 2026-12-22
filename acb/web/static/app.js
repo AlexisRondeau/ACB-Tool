@@ -477,30 +477,44 @@ async function saveVmware(ev) {
 // "What if I sell?" card: latest rate on load, estimate on submit (nothing is saved).
 async function initWhatif() {
   const f = $("#whatif-form"); if (!f) return;
+  const e = f.elements; let day = "";
+  const rate = () => {
+    const usd = e.currency.value === "USD";
+    $("#whatif-cur").textContent = usd ? "US$" : "C$"; e.fx.disabled = !usd;
+    $("#whatif-rate").textContent = usd && e.fx.value ? `Exchange rate ${e.fx.value}${day ? `, Bank of Canada, ${day}` : ""} · ` : "";
+  };
+  const pick = () => {
+    const o = e.symbol.selectedOptions[0]; e.currency.value = o.dataset.currency;
+    $("#whatif-all").textContent = `Sell all ${o.dataset.held} shares`; $("#whatif-result").hidden = true; rate();
+  };
   f.addEventListener("submit", runWhatif);
-  f.elements.currency.addEventListener("change", () => { f.elements.fx.disabled = f.elements.currency.value === "CAD"; });
+  e.symbol.addEventListener("change", pick);
+  e.currency.addEventListener("change", rate);
+  e.fx.addEventListener("input", () => { day = ""; rate(); });
+  $("#whatif-all").addEventListener("click", () => { e.qty.value = e.symbol.selectedOptions[0].dataset.held; e.price.focus(); });
+  $("#whatif-change").addEventListener("click", () => { const m = $("#whatif-more"); m.hidden = !m.hidden; });
+  pick();
   try {
     const j = await api("GET", "/api/fx/USD");
-    if (j.rate && !f.elements.fx.value) { f.elements.fx.value = j.rate; $("#whatif-fx-date").textContent = `Bank of Canada, ${j.date}`; }
-  } catch (e) {}
+    if (j.rate && !e.fx.value) { e.fx.value = j.rate; day = j.date; rate(); }
+  } catch (err) {}
 }
 async function runWhatif(ev) {
   ev.preventDefault();
   const e = ev.target.elements, out = $("#whatif-result");
   const body = { symbol: e.symbol.value, qty: e.qty.value.trim(), price: e.price.value.trim(), currency: e.currency.value,
-                 fx: e.currency.value === "CAD" ? "" : e.fx.value.trim(), fees: e.fees.value.trim(), next_acq: e.next_acq.value };
+                 fx: e.currency.value === "CAD" ? "" : e.fx.value.trim() };
   const r = await api("POST", "/api/whatif", body);
-  if (r.next_expected && !e.next_acq.value) $("#whatif-next").textContent = `Expected around ${r.next_expected} (from your past vests)`;
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const tile = (label, value, cls = "") => `<div class="card tile"><div class="label">${label}</div><div class="value ${cls}">${esc(value)}</div></div>`;
   out.innerHTML = `<div class="grid g4">
-      ${tile("Proceeds after fees (CAD)", (parseFloat(r.proceeds.replace(/,/g, "")) - parseFloat(r.outlays.replace(/,/g, ""))).toLocaleString("en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}
+      ${tile("Proceeds (CAD)", r.proceeds)}
       ${tile(`ACB of the shares sold (C$${esc(r.acb_per_share)}/sh)`, r.acb)}
-      ${tile(r.denied !== "0.00" ? `Capital loss allowed (C$${esc(r.denied)} denied)` : "Capital gain/(loss)", r.gain, r.negative ? "neg" : "")}
+      ${tile(r.denied !== "0.00" ? `Capital loss you can claim (C$${esc(r.denied)} denied for now)` : r.loss ? "Capital loss" : "Capital gain", r.gain, r.negative ? "neg" : "")}
       ${tile(`Est. tax (${esc(r.inclusion)} taxable × ${esc(r.marginal_rate)})`, r.tax)}
     </div>
     <p class="muted" style="font-size:12px">Tax year ${r.tax_year} (settlement date). A rough estimate: your real rate depends on your other income.</p>
-    ${r.notes.map((n) => `<div class="check"><span class="pill ${n.level}">${{ error: "Fix", warn: "Review", info: "Note" }[n.level]}</span><div>${esc(n.text)}</div></div>`).join("")}`;
+    ${r.notes.map((n) => `<div class="check"><span class="pill ${n.level === "tip" ? "ok" : n.level}">${{ error: "Fix", warn: "Review", info: "Note", tip: "When" }[n.level]}</span><div>${esc(n.text)}</div></div>`).join("")}`;
   out.hidden = false;
 }
 // Dates stored in UTC, shown in the viewer's own time zone.

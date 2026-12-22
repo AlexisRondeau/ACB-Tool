@@ -315,8 +315,8 @@ def test_whatif_estimates_without_saving(client):
     c.post("/api/txns", json={"row": {"date": "2024-01-10", "kind": "BUY", "symbol": "ZZZ", "qty": "100",
                                       "price": "10", "currency": "CAD"}, "reason": "t"})
     before = (data / "journal.csv").read_text()
-    r = c.post("/api/whatif", json={"symbol": "ZZZ", "qty": "40", "price": "15", "currency": "CAD", "fees": "5"}).json()
-    assert r["acb"] == "400.00" and r["gain"] == "195.00" and r["proceeds"] == "600.00"
+    r = c.post("/api/whatif", json={"symbol": "ZZZ", "qty": "40", "price": "15", "currency": "CAD"}).json()
+    assert r["acb"] == "400.00" and r["gain"] == "200.00" and r["notes"] == [] and r["proceeds"] == "600.00"
     assert (data / "journal.csv").read_text() == before
     r = c.post("/api/whatif", json={"symbol": "ZZZ", "qty": "500", "price": "15", "currency": "CAD"}).json()
     assert any(n["level"] == "error" for n in r["notes"])

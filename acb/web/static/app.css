@@ -40,7 +40,7 @@ code { font-size: 12px; }
 .cents { color: var(--cents); font-size: .72em; font-weight: 600; }
 /* layout: sidebar + content; on a phone the sidebar becomes a top bar */
 .shell { display: flex; min-height: 100vh; }
-.sidebar { width: 216px; flex: none; position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column;
+.sidebar { width: 216px; flex: none; position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto; display: flex; flex-direction: column;
            gap: 18px; padding: 18px 12px; background: var(--surface); border-right: 1px solid var(--border); z-index: 5; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px; color: var(--text); font-weight: 700; font-size: 15px; }
 .brand:hover { text-decoration: none; color: var(--text); }
@@ -347,3 +347,20 @@ details.more ul { margin: 6px 0 0; padding-left: 18px; } details.more li { margi
 /* long file names wrap instead of running past the edge */
 .check > div { min-width: 0; }
 .check, .filecheck, main li, main p { overflow-wrap: anywhere; }
+.whatif-grid { max-width: 640px; }
+/* the whole menu fits without scrolling: it tightens on a short screen (tablet, small laptop) */
+@media (min-width: 861px) {
+  body:has(> .demo-banner) .sidebar { height: calc(100dvh - 40px); }
+  body:has(> .update-banner) .sidebar { top: 46px; height: calc(100dvh - 46px); }
+}
+@media (min-width: 861px) and (max-height: 780px) {
+  .sidebar { gap: 8px; padding: 12px 12px 10px; }
+  .side-nav { gap: 1px; }
+  .side-nav a, .side-nav .privacy-toggle { padding-top: 6px; padding-bottom: 6px; }
+  .privacy-note { margin-top: 6px; padding: 7px 10px; font-size: 11px; line-height: 1.35; }
+}
+@media (min-width: 861px) and (max-height: 600px) {
+  .sidebar { gap: 4px; padding: 8px 12px 6px; }
+  .side-nav a, .side-nav .privacy-toggle { padding-top: 3px; padding-bottom: 3px; }
+  .privacy-note { font-size: 0; padding: 5px 10px; line-height: 0; } .privacy-note b { font-size: 11px; line-height: 1.3; }
+}
