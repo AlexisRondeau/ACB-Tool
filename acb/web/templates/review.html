@@ -1,23 +1,26 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="row"><h1>Review import</h1><span class="spacer"></span>
+<div class="row"><h1>{{ "Review import" if rec.status == "staged" else "Import details" }}</h1><span class="spacer"></span>
   {% if rec.status == "staged" %}
   <button id="discard-btn">Discard</button>
   {% if rec.rows %}<button class="primary" id="accept-btn">Add ticked rows</button>{% endif %}
-  {% else %}<span class="pill gray">{{ {"stored": "Kept as a document", "accepted": "Completed rows already there"}.get(rec.status, rec.status) }}</span>{% endif %}</div>
+  {% else %}<span class="pill gray">{{ {"stored": "Kept as a document", "accepted": "Imported"}.get(rec.status, rec.status) }}</span>{% endif %}</div>
 <p class="sub"><b>{{ rec.filename }}</b> · detected as {{ rec.format }} · uploaded {{ rec.created[:16].replace("T", " ") }}
   · <a href="/documents/{{ rec.doc }}" target="_blank">open original</a></p>
-{% if rec.rows %}
+{% if total %}
 <div class="card" style="margin-bottom:10px">
-  <b>{{ rec.rows|length }} row{{ "s" if rec.rows|length != 1 }}</b>{% if span %} from {{ span[0] }} to {{ span[1] }}{% endif %}:
-  <span class="pill ok">{{ counts.get("new", 0) }} new</span>
-  {% if counts.get("already_imported") %}<span class="pill gray">{{ counts.already_imported }} already in your transactions</span>{% endif %}
-  {% if counts.get("before_opening") %}<span class="pill gray">{{ counts.before_opening }} covered by earlier history</span>{% endif %}
-  {% if counts.get("possible_duplicate") %}<span class="pill warn">{{ counts.possible_duplicate }} possible duplicate{{ "s" if counts.possible_duplicate != 1 }}: check</span>{% endif %}
+  <b>{{ total }} row{{ "s" if total != 1 }}</b>{% if span %} from {{ span[0] }} to {{ span[1] }}{% endif %}:
+  {% if rec.status == "staged" %}<span class="pill ok">{{ counts.new }} new</span>
+  {% if counts.check %}<span class="pill warn">{{ counts.check }} to check: possible duplicate{{ "s" if counts.check != 1 }}</span>{% endif %}
   {% if odd %}<span class="pill warn">{{ odd }} look{{ "s" if odd == 1 }} odd: check</span>{% endif %}
-  {% if counts.get("deleted_before") %}<span class="pill gray">{{ counts.deleted_before }} deleted earlier</span>{% endif %}
-  <div class="muted" style="font-size:12px; margin-top:4px">Only the new rows are ticked. Files that overlap earlier imports are fine:
-    transactions already in your journal are recognised by their content (date, type, quantity, price, amounts), not by the file.</div>
+  {% else %}<span class="pill ok">{{ counts.added }} added</span>
+  {% if counts.skipped %}<span class="pill gray">{{ counts.skipped }} not added</span>{% endif %}{% endif %}
+  {% if counts.there %}<span class="pill gray">{{ counts.there }} already there</span>{% endif %}
+  {% if counts.covered %}<span class="pill gray">{{ counts.covered }} covered by earlier history</span>{% endif %}
+  {% if counts.deleted %}<span class="pill gray">{{ counts.deleted }} deleted earlier</span>{% endif %}
+  {% if counts.other %}<span class="pill gray">{{ counts.other }} of other securities</span>{% endif %}
+  {% if rec.status == "staged" %}<div class="muted" style="font-size:12px; margin-top:4px">{% if not counts.new and not counts.check %}Nothing new in this file: you can press Discard.
+    {% else %}Only the new rows are ticked. Files that overlap are fine: a transaction already there isn't added twice.{% endif %}</div>{% endif %}
 </div>
 {% endif %}
 {% for w in rec.warnings %}<div class="hint-box">{{ w }}</div>{% endfor %}
@@ -27,10 +30,11 @@
     {% elif rec.text %}<pre>{{ rec.text }}</pre>
     {% else %}<p class="muted">Preview not available. <a href="/documents/{{ rec.doc }}" target="_blank">Open the original</a>.</p>{% endif %}
 {% endmacro %}
-{% if rec.rows %}
-<p class="muted" style="font-size:13px">Untick rows you don't want. Grey rows were skipped automatically (hover the label for why).
-  You can edit any value before adding.</p>
-<div class="tablewrap"><table id="review-table">
+{% if total %}
+<p class="muted" style="font-size:13px">{% if rec.status == "staged" %}Untick rows you don't want. You can edit any value before adding.
+  {% if counts.there %}Rows already there are folded at the bottom, by the file they came from: open a line to see what each one matches.{% endif %}
+  {% else %}What happened to each row of this file, next to your transactions as they are now.{% endif %}</p>
+<div class="tablewrap review-wrap"><table id="review-table" data-file="{{ rec.filename }}">
   <thead><tr><th></th><th>Status</th><th>Date</th><th>Type</th><th>Symbol</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Fees</th>
     <th class="n">Amount</th><th>Cur.</th><th>Account</th><th>Note</th></tr></thead><tbody></tbody></table></div>
 <details class="card source-pane wide" style="margin-top:12px"{% if is_image %} open{% endif %}><summary><b>Source document</b></summary>

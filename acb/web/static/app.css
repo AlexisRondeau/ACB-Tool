@@ -162,14 +162,14 @@ td input { width: 100%; min-width: 70px; padding: 3px 5px; }
 #review-table th, #review-table td { padding: 5px 4px; vertical-align: middle; }
 #review-table td { width: 1%; } #review-table td:last-child { width: auto; }
 #review-table td input, #review-table td select { min-width: 0; padding: 3px 4px; }
-#review-table [data-col=date] { width: 7.3em; } #review-table [data-col=kind] { width: 9.6em; }
+#review-table [data-col=date] { width: 7.3em; } #review-table [data-col=kind] { width: 8.4em; }
 #review-table [data-col=symbol] { width: 4.8em; } #review-table [data-col=currency] { width: 4.8em; }
-#review-table [data-col=qty], #review-table [data-col=fees] { width: 5em; }
+#review-table [data-col=qty] { width: 4.6em; } #review-table [data-col=fees] { width: 4em; }
 #review-table [data-col=price], #review-table [data-col=amount] { width: 6em; }
 #review-table .pill { white-space: normal; line-height: 1.25; }
 #review-table [data-col=qty], #review-table [data-col=price], #review-table [data-col=fees],
 #review-table [data-col=amount] { text-align: right; font-variant-numeric: tabular-nums; }
-#review-table [data-col=account] { width: 7em; } #review-table [data-col=note] { width: 100%; min-width: 7em; }
+#review-table [data-col=account] { width: 6em; } #review-table [data-col=note] { width: 100%; min-width: 5em; }
 details.source-pane { position: static; max-height: none; } details.source-pane summary { cursor: pointer; }
 details.source-pane[open] summary { margin-bottom: 8px; } details.source-pane pre { max-height: 50vh; overflow: auto; }
 #toast { position: fixed; bottom: 18px; right: 18px; background: var(--text); color: var(--surface); padding: 10px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 420px; }
@@ -381,3 +381,24 @@ details.menu > summary::-webkit-details-marker { display: none; }
              border-radius: 10px; background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / .25); display: flex; flex-direction: column; }
 .menu-list a { padding: 9px 10px; border-radius: 6px; color: var(--text); font-weight: 500; text-decoration: none; }
 .menu-list a:hover { background: var(--bg); } .menu-list .muted { padding: 6px 10px; font-size: 12px; }
+
+/* import review: where a duplicate is, and what differs */
+#review-table .row-note td { padding-top: 0; white-space: normal; font-size: 13px; }
+#review-table .there-note td { color: var(--text-2); }
+#review-table tr:has(+ .row-note) td { border-bottom: 0; }
+#review-table .there { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.review-wrap { container-type: inline-size; }
+#review-table .note-box { position: sticky; left: 4px; width: calc(100cqw - 10px); }      /* never wider than the page */
+#review-table .fold-rows > tr:not(.row-note) > td { white-space: nowrap; max-width: 6.4em; overflow: hidden; text-overflow: ellipsis; }
+#review-table .fold-rows > tr:not(.row-note) > td:nth-child(-n+4) { max-width: none; }
+#review-table button.fold { width: 100%; text-align: left; border: 0; background: var(--bg); padding: 9px 10px; border-radius: 8px; white-space: normal; }
+#review-table button.fold::before { content: "▸"; display: inline-block; width: 1.2em; }
+#review-table button.fold[aria-expanded=true]::before { content: "▾"; }
+.compare-wrap { overflow-x: auto; }
+#review-table table.compare { width: auto; font-size: 13px; background: var(--bg); border-radius: 8px; margin: 2px 0 6px; }
+#review-table table.compare th, #review-table table.compare td { width: auto; padding: 5px 10px; white-space: nowrap; border-bottom: 0; text-align: left; }
+#review-table table.compare td.from { white-space: normal; overflow-wrap: anywhere; min-width: 9em; max-width: 20em; }
+@media (max-width: 700px) { #review-table table.compare td { white-space: normal; overflow-wrap: anywhere; } #review-table table.compare th, #review-table table.compare td { padding: 4px 6px; } #review-table table.compare td.from { min-width: 0; } }
+#review-table table.compare td.differs { background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+.compare-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.compare-foot button[aria-pressed=true] { background: var(--info-bg); color: var(--info); border-color: var(--info); font-weight: 600; }

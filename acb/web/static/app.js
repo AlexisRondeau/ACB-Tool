@@ -258,51 +258,111 @@ function initReview() {
     await api("POST", acbPath().replace("/import/", "/api/import/") + "/discard"); go(reviewBack());
   });
   const tbl = $("#review-table"); if (!tbl) return;
-  const rows = JSON.parse($("#rows-json").textContent);
+  const { rows, folds, columns, staged } = JSON.parse($("#rows-json").textContent);
   const cols = ["date", "kind", "symbol", "qty", "price", "fees", "amount", "currency", "account", "note"];
-  const tbody = $("tbody", tbl);
   const kinds = $$("#txn-dialog select[name=kind] option").map(o => o.value);
-  const STATUS = { new: ["ok", "New"], already_imported: ["gray", "Already imported"],
+  const STATUS = { new: ["ok", "New"], already_imported: ["gray", "Already there"],
                    before_opening: ["gray", "Covered by history"], possible_duplicate: ["warn", "Possible duplicate"],
                    deleted_before: ["gray", "Deleted earlier"], other_security: ["gray", "Other security"] };
-  rows.forEach((r, i) => {
-    const tr = document.createElement("tr"); if (!r.include) tr.className = "skip";
-    const c0 = document.createElement("td"); const cb = document.createElement("input");
-    cb.type = "checkbox"; cb.checked = r.include; cb.dataset.i = i; cb.style.minWidth = "auto";
-    cb.addEventListener("change", () => tr.classList.toggle("skip", !cb.checked)); c0.append(cb); tr.append(c0);
-    const cs = document.createElement("td"); const pill = document.createElement("span");
-    const [cls, label] = STATUS[r.status] || ["gray", r.status]; pill.className = "pill " + cls; pill.textContent = label;
-    pill.title = r.why || ""; cs.append(pill);
-    if (r.also_pending) { const p2 = document.createElement("span"); p2.className = "pill warn"; p2.style.marginLeft = "4px";
-      p2.textContent = r.also_pending === "AdjustedCostBase.ca" ? "Also from AdjustedCostBase.ca" : "Also in another upload"; p2.title = r.why || ""; cs.append(p2); }
-    if (r.completes) { const p3 = document.createElement("span"); p3.className = "pill info"; p3.style.marginLeft = "4px";
-      p3.textContent = "Counted once"; p3.title = r.why || ""; cs.append(p3); }
+  const RESULT = { added: ["ok", "Added"], skipped: ["gray", "Not added"], already: ["gray", "Already there"] };
+  const el = (tag, cls = "", text = "") => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  const pillFor = (cls, text) => { const p = el("span", "pill " + cls, text); p.style.marginRight = "4px"; return p; };
+  const fileLink = x => {                       // the file a transaction came from, or where else it is from
+    if (!x.file) return el("span", "", x.source.startsWith("manual:") ? "Entered by hand" : x.cells.account || "Your transactions");
+    if (!x.doc) return el("span", "", x.file);
+    const l = el("a", "", x.file); l.href = "/documents/" + x.doc; l.target = "_blank"; return l;
+  };
+  const openLink = x => { const b = el("button", "small", "Open"); b.type = "button"; b.title = "Open the transaction already there";
+    b.addEventListener("click", () => openTxn(x.source)); return b; };
+  const noteRow = (body, cls) => { const tr = el("tr", "row-note " + cls), td = el("td"), box = el("div", "note-box");
+    td.colSpan = cols.length + 2; td.append(box); tr.append(td); body.append(tr); return box; };
+
+  // The row and the transaction(s) it looks like, one above the other, with what differs highlighted.
+  function comparison(td, r, tr, cb) {
+    const used = columns.filter(([k]) => k !== "symbol" && (r.cells[k] || r.there.some(x => x.cells[k])));
+    const line = (label, cells, from, open) => [["th", label], ...used.map(([k]) => ["td", cells[k] || "–", (r.diff || []).includes(k) ? "differs" : ""]),
+                                                ["td", from, "from"], ["td", open || ""]];
+    let grid = [["", ...used.map(c => c[1]), "From", ""].map(name => ["th", name]), line("This file", r.cells, tbl.dataset.file),
+                ...r.there.map(x => line("Already there", x.cells, fileLink(x), openLink(x)))];
+    if (innerWidth < 700) grid = grid[0].map((_, i) => grid.map(l => l[i]));       // phone: one column per transaction
+    const t = el("table", "compare");
+    for (const l of grid) { const row = el("tr"); for (const [tag, content, cls] of l) { const c = el(tag, cls || ""); c.append(content); row.append(c); } t.append(row); }
+    const wrap = el("div", "compare-wrap"); wrap.append(t); td.append(wrap);
+    const foot = el("div", "compare-foot"); foot.append(el("span", "", r.difference || r.why)); td.append(foot);
+    if (!cb) return;
+    const skip = el("button", "small", "Same: skip it"), add = el("button", "small", "Different: add it");
+    const show = () => { skip.setAttribute("aria-pressed", !cb.checked); add.setAttribute("aria-pressed", cb.checked); };
+    for (const [b, on] of [[skip, false], [add, true]]) { b.type = "button";
+      b.addEventListener("click", () => { cb.checked = on; cb.dispatchEvent(new Event("change")); }); foot.append(b); }
+    cb.addEventListener("change", show); show();
+  }
+  // One line under a row that is already there: the transaction it repeats, and where that one came from.
+  function thereLine(td, r) {
+    if (!r.there.length || !/^(Already in your transactions|Already counted)/.test(r.why || "")) td.append(el("div", "", r.why || ""));
+    for (const x of r.there) {
+      const c = x.cells, d = el("div", "there");
+      const what = [c.date, c.kind, [c.qty, c.symbol].filter(Boolean).join(" ") + (c.price ? ` at ${c.price}` : ""), c.price ? "" : c.amount, c.account];
+      d.append(el("span", "", "Already there: " + what.filter(Boolean).join(" · ") + " · from "), fileLink(x), " ", openLink(x));
+      td.append(d);
+    }
+    if (r.diff?.length) td.append(el("div", "", r.difference));
+  }
+  function addRow(body, r, i, folded) {
+    const tr = el("tr"), plain = folded || !staged, c0 = el("td"); let cb = null;
+    if (staged && !r.fixed) {
+      cb = el("input"); cb.type = "checkbox"; cb.checked = r.include; cb.dataset.i = i; cb.style.minWidth = "auto";
+      cb.setAttribute("aria-label", `Add ${r.cells.kind} of ${r.cells.date}`);
+      cb.addEventListener("change", () => tr.classList.toggle("skip", !cb.checked)); c0.append(cb);
+      tr.classList.toggle("skip", !r.include);
+    }
+    tr.append(c0);
+    const cs = el("td");
+    cs.append(pillFor(...((staged ? STATUS[r.status] : RESULT[r.result || "already"]) || ["gray", r.status])));
+    if (r.also_pending && staged) cs.append(pillFor("warn", r.also_pending === "AdjustedCostBase.ca" ? "Also from AdjustedCostBase.ca" : "Also in another upload"));
+    if (r.completes) cs.append(pillFor("info", "Counted once"));
+    if (r.odd) cs.append(pillFor("warn", "Looks odd"));
     tr.append(cs);
     for (const c of cols) {
-      const td = document.createElement("td"), val = r.row[c] ?? "";
-      const opts = c === "kind" ? kinds : c === "currency" ? ["USD", "CAD"] : null;
-      const inp = document.createElement(opts ? "select" : "input");
-      if (opts) for (const o of (opts.includes(val) || !val ? opts : [val, ...opts])) inp.add(new Option(o, o));
-      else if (["qty", "price", "fees", "amount"].includes(c)) inp.inputMode = "decimal";
-      inp.value = val; inp.title = val; inp.dataset.col = c; inp.dataset.i = i; td.append(inp); tr.append(td);
+      const val = r.row[c] ?? "", td = el("td");
+      if (plain) { td.textContent = c === "currency" || c === "note" ? val : r.cells[c] || ""; td.title = val; if (["qty", "price", "fees", "amount"].includes(c)) td.className = "n"; }
+      else {
+        const opts = c === "kind" ? kinds : c === "currency" ? ["USD", "CAD"] : null;
+        const inp = document.createElement(opts ? "select" : "input");
+        if (opts) for (const o of (opts.includes(val) || !val ? opts : [val, ...opts])) inp.add(new Option(o, o));
+        else if (["qty", "price", "fees", "amount"].includes(c)) inp.inputMode = "decimal";
+        inp.value = val; inp.title = val; inp.dataset.col = c; inp.dataset.i = i; td.append(inp);
+      }
+      tr.append(td);
     }
-    tbody.append(tr);
-    if (r.odd) {                              // looks odd next to the other transactions: said under the row
-      const p = document.createElement("span"); p.className = "pill warn"; p.style.marginLeft = "4px"; p.textContent = "Looks odd"; cs.append(p);
-      const t2 = document.createElement("tr"); t2.className = "odd-note"; const td = document.createElement("td");
-      td.colSpan = cols.length + 2; td.textContent = r.odd.join(" "); t2.append(td); tbody.append(t2);
-    }
-  });
+    body.append(tr);
+    if (r.odd) noteRow(body, "odd-note").textContent = r.odd.join(" ");      // looks odd next to the others
+    if (folded) thereLine(noteRow(body, "there-note"), r);
+    else if (r.status === "possible_duplicate" && r.there.length) comparison(noteRow(body, "compare-note"), r, tr, cb);
+    else if (r.why && staged) noteRow(body, "there-note").textContent = r.why;
+  }
+  const inFold = new Set(folds.flatMap(f => f.rows));
+  const main = $("tbody", tbl), first = r => r.status === "possible_duplicate" ? 0 : 1;       // to check first
+  rows.map((r, i) => [r, i]).filter(([, i]) => !inFold.has(i)).sort((x, y) => first(x[0]) - first(y[0]))
+      .forEach(([r, i]) => addRow(main, r, i, false));
+  for (const f of folds) {                      // rows already there: one closed line per file they came from
+    const all = [...f.rows.map(i => [rows[i], i]), ...f.left.map(r => [r, null])].sort((x, y) => x[0].cells.date < y[0].cells.date ? -1 : 1);
+    const head = el("tbody", "fold-head"), body = el("tbody", "fold-rows"), td = el("td"), b = el("button", "fold");
+    td.colSpan = cols.length + 2; b.type = "button"; b.append(el("b", "", String(all.length)), " " + f.title);
+    b.setAttribute("aria-expanded", "false"); body.hidden = true;
+    b.addEventListener("click", () => { body.hidden = !body.hidden; b.setAttribute("aria-expanded", String(!body.hidden)); });
+    const box = el("div", "note-box"); box.append(b); td.append(box); head.append(el("tr")); head.firstChild.append(td);
+    all.forEach(([r, i]) => addRow(body, r, i, true)); tbl.append(head, body);
+  }
   $("#accept-btn")?.addEventListener("click", async () => {
     const picked = [];
-    for (const cb of $$("input[type=checkbox][data-i]", tbody)) {
+    for (const cb of $$("input[type=checkbox][data-i]", tbl)) {
       if (!cb.checked) continue;
       const i = +cb.dataset.i, row = { ...rows[i].row, _status: rows[i].status };
-      for (const inp of $$(`[data-i="${i}"][data-col]`, tbody)) row[inp.dataset.col] = inp.value.trim();
+      for (const inp of $$(`[data-i="${i}"][data-col]`, tbl)) row[inp.dataset.col] = inp.value.trim();
       picked.push(row);
     }
     const j = await api("POST", acbPath().replace("/import/", "/api/import/") + "/accept", { rows: picked });
-    toast(`${j.added} transaction(s) added` + (j.late_duplicates ? ` · ${j.late_duplicates} not added (already in from another file)` : ""));
+    toast(`${j.added} added` + (j.already ? ` · ${j.already} already there` : "") + (j.not_added ? ` · ${j.not_added} skipped` : ""));
     setTimeout(() => go(reviewBack()), 600);
   });
 }

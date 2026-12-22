@@ -33,7 +33,7 @@ from ..models import ZERO, Kind, Txn
 from . import events as events_mod
 from .. import version
 from .. import provinces
-from . import export, icons, quickstart, security, services
+from . import copies, export, icons, quickstart, security, services
 from .store import IMAGE_EXT, YEAR_STATUSES, Store
 
 HERE = Path(__file__).parent
@@ -42,7 +42,7 @@ KINDS = [k.value for k in Kind]
 
 def script_json(obj) -> str:
     """JSON that is safe to embed in a <script> tag (imported text could contain '</script>')."""
-    return json.dumps(obj, default=str).replace("</", "<\\/").replace("<!--", "<\\!--")
+    return json.dumps(obj, default=str).replace("<", "\\u003c")
 
 
 def number(value, what: str = "Value") -> Decimal | None:
@@ -394,14 +394,14 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             raise HTTPException(404)
         doc = store.documents().get(rec["doc"], {})
         is_image = Path(doc.get("stored", "")).suffix.lower() in IMAGE_EXT
-        counts = {}
-        for r in rec["rows"]:
-            counts[r["status"]] = counts.get(r["status"], 0) + 1
         dates = sorted(r["row"]["date"] for r in rec["rows"])
         odd = services.mark_odd_rows(store, fx, rec)
-        return page(request, "review.html", rec=rec, odd=odd, doc=doc, is_image=is_image, counts=counts,
+        seen = copies.explain(store, rec)
+        return page(request, "review.html", rec=rec, odd=odd, doc=doc, is_image=is_image, counts=seen["counts"],
+                    total=len(rec["rows"]) + len(rec.get("left_out", [])),
                     span=(dates[0], dates[-1]) if dates else None,
-                    rows_json=script_json(rec["rows"]))
+                    rows_json=script_json({"rows": seen["rows"], "folds": seen["folds"], "columns": [c[:2] for c in copies.COLUMNS],
+                                           "staged": rec["status"] == "staged"}))
 
     @app.get("/years/{year}", response_class=HTMLResponse)
     def year_page(request: Request, year: int):
@@ -584,7 +584,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
             raise HTTPException(400, "Missing or invalid field: rows")
         rec = guard(store.accept, import_id, rows)
-        return {"added": len(rec["added"]), "late_duplicates": rec.get("late_duplicates", 0)}
+        return {"added": len(rec["added"]), "late_duplicates": rec.get("late_duplicates", 0),
+                "already": rec["already"], "not_added": rec["not_added"]}
 
     @app.post("/api/import/{import_id}/remove")
     def remove_upload(import_id: str):

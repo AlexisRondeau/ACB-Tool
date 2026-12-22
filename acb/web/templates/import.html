@@ -48,9 +48,11 @@
     <td><a href="/documents/{{ i.doc }}" target="_blank">{{ i.filename }}</a></td>
     <td>{{ i.kind }}</td>
     <td class="nowrap">{{ i.years|join(", ") }}</td>
-    <td class="nowrap">{% if i.status == "accepted" %}<span class="pill ok">{{ i.added|length }} added</span>{% else %}<span class="pill gray">{{ i.status|capitalize }}</span>{% endif %}</td>
+    <td class="nowrap">{% if i.status == "accepted" %}<span class="pill {{ "ok" if i.added else "gray" }}">{{ i.added|length ~ " added" if i.added or not (i.outcome and i.outcome.kind == "completed") else "Completed others" }}</span>{% else %}<span class="pill gray">{{ i.status|capitalize }}</span>{% endif %}</td>
     <td class="nowrap">{{ i.created[:10] }}</td>
-    <td style="font-size:12px">{{ i.note if i.note is defined else ((i.warnings or [""])[0]|truncate(100)) }}</td></tr>{% endfor %}
+    <td style="font-size:12px; overflow-wrap:anywhere; min-width:11em">{% if i.status == "accepted" and i.already is defined and (i.already or i.not_added) %}<div>{{ [i.already ~ " already there" if i.already, i.not_added ~ " skipped by you" if i.not_added]|select|join(", ") }}</div>
+      {% elif i.status == "accepted" and i.already is not defined and i.skipped %}<div>{{ i.skipped }} not added</div>{% endif %}
+      {% if i.details %}<a href="/import/{{ i.id }}">Details</a>{% endif %}{% set note = i.note if i.note is defined else ((i.warnings or [""])[0]|truncate(100)) %}{% if note %}{{ " · " if i.details }}{{ note }}{% endif %}</td></tr>{% endfor %}
   {% else %}<tr><td colspan="6" class="muted">Nothing imported yet.</td></tr>{% endfor %}
 </table></div>
 {% include "_txn_dialog.html" %}

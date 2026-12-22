@@ -218,7 +218,8 @@ def import_groups(store) -> tuple[list[dict], list[dict]]:
     """The imports to review, and the others per broker. Both by broker, then newest year, then newest upload."""
     def group(i):
         return next((n for n, (_, fmts) in enumerate(_GROUPS) if i.get("format") in fmts), len(_GROUPS))
-    recs = [dict(i, kind=_KINDS.get(i.get("format"), "Other"), years=_import_years(store, i)) for i in store.imports()]
+    recs = [dict(i, kind=_KINDS.get(i.get("format"), "Other"), years=_import_years(store, i),
+                 details=bool(i.get("proposed") or i.get("left")) and (store.root / "staging" / f"{i['id']}.json").exists()) for i in store.imports()]
     recs.sort(key=lambda i: i["created"], reverse=True)
     recs.sort(key=lambda i: (group(i), -max(i["years"], default=0)))
     names = [n for n, _ in _GROUPS] + ["Other files"]

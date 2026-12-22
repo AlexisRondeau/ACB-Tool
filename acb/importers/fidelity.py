@@ -395,8 +395,8 @@ def _distributed(t: Txn) -> Decimal:
     return t.qty + _m(m.group(1)) * splits.factor(t.symbol, t.date) if m else t.qty
 
 
-def already_vested(found: list[Txn], existing: list[Txn], days: int = 3) -> list[Txn]:
-    """Vests of `found` already in the app from another source (typed by hand, another export): same security,
+def already_vested(found: list[Txn], existing: list[Txn], days: int = 3) -> list[tuple[Txn, Txn]]:
+    """(vest of `found`, the same vest already in the app) from another source (typed by hand, another export): same security,
     a date within a few days (distribution vs trade date) and the same shares, net or before withholding."""
     # One to one: two awards of the same size vesting the same day are two vests.
     out, used = [], set()
@@ -408,7 +408,7 @@ def already_vested(found: list[Txn], existing: list[Txn], days: int = 3) -> list
                   and x.qty in (t.qty, distributed) and not different_grant(x, t)), None)
         if x is not None:
             used.add(id(x))
-            out.append(t)
+            out.append((t, x))
     return out
 
 
