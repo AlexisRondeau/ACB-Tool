@@ -279,7 +279,7 @@ def status(store, snap, lock: str | None = None) -> dict:
     backup_ok = bool(last_backup) and store.backup_warning() is None
 
     steps = [
-        {"key": "brokers", "title": "Choose your brokers", "done": bool(brokers)},
+        {"key": "brokers", "title": "Choose your province and brokers", "done": bool(brokers)},
         {"key": "files", "title": "Download and import your files",
          "done": bool(brokers) and bool(per_broker) and all(b["done"] for b in per_broker)},
         {"key": "review", "title": "Review and accept what was read",

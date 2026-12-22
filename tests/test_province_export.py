@@ -198,3 +198,43 @@ def test_another_brokers_dividend_never_gets_the_tax(app):
     paid(st, "2025-09-30", "DIVIDEND", "60", account="C")
     paid(st, "2025-09-30", "WITHHOLDING", "9")
     assert taxed(c)[-1][1] == "Foreign tax withheld"
+
+
+def test_the_province_is_asked_once(tmp_path):
+    from acb.web.app import create_app
+    st = Store(tmp_path / "data")
+    c = TestClient(create_app(st.root, fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    st.add({"date": "2024-01-03", "kind": "BUY", "symbol": "ACME", "qty": "10", "price": "50", "currency": "USD", "source": "t:1"})
+    st.save_settings({"superficial_loss": True})                       # saving something else isn't an answer
+    assert 'id="ask-province"' in c.get("/").text and "Choose…" in c.get("/start").text
+    assert c.post("/api/settings/keep-province", json={}).status_code == 200
+    html = c.get("/").text
+    assert 'id="ask-province"' not in html and ">Québec</a>" in html and "Choose…" not in c.get("/start").text
+
+
+def test_quick_start_saves_the_province_and_nothing_else_changes(tmp_path):
+    from acb.web.app import create_app
+    st = Store(tmp_path / "data")
+    c = TestClient(create_app(st.root, fx=FixedFx("1.35")), headers={"x-acb": "1"})
+    st.add({"date": "2024-01-03", "kind": "BUY", "symbol": "ACME", "qty": "10", "price": "50", "currency": "USD", "source": "t:1"})
+    st.add({"date": "2024-06-03", "kind": "SELL", "symbol": "ACME", "qty": "4", "price": "80", "currency": "USD", "source": "t:2"})
+    from acb.web import services
+    numbers = lambda: services.year_numbers(services.snapshot(st, FixedFx("1.35")), FixedFx("1.35"), 2024)
+    before = numbers()
+    assert c.post("/api/quickstart", json={"brokers": ["schwab"], "province": "XX"}).status_code == 400
+    assert c.post("/api/quickstart", json={"brokers": ["schwab"], "province": "ON"}).status_code == 200
+    html = c.get("/").text
+    assert "53.53%" in html and ">Ontario</a>" in html and 'id="ask-province"' not in html
+    assert "Ontario</a>" in c.get("/years/2024").text and numbers() == before
+    st.save_settings({"marginal_rate": "0.3"})
+    assert "your own rate</a>" in c.get("/").text
+    c.post("/api/quickstart", json={"brokers": ["schwab"], "province": "BC"})
+    assert st.settings()["marginal_rate"] == "0.3"
+
+
+def test_a_province_chosen_before_is_not_asked_again(tmp_path):
+    st = Store(tmp_path / "data")
+    (st.root / "settings.toml").write_text('marginal_rate = "auto"\nprovince = "AB"\n')
+    assert st.settings()["province_set"] is True
+    (st.root / "settings.toml").write_text('marginal_rate = "auto"\nprovince = "QC"\n')
+    assert st.settings()["province_set"] is False

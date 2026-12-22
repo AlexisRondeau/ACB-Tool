@@ -51,6 +51,7 @@
     ],
     "smaller": [
       "This list is shorter: after an update you see only the important changes that are new to you. The rest is here.",
+      "Quick start asks for your province, and the dashboard shows which one your tax estimate uses. If you never chose one, the dashboard asks once. Your province doesn't change your ACB or gains.",
       "Confirmations are told apart by their transaction number (Fidelity). When a trade confirmation has none (E*TRADE), the app shows both trades side by side and asks if it's a second one.",
       "Fidelity RSU files that were still waiting for a review because of Schwab's copy are finished when you open the Import page, with a list of what changed.",
       "Duplicates are easier to find: View transactions opens the Transactions page on the right security, year and month, both entries are labelled with what the fix will do, and you can show duplicates only. There's also a month filter, and filtering the raw broker rows no longer sends you back to the events.",

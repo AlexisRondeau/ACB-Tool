@@ -56,6 +56,11 @@
     <a class="btn primary" href="/import">{{ icon("plus") }}Import files</a></div>
 </div>
 
+{% if not settings.province_set and not demo %}<div class="hint-box ask-province" id="ask-province">
+  <span>The app uses <b>{{ province_name(settings) }}</b> for your tax estimate and the names of the tax forms. Is that your province?</span><span class="spacer"></span>
+  <button type="button" class="small" data-post="/api/settings/keep-province">Yes</button>
+  <a class="btn small" href="/settings#province">Change</a></div>{% endif %}
+
 <div class="grid g4 kpis">
   <div class="card tile"><div class="label">Total ACB</div>
     <div class="value">{{ held|sum(attribute="1.acb")|cad }}</div>
@@ -66,7 +71,7 @@
     {% else %}<div class="value">C$0<span class="cents">.00</span></div><div class="hint">No sales in {{ this_year }} yet</div>{% endif %}</div>
   <div class="card tile"><div class="label">Estimated tax · {{ this_year }}</div>
     <div class="value">{{ (yg.est_tax if yg else 0)|cad }}</div>
-    <div class="hint">{{ (settings.inclusion_rate|float * 100)|round|int }}% inclusion at {{ (settings.marginal_rate|float * 100)|round(2) }}%</div></div>
+    <div class="hint">{{ (settings.inclusion_rate|float * 100)|round|int }}% inclusion at {{ (settings.marginal_rate|float * 100)|round(2) }}% · <a href="/settings#province" title="Change it in Settings">{{ rate_from(settings) }}</a></div></div>
   {% set tile = "a" if health else "div" %}
   <{{ tile }} class="card tile"{% if health %} href="#health" style="color:inherit; text-decoration:none"{% endif %}><div class="label">Data health check</div>
     <div style="margin:9px 0 4px">{% if fixes %}{{ status("error", fixes|length ~ " to fix") }}{% elif todo %}{{ status("warn", todo|length ~ " to review") }}{% else %}{{ status("ok", "All clear") }}{% endif %}</div>

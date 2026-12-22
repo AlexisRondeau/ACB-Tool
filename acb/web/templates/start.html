@@ -30,8 +30,13 @@
 {% set S = qs.by %}
 
 {% call step(1, S.brokers) %}
-<p class="muted" style="margin-top:0">Every broker or plan that ever held your shares. The next steps show only what you need.</p>
 <form id="qs-brokers" class="qs-brokers">
+  <label class="qs-province"><b>Province or territory</b>
+    <select name="province">{% if not settings.province_set %}<option value="" selected>Choose…</option>{% endif %}
+      {% for p, name in provinces.items() %}<option value="{{ p }}"{% if settings.province_set and settings.province == p %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+    <span class="muted">Only for the tax estimate and the names of the tax forms. You can change it any time in Settings.</span></label>
+  <div class="qs-label"><b>Your brokers</b>
+    <span class="muted">Every broker or plan that ever held your shares. The next steps show only what you need.</span></div>
   {% for key, b in qs.choices.items() %}<label class="qs-choice"><input type="checkbox" name="broker" value="{{ key }}"
     {% if key in qs.brokers %}checked{% endif %}> {{ b.label }}</label>{% endfor %}
   <div><button class="{{ 'primary' if not qs.brokers }}" type="submit">{{ "Save" if qs.brokers else "Continue" }}</button></div>

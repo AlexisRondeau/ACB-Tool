@@ -31,7 +31,7 @@
 <div class="grid g4">
   <div class="card tile"><div class="label">Net capital gain/(loss)</div><div class="value {{ 'neg' if g and g.gain < 0 }}">{{ g.gain|money if g else "0.00" }}</div></div>
   <div class="card tile"><div class="label">Taxable ({{ (settings.inclusion_rate|float * 100)|round|int }}%)</div><div class="value">{{ g.taxable|money if g else "0.00" }}</div></div>
-  <div class="card tile"><div class="label">Est. tax @ {{ (settings.marginal_rate|float * 100)|round(2) }}%</div><div class="value">{{ g.est_tax|money if g else "0.00" }}</div><div class="hint">rough guide</div></div>
+  <div class="card tile"><div class="label">Est. tax @ {{ (settings.marginal_rate|float * 100)|round(2) }}%</div><div class="value">{{ g.est_tax|money if g else "0.00" }}</div><div class="hint">rough guide · <a href="/settings#province" title="Change it in Settings">{{ rate_from(settings) }}</a></div></div>
   <div class="card tile"><div class="label">Dispositions</div><div class="value">{{ g.sales if g else 0 }}</div>
     <div class="hint">{{ (g.denied|money ~ " superficial loss denied") if g and g.denied else "" }}</div></div>
 </div>

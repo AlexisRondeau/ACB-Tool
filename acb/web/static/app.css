@@ -305,6 +305,10 @@ dialog.pass-dialog { width: min(480px, 96vw); }
 .qs-step.done .qs-num { background: var(--ok-bg, #e7f6ec); color: var(--ok); }
 .qs-body { margin: 10px 0 0 36px; }
 .qs-brokers { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.qs-province, .qs-label { flex-basis: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.qs-province { margin-bottom: 8px; color: var(--text); font-size: inherit; }
+.qs-province select { min-width: 240px; max-width: 100%; }
+.ask-province { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
 .qs-choice { border: 1px solid var(--border-2); border-radius: 8px; padding: 7px 12px; cursor: pointer; background: var(--surface); }
 .qs-choice:has(input:checked) { border-color: var(--info); background: var(--info-bg); }
 .ev-fx { font-size: 11px; font-weight: normal; white-space: nowrap; margin-top: 2px; }

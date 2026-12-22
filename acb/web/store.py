@@ -32,7 +32,8 @@ from ..models import Kind, Txn
 from . import quickstart
 
 DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": provinces.AUTO,
-                    "province": "QC", "inclusion_rate": "0.5"}
+                    "province": "QC", "inclusion_rate": "0.5",
+                    "province_set": False}      # True once the person chose their province: Québec is only the start value
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"}
 _HASHED_ACCOUNT = re.compile(r"^Schwab [0-9a-f]{16}-")
 YEAR_STATUSES = ["Not started", "In progress", "Filed", "Amended"]
@@ -222,7 +223,9 @@ class Store:
         if p.exists():
             s.update(tomllib.loads(p.read_text()))
         if s["province"] not in provinces.TOP_RATES:
-            s["province"] = "QC"
+            s["province"], s["province_set"] = "QC", False
+        elif s["province"] != "QC":                         # saved before the app asked: it was chosen in Settings
+            s["province_set"] = True
         top = f"{provinces.top_rate(s['province']).normalize():f}"
         if str(s["marginal_rate"]) in (provinces.AUTO, "0.5331"):    # (0.5331 was saved for every province before Dec 2026)
             s["marginal_rate"] = top
@@ -243,6 +246,8 @@ class Store:
         was_top = Decimal(old["marginal_rate"]) == provinces.top_rate(old["province"])
         if merged["province"] not in provinces.TOP_RATES:
             raise ValueError("Unknown province")
+        if "province" in new:
+            merged["province_set"] = True
         if was_top and "marginal_rate" not in new:              # the province's rate, not the person's: it follows
             merged["marginal_rate"] = f"{provinces.top_rate(merged['province']).normalize():f}"
         saved = {**merged, **({"marginal_rate": provinces.AUTO} if Decimal(merged["marginal_rate"])

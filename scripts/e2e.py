@@ -210,6 +210,7 @@ def browser_edition(p) -> None:
 
         pg.click("text=Start the quick start guide")
         pg.wait_for_selector("#qs-brokers")
+        pg.select_option("#qs-brokers select[name=province]", "ON")
         pg.check("#qs-brokers input[value=schwab]")
         pg.click("#qs-brokers button")
         pg.wait_for_selector("text=1 of 7 done", timeout=30_000)

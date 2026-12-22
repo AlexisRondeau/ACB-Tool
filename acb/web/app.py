@@ -193,6 +193,12 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                            APP=version.info(), WHATS_NEW=version.whats_new(), NEWS=version.news(),
                            FEEDBACK_URL=version.feedback_url(version.info().get("version", "")))
 
+    def rate_from(settings: dict) -> str:
+        """Where the rate of the tax estimates comes from: the province's name, or the person's own rate."""
+        own = Decimal(str(settings["marginal_rate"])) != provinces.top_rate(settings["province"])
+        return "your own rate" if own else provinces.NAMES[settings["province"]]
+    tpl.env.globals.update(rate_from=rate_from, province_name=lambda s: provinces.NAMES[s["province"]])
+
     def lock_state(request: Request) -> str | None:
         """Browser edition: whether its passphrase lock is on (only the page knows; it says so with each request)."""
         return ("on" if request.headers.get("x-acb-lock") == "on" else "off") if browser else None
@@ -370,7 +376,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     def start_page(request: Request):
         snap = services.snapshot(store, fx)
         qs = quickstart.status(store, snap, lock_state(request))
-        return page(request, "start.html", snap=snap, qs=qs, missing=services.coverage(snap.txns), qs_left=qs["total"] - qs["done"], qs_total=qs["total"])
+        return page(request, "start.html", snap=snap, qs=qs, provinces=provinces.NAMES, settings=snap.settings, missing=services.coverage(snap.txns), qs_left=qs["total"] - qs["done"], qs_total=qs["total"])
 
     @app.post("/api/quickstart")
     async def save_quickstart(request: Request):
@@ -385,6 +391,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         brokers = b.get("brokers")
         if not isinstance(brokers, list) or not all(x in quickstart.BROKERS for x in brokers):
             raise HTTPException(400, "Unknown broker")
+        if "province" in b:
+            guard(store.save_settings, {"province": b["province"]})
         return {"ok": True, "brokers": quickstart.save_brokers(store, brokers)}
 
     @app.get("/import", response_class=HTMLResponse)
@@ -885,6 +893,12 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                 b[key] = f"{rate_fraction(b[key], what):f}"
         guard(store.save_settings, b)
         return {"ok": True}
+
+    @app.post("/api/settings/keep-province")
+    async def keep_province():
+        """Dashboard: the province the app started with is the right one."""
+        store.save_settings({"province": store.settings()["province"]})
+        return {"ok": True, "message": "Saved. You can change it any time in Settings"}
 
     @app.post("/api/settings/designate-47-3")
     async def designate_47_3():

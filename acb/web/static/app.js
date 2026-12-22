@@ -675,7 +675,9 @@ function initQuickstart() {
     ev.preventDefault();
     const brokers = $$("input[name=broker]:checked", f).map(i => i.value);
     if (!brokers.length) return toast("Tick at least one: the brokers or plans that ever held your shares.", true);
-    await api("POST", "/api/quickstart", { brokers });
+    const province = f.province.value;
+    if (!province) { f.province.focus(); return toast("Choose your province or territory.", true); }
+    await api("POST", "/api/quickstart", { brokers, province });
     await reloadPage(); toast("Saved: the next steps now show only what you need.");
     $("#step-files")?.scrollIntoView({ behavior: "smooth", block: "start" });
   });
