@@ -1,6 +1,7 @@
 """Read-only calculations for the web pages and exports (nothing here writes data)."""
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
@@ -15,7 +16,7 @@ from ..fx import FIRST_DAILY_SERIES_DATE, BankOfCanadaFx, FxError
 from ..importers import etrade, fidelity, splits
 from ..income import summarize as income_summary
 from ..models import ACQUISITIONS, Kind, Txn
-from .store import Store
+from .store import DONE_STATUSES, Store
 
 ZERO = Decimal(0)
 
@@ -780,19 +781,33 @@ def vmware_check(snap: Snapshot) -> dict | None:
 
 
 def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = None) -> list[dict]:
-    """Items to resolve before the year goes to the accountant. level: error | warn | info | ok."""
+    """Items to resolve before the year is filed. level: error | warn | info | ok, or reviewed (a warning ticked off)."""
     data = data or PageData(store, snap)
     items = []
+    reviewed = store.years().get(str(year), {}).get("reviewed", {})
 
-    def add(level, title, detail="", link="", actions=()):
-        items.append({"level": level, "title": title, "detail": detail, "link": link, "actions": list(actions)})
+    def add(level, title, detail="", link="", actions=(), key="", about=()):
+        """key and about (what the message is about: the sales, vests...) let a warning be marked as reviewed. It comes
+        back when what it's about changes, not when its wording does."""
+        item = {"level": level, "title": title, "detail": detail, "link": link, "actions": list(actions)}
+        if level == "warn" and key:
+            item["key"] = f"{key}-" + hashlib.sha256("|".join(sorted(map(str, about))).encode()).hexdigest()[:12]
+            if item["key"] in reviewed:
+                item.update(level="reviewed", reviewed=_day(date.fromisoformat(reviewed[item["key"]])))
+        items.append(item)
+
+    def sales(found):
+        return [f"{s} {d.trade_date} {d.qty.normalize():f} {d.proceeds:.2f} {d.gain:.2f}" for s, d in found]
+
+    def rows(found):
+        return [f"{t.kind.value} {t.symbol} {t.date} {t.qty.normalize():f} {t.price.normalize():f} {t.amount.normalize():f}" for t in found]
 
     for p in rate_problems(snap, year):
         add("error", p["title"], p["detail"], actions=p["actions"])
     prov = [(t, d) for t, d in snap.provisional if t.date.year == year]
     if prov:
         add("warn", f"{len(prov)} transaction(s) use an estimated exchange rate", provisional_detail(prov),
-            "/transactions?year=%d&view=rows" % year)
+            "/transactions?year=%d&view=rows" % year, key="rates", about=rows(t for t, _ in prov))
     pend = data.pending
     if pend:
         add("warn", f"{len(pend)} import(s) waiting for review", ", ".join(p["filename"] for p in pend), "/import")
@@ -807,19 +822,21 @@ def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = N
     open_w = [(s, d) for s, d in disp if any("window is open" in w for w in d.warnings)]
     if open_w:
         add("warn", f"{len(open_w)} loss sale(s) still inside the 30-day superficial-loss window",
-            "A purchase, vest, ESPP or DRIP before the window closes would deny the loss.", f"/years/{year}#sales")
+            "A purchase, vest, ESPP or DRIP before the window closes would deny the loss.", f"/years/{year}#sales",
+            key="window", about=sales(open_w))
     fb = [t for t in snap.fallbacks if t.date.year == year]
     if fb:
         add("warn", f"{len(fb)} sell-to-cover vest(s) without a matching brokerage sale",
             "Treated as shares withheld. Import the brokerage export covering these dates if they were sold.",
-            "/transactions?year=%d&kind=VEST" % year)
+            "/transactions?year=%d&kind=VEST" % year, key="withheld", about=rows(fb))
     blocked = [(s, d) for s, d in disp if d.blocked_47_3]
     if blocked:
         add("warn", f"{len(blocked)} sell-to-cover sale(s) can't use the s.47(3) designation",
             "Other shares of the same security were bought, sold or received between the vest and the sale, so "
             "these use your average cost: " + "; ".join(f"{s} sold {d.trade_date}: {d.blocked_47_3.split(': ', 1)[1]}"
                                                          for s, d in blocked[:5])
-            + ". If a date is wrong in your records, fix the transaction.", f"/years/{year}#sales")
+            + ". If a date is wrong in your records, fix the transaction.", f"/years/{year}#sales",
+            key="blocked", about=sales(blocked))
     designated = [(s, d) for s, d in disp if d.designated_47_3]
     if designated:
         same_day = [d for _, d in designated if any("check the trade times" in w for w in d.warnings)]
@@ -828,13 +845,14 @@ def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = N
             "The shares must be identified in the return for this year: give your accountant the method note "
             "from the export, which cites both sections and lists each sale."
             + (f" {len(same_day)} of them had another trade the same day as the vest or sale: check its time "
-               "against your broker's confirmation." if same_day else ""), f"/years/{year}#sales")
+               "against your broker's confirmation." if same_day else ""), f"/years/{year}#sales",
+            key="designated", about=sales(designated))
     borrowed = [(t, v) for t, v in borrowed_espp(snap.txns) if t.date.year == year]
     if borrowed:
         add("warn", f"{len(borrowed)} ESPP purchase(s) use the market value of a nearby RSU vest",
             borrowed_detail(borrowed) + f" Import the Fidelity year-end report of {year}: it fills in the exact "
             "value. Or compare with your ESPP purchase confirmation (Dashboard: confirm or fix).",
-            "/transactions?year=%d&kind=ESPP&view=rows" % year)
+            "/transactions?year=%d&kind=ESPP&view=rows" % year, key="espp", about=rows(t for t, _ in borrowed))
     denied = [(s, d) for s, d in disp if d.denied_loss]
     if denied:
         add("info", f"{len(denied)} superficial loss(es) denied this year",
@@ -844,10 +862,11 @@ def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = N
         extra = [t for t in found["unexpected"] if t.date.year == year]
         if miss:
             add("warn", f"{sym}: {len(miss)} dividend(s) paid while DRIP was on, but not reinvested",
-                "Import the statement showing the reinvestment, or record when DRIP was turned off.", "/settings#drip")
+                "Import the statement showing the reinvestment, or record when DRIP was turned off.", "/settings#drip",
+                key="drip-missing", about=rows(miss))
         if extra:
             add("warn", f"{sym}: {len(extra)} reinvested dividend(s) while DRIP was off",
-                "Record when DRIP was turned back on.", "/settings#drip")
+                "Record when DRIP was turned back on.", "/settings#drip", key="drip-extra", about=rows(extra))
     linked = data.linked
     year_txns = [t for t in snap.txns if t.date.year == year and t.kind not in (Kind.TRANSFER,)]
     undocumented = [t for t in year_txns if t.source not in linked]
@@ -875,6 +894,85 @@ def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = N
     if not any(i["level"] in ("error", "warn") for i in items):
         add("ok", "No blocking issues found")
     return items
+
+
+FILED_LABELS = {"gain": "Capital gain/(loss)", "proceeds": "Proceeds", "acb": "ACB", "outlays": "Selling fees",
+                "income": "Dividends", "withheld": "Foreign tax withheld"}
+
+
+def year_numbers(snap: Snapshot, fx, year: int) -> dict[str, str]:
+    """The numbers of the year that go in the tax return, to compare with those that were filed."""
+    g = next((g for g in gains_by_year(snap) if g["year"] == year), {})
+    out = {k: g.get(k, ZERO) for k in ("gain", "proceeds", "acb", "outlays")}
+    lines = income(snap, fx, year)
+    out["income"] = sum((x.gross_cad for x in lines), ZERO)
+    out["withheld"] = sum((x.withheld_cad for x in lines), ZERO)
+    return {k: f"{v:.2f}" for k, v in out.items()}
+
+
+def set_year(store: Store, fx, year: int, status: str | None = None, notes: str | None = None,
+             filed_on: str | None = None, keep: bool = False) -> None:
+    """Save a year's status and notes. Marking it Filed or Amended remembers its numbers, so the app can tell when they
+    change later; saving other notes doesn't replace them. keep: take today's numbers as the filed ones."""
+    cur = store.years().get(str(year), {})
+    before = cur.get("status", "Not started")
+    now = status or before
+    extra = {}
+    if now not in DONE_STATUSES:
+        if keep or filed_on:
+            raise ValueError("Mark the year as filed first")
+        if "filed" in cur:
+            extra["filed"] = None
+    elif now != before or filed_on or keep:
+        on = date.fromisoformat(filed_on) if filed_on else date.today()
+        if on > date.today() + timedelta(days=1):
+            raise ValueError("The filing date can't be in the future")
+        if on.year < year:
+            raise ValueError(f"The filing date can't be before {year}")
+        old = cur.get("filed", {}).get("date")
+        extra["filed"] = {"date": old if keep and old else on.isoformat(), **year_numbers(snapshot(store, fx), fx, year)}
+    store.set_year(year, status, notes, **extra)
+
+
+def filed_state(store: Store, snap: Snapshot, fx, year: int) -> dict | None:
+    """For a filed year: {"status", "date", "watched", "changes": [{"label", "filed", "now"}]}; None if it isn't filed.
+    A difference under a dollar isn't reported."""
+    y = store.years().get(str(year), {})
+    if y.get("status") not in DONE_STATUSES:
+        return None
+    filed = y.get("filed")
+    out = {"status": y["status"], "date": _day(date.fromisoformat(filed["date"])) if filed else "",
+           "watched": bool(filed), "changes": []}
+    if filed:
+        try:
+            now = year_numbers(snap, fx, year)
+        except FxError:             # a missing rate has its own message
+            return out
+        out["changes"] = [{"label": label, "filed": Decimal(filed[k]), "now": Decimal(now[k])}
+                          for k, label in FILED_LABELS.items() if k in filed and abs(Decimal(filed[k]) - Decimal(now[k])) >= 1]
+    return out
+
+
+def review(store: Store, fx, year: int, key: str, undo: bool = False) -> None:
+    """Tick off one warning of the year's checklist, or bring it back."""
+    marks = dict(store.years().get(str(year), {}).get("reviewed", {}))
+    if undo:
+        marks.pop(key, None)
+    else:
+        if not any(i.get("key") == key and i["level"] == "warn" for i in checklist(store, snapshot(store, fx), year)):
+            raise ValueError("This message has changed: reload the page")
+        marks[key] = date.today().isoformat()
+    store.set_year(year, reviewed=marks or None)
+
+
+def nothing_to_report(snap: Snapshot, year: int, items: list[dict]) -> str:
+    """What to say of a year without sales or dividends, or "" if it has some."""
+    if dispositions(snap, year) or any(t.date.year == year and t.kind in (
+            Kind.SELL, Kind.DIVIDEND, Kind.WITHHOLDING, Kind.RCGD, Kind.ROC, Kind.DRIP) for t in snap.txns):
+        return ""
+    if any("T1135" in i["title"] for i in items):
+        return "No sales or dividends, but form T1135 is probably required"
+    return "Nothing to report so far" if year >= date.today().year else "Nothing to report"
 
 
 def year_level(items: list[dict]) -> str:

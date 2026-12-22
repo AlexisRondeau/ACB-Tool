@@ -8,6 +8,14 @@
   <a class="btn primary" href="/export/{{ year }}.zip">Audit package (.zip)</a></div>
 <p class="sub">Federal Schedule 3 · Québec Schedule G (TP-1) · amounts in CAD</p>
 
+{% if filed and filed.changes %}<div class="card" id="filed-changes" style="margin-bottom:12px">
+  <div class="row">{{ status("warn", "Changed since filed") }}</div>
+  <p style="margin:8px 0">These numbers changed since you {{ "amended" if filed.status == "Amended" else "filed" }} your return on {{ filed.date }}. You may need to amend it.</p>
+  <div class="tablewrap"><table><tr><th></th><th class="n">Filed (CAD)</th><th class="n">Now (CAD)</th></tr>
+    {% for c in filed.changes %}<tr><td>{{ c.label }}</td><td class="n">{{ c.filed|money }}</td><td class="n"><b>{{ c.now|money }}</b></td></tr>{% endfor %}</table></div>
+  <div class="row" style="margin-top:8px"><a class="btn small" href="/history">See what changed</a>
+    <button type="button" class="btn small" data-post="/api/years/{{ year }}/keep" data-confirm="Use the new numbers as the ones on file? Do this once you've amended your return, or if the change doesn't matter.">Keep the new numbers</button></div>
+</div>{% endif %}
 <div class="grid g4">
   <div class="card tile"><div class="label">Net capital gain/(loss)</div><div class="value {{ 'neg' if g and g.gain < 0 }}">{{ g.gain|money if g else "0.00" }}</div></div>
   <div class="card tile"><div class="label">Taxable ({{ (settings.inclusion_rate|float * 100)|round|int }}%)</div><div class="value">{{ g.taxable|money if g else "0.00" }}</div></div>
@@ -17,15 +25,24 @@
 </div>
 
 <div class="grid g2" style="margin-top:12px">
-  <div class="card"><b>Checklist before sending to your accountant</b>
-    {% for i in items %}<div class="check">
+  <div class="card"><b>Checklist before you file</b>
+    {% for i in items %}{% if i.level == "reviewed" %}<div class="check">{{ status("ok", "Reviewed") }}
+      <div class="muted" style="font-size:13px">{{ i.reviewed }}: {{ i.title }} · <button type="button" class="linkish" data-post="/api/years/{{ year }}/review" data-body="{{ {"key": i.key, "undo": true}|tojson|forceescape }}" data-confirm="">Undo</button></div></div>
+    {% else %}<div class="check">
       {{ status(i.level, {"error": "Fix", "warn": "Review", "info": "Note", "ok": "OK"}[i.level]) }}
       <div><div class="t">{% if i.link %}<a href="{{ i.link }}">{{ i.title }}</a>{% else %}{{ i.title }}{% endif %}</div>
-        {% if i.detail %}<div class="d">{{ i.detail }}</div>{% endif %}{{ actions(i.actions) }}</div></div>{% endfor %}
+        {% if i.detail %}<div class="d">{{ i.detail }}</div>{% endif %}{{ actions(i.actions) }}
+        {% if i.key %}<button type="button" class="btn small" style="margin-top:6px" data-post="/api/years/{{ year }}/review" data-body="{{ {"key": i.key}|tojson|forceescape }}" data-confirm="">Mark as reviewed</button>{% endif %}</div></div>{% endif %}{% endfor %}
   </div>
   <div class="card"><b>Status &amp; notes</b>
+    {% if filed %}<div class="row" style="margin:8px 0; flex-wrap:wrap">{{ status("ok", filed.status ~ (" " ~ filed.date if filed.date else "")) }}
+      {% if filed.watched %}<span class="muted" style="font-size:12px">You'll be told if the numbers change.</span>
+      {% else %}<button type="button" class="btn small" data-post="/api/years/{{ year }}/keep" data-confirm="">Tell me if the numbers change</button>{% endif %}</div>
+    {% elif year < today.year %}<div class="row" style="margin:8px 0; flex-wrap:wrap; align-items:flex-end">
+      <label>Filed on <input type="date" id="year-filed" value="{{ today }}" min="{{ year + 1 }}-01-01" max="{{ today }}"></label>
+      <button type="button" class="primary" onclick="fileYear({{ year }})">Mark as filed</button></div>{% endif %}
     <div class="row" style="margin:8px 0"><select id="year-status">{% for s in YEAR_STATUSES %}<option {{ "selected" if ystat.status == s }}>{{ s }}</option>{% endfor %}</select></div>
-    <textarea id="year-notes" placeholder="e.g. Sent to accountant on …; amendment T1-ADJ filed …; designation s.47(3) included">{{ ystat.notes }}</textarea>
+    <textarea id="year-notes" placeholder="e.g. sent to accountant on …; amendment T1-ADJ filed …; designation s.47(3) included">{{ ystat.notes }}</textarea>
     <div class="row" style="margin-top:8px"><button class="primary" onclick="saveYear({{ year }})">Save</button>
       <span class="muted" style="font-size:12px">{{ ("Last updated " ~ ystat.updated[:16].replace("T", " ")) if ystat.updated else "" }} · included in exports and the change log</span></div>
   </div>

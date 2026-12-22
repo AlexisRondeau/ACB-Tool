@@ -200,6 +200,6 @@ def build(root: Path | str = "demo-data", fx=None) -> Path:
                             "created": "2026-11-27T09:00:00", "status": "accepted", "warnings": [],
                             "added": links, "skipped": 0, "proposed": len(links)})
     store.set_year(2024, "Filed", "Demo: filed in April 2025.")
-    store.set_year(2025, "Sent to accountant", "Demo: package sent with the s.47(3) designation note.")
+    store.set_year(2025, "In progress", "Demo: package sent with the s.47(3) designation note.")
     store.set_year(2026, "In progress")
     return root

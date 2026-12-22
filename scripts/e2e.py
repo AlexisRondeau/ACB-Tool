@@ -293,6 +293,15 @@ def browser_edition(p) -> None:
 
         pg.evaluate("acbGo('/years/2025')")
         pg.wait_for_selector("text=Audit package")
+        pg.click("button:has-text('Mark as filed')")
+        pg.wait_for_selector("text=You'll be told if the numbers change", timeout=60_000)
+        pg.evaluate("acbGo('/')")
+        pg.wait_for_selector(".year-card", timeout=60_000)
+        cards = pg.eval_on_selector_all(".year-card", "els => els.map(e => e.innerText.replace(/\\s+/g, ' '))")
+        check(any(c.startswith("2025 Needs fixing Filed ") for c in cards),
+              f"a filed year shows its date, and still its error (a sale without shares) {cards}")
+        pg.evaluate("acbGo('/years/2025')")
+        pg.wait_for_selector("text=Audit package")
         with pg.expect_download(timeout=60_000) as d:
             pg.click("a.btn:has-text('Excel workbook')")
         check(d.value.path().read_bytes()[:2] == b"PK", f"Excel export ({d.value.suggested_filename})")

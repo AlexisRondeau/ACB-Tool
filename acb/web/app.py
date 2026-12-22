@@ -229,6 +229,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             items = services.checklist(store, snap, y, data)
             year_cards.append({"year": y, "level": services.year_level(items),
                                "status": ystat.get(str(y), {}).get("status", "Not started"),
+                               "filed": services.filed_state(store, snap, fx, y),
+                               "empty": services.nothing_to_report(snap, y, items),
                                "issues": [i for i in items if i["level"] in ("error", "warn")]})
         return page(request, "dashboard.html", snap=snap, gains=services.gains_by_year(snap),
                     has_data=bool(snap.txns), health=(h := services.health(store, snap, data)),
@@ -393,7 +395,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         return page(request, "year.html", snap=snap, year=year, g=g, items=services.checklist(store, snap, year),
                     disp=services.dispositions(snap, year), inc=services.income(snap, fx, year),
                     ystat=store.years().get(str(year), {"status": "Not started", "notes": ""}),
-                    settings=snap.settings, notes=export.method_notes(snap, year))
+                    settings=snap.settings, notes=export.method_notes(snap, year),
+                    filed=services.filed_state(store, snap, fx, year), today=date.today())
 
     @app.get("/holdings/{symbol}", response_class=HTMLResponse)
     def holdings_page(request: Request, symbol: str, broker: str = ""):
@@ -590,8 +593,20 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         b = await body(request)
         if b.get("status") and b["status"] not in YEAR_STATUSES:
             raise HTTPException(400, "Unknown status")
-        store.set_year(year, b.get("status"), b.get("notes"))
+        guard(services.set_year, store, fx, year, b.get("status"), b.get("notes"), b.get("filed_on"))
         return {"ok": True}
+
+    @app.post("/api/years/{year}/keep")
+    def keep_year(year: int):
+        """The numbers of a filed year changed, and the person accepts the new ones as those on file."""
+        guard(services.set_year, store, fx, year, keep=True)
+        return {"ok": True, "message": "New numbers kept"}
+
+    @app.post("/api/years/{year}/review")
+    async def review_year(year: int, request: Request):
+        b = await body(request)
+        guard(services.review, store, fx, year, str(b.get("key", "")), bool(b.get("undo")))
+        return {"ok": True, "message": "Back on the list" if b.get("undo") else "Marked as reviewed"}
 
     @app.post("/api/restore")
     async def restore(request: Request):

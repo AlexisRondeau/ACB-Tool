@@ -87,7 +87,7 @@ def test_pages_and_exports(client):
     for url in ("/", "/transactions", "/transactions?year=2025&kind=VEST", "/import", "/documents", "/history",
                 "/settings", "/years/2025", "/ledger/ACME"):
         assert c.get(url).status_code == 200, url
-    assert c.post("/api/years/2025", json={"status": "Sent to accountant", "notes": "emailed"}).status_code == 200
+    assert c.post("/api/years/2025", json={"status": "In progress", "notes": "emailed"}).status_code == 200
     x = c.get("/export/2025.xlsx")
     assert x.status_code == 200 and x.content[:2] == b"PK"
     p = c.get("/export/2025.pdf")

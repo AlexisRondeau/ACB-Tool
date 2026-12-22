@@ -398,7 +398,11 @@ function initSymbolTabs() {
 /* ---------------- year page ---------------- */
 async function saveYear(year) {
   await api("POST", `/api/years/${year}`, { status: $("#year-status").value, notes: $("#year-notes").value });
-  toast("Saved");
+  toast("Saved"); reloadPage();
+}
+async function fileYear(year) {
+  await api("POST", `/api/years/${year}`, { status: "Filed", notes: $("#year-notes").value, filed_on: $("#year-filed").value || null });
+  toast(`${year} marked as filed`); reloadPage();
 }
 async function saveSettings(ev) {
   ev.preventDefault(); const f = ev.target;

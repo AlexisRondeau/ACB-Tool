@@ -35,7 +35,9 @@ DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "superfici
                     "province": "QC", "inclusion_rate": "0.5"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"}
 _HASHED_ACCOUNT = re.compile(r"^Schwab [0-9a-f]{16}-")
-YEAR_STATUSES = ["Not started", "In progress", "Ready for accountant", "Sent to accountant", "Filed", "Amended"]
+YEAR_STATUSES = ["Not started", "In progress", "Filed", "Amended"]
+DONE_STATUSES = ("Filed", "Amended")
+_OLD_STATUSES = {"Ready for accountant": "In progress", "Sent to accountant": "In progress"}    # before Dec 2026
 
 
 NOTE_LABELS = {Kind.VEST: "vest", Kind.ESPP: "ESPP purchase", Kind.BUY: "purchase", Kind.SELL: "sale",
@@ -1194,13 +1196,17 @@ class Store:
 
     # ---------- tax-year status ----------
     def years(self) -> dict:
-        return self._read_json("years.json", {})
+        """{year: {"status", "notes", "updated", "filed": the numbers when it was filed, "reviewed": {message: day}}}"""
+        ys = self._read_json("years.json", {})
+        return {y: {**v, "status": _OLD_STATUSES.get(v.get("status"), v.get("status", "Not started"))} for y, v in ys.items()}
 
-    def set_year(self, year: int, status: str | None = None, notes: str | None = None) -> None:
+    def set_year(self, year: int, status: str | None = None, notes: str | None = None, **extra) -> None:
+        """extra: "filed" or "reviewed", saved as they are; None takes them out."""
         ys = self.years()
         cur = ys.get(str(year), {"status": "Not started", "notes": ""})
         new = {**cur, **({"status": status} if status else {}), **({"notes": notes} if notes is not None else {}),
-               "updated": _now()}
+               **extra, "updated": _now()}
+        new = {k: v for k, v in new.items() if v is not None}
         ys[str(year)] = new
         self._write_json("years.json", ys)
         self.log("year.update", year=year, before=cur, after=new)

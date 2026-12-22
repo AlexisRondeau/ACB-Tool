@@ -178,15 +178,22 @@
 <div class="grid g4">
 {% for y in year_cards %}{% set g = gains|selectattr("year", "equalto", y.year)|first %}
   {% set step = YEAR_STATUSES.index(y.status) if y.status in YEAR_STATUSES else 0 %}
-  <a class="card year-card" href="/years/{{ y.year }}" style="color:inherit; text-decoration:none">
-    <div class="row"><b style="font-size:20px">{{ y.year }}</b><span class="spacer"></span>
+  <div class="card year-card">
+    <div class="row"><a class="cover" href="/years/{{ y.year }}">{{ y.year }}</a><span class="spacer"></span>
       {% if y.level == "error" %}{{ status("error", "Needs fixing") }}
+      {% elif y.filed and y.filed.changes %}{{ status("warn", "Changed since filed") }}
+      {% elif y.filed %}{{ status("ok", y.status) }}
       {% elif y.level == "warn" %}{{ status("warn", "To review") }}
       {% else %}{{ status("ok", "No issues") }}{% endif %}</div>
-    <div class="steps" title="{{ y.status }}" aria-label="{{ y.status }}: step {{ [step, 4]|min + 1 }} of 5">{% for i in range(5) %}<span class="{{ 'done' if i <= step and step > 0 else '' }}{{ ' filed' if step >= 4 else '' }}"></span>{% endfor %}</div>
-    <div class="muted" style="font-size:13px">{{ y.status }}{% if g %} · {{ "loss" if g.gain < 0 else "gain" }} C${{ g.gain|abs|money }}{% endif %}</div>
-    {% for i in y.issues[:2] %}<div style="font-size:12px; margin-top:4px; color:var(--text-2)">• {{ i.title }}</div>{% endfor %}
-  </a>
+    <div class="steps" title="{{ y.status }}" aria-label="{{ y.status }}: step {{ [step, 2]|min + 1 }} of 3">{% for i in range(3) %}<span class="{{ 'done' if i <= step and step > 0 else '' }}{{ ' filed' if step >= 2 else '' }}"></span>{% endfor %}</div>
+    <div class="muted" style="font-size:13px">{{ y.empty if y.empty and step == 0 else y.status }}{% if y.filed and y.filed.date %} {{ y.filed.date }}{% endif %}{% if g and not (y.filed and y.filed.changes) %} · {{ "loss" if g.gain < 0 else "gain" }} C${{ g.gain|abs|money }}{% endif %}</div>
+    {% if y.filed and y.filed.changes %}{% set c = y.filed.changes[0] %}
+    <div style="font-size:13px; margin-top:6px"><b>{{ c.label }}</b><br>Filed: C${{ c.filed|money }}<br>Now: C${{ c.now|money }}</div>
+    <div class="muted" style="font-size:12px; margin-top:4px">You may need to amend your return.</div>
+    <div class="row actions" style="margin-top:8px; gap:6px; flex-wrap:wrap"><a class="btn small" href="/years/{{ y.year }}">See the year</a>
+      <button type="button" class="btn small" data-post="/api/years/{{ y.year }}/keep" data-confirm="Use the new numbers as the ones on file? Do this once you've amended your return, or if the change doesn't matter.">Keep the new numbers</button></div>{% endif %}
+    {% for i in (y.issues|selectattr("level", "equalto", "error")|list if y.filed else y.issues)[:2] %}<div style="font-size:12px; margin-top:4px; color:var(--text-2)">• {{ i.title }}</div>{% endfor %}
+  </div>
 {% endfor %}
 </div>
 
