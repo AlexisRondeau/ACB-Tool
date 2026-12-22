@@ -370,6 +370,7 @@ details.more ul { margin: 6px 0 0; padding-left: 18px; } details.more li { margi
 .year-card .cover::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .year-card .actions { position: relative; z-index: 1; }
 /* form T1135: yellow, so it isn't taken for a data problem (orange) */
+.pill.dup-label { white-space: normal; line-height: 1.25; }
 .pill.yellow { background: #ffe14d; color: #2b2400; }
 .card.t1135 { margin-bottom: 12px; border: 1px solid #e0bd00; border-left: 6px solid #ffd60a; }
 .odd-note td { color: var(--warn); font-size: 13px; padding-top: 0; white-space: normal; }

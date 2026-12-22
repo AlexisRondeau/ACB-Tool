@@ -6,6 +6,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from functools import cached_property
+from urllib.parse import urlencode
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -344,7 +345,8 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
 
     for p in rate_problems(snap):
         add("error", p["title"], p["detail"], p["actions"])
-    dup = duplicates(store.txns())
+    rows_now = store.txns()
+    dup = duplicate_items(rows_now, store.schwab_vests_out(rows_now))
     copies = dedupe.acbca_copies(store.txns())
     if copies:
         shown = "; ".join(f"{a.symbol} {_q(a.qty)} on {a.date} (from {dedupe.broker_of(b[0])}: "
@@ -358,7 +360,7 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
                          "kept in the change log."},
              {"label": "They're different transactions", "post": "/api/acbca-copies/keep",
               "confirm": "Keep both, and stop showing this?"},
-             {"label": "View transactions", "href": "/transactions?view=rows"}])
+             {"label": "View transactions", "href": rows_link([t for a, b in copies for t in (a, *b)], dup=1)}])
     for sym, rows, split in splits.split_mix(store.txns()):
         ratio = splits.factor(sym, rows[0].date).normalize()
         add("error", f"{sym}: {len(rows)} transaction(s) still count shares from before the stock split",
@@ -379,11 +381,26 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
             "the gain isn't reported. Import the same file again: only the missing rows are added.",
             [{"label": "Import it again", "href": "/import?broker=schwab", "primary": True}])
     if dup:
-        add("error", f"{len(dup)} transaction(s) counted twice or left out", " ".join(dup)
+        add("error", f"{len(dup)} transaction(s) counted twice or left out", " ".join(x["text"] for x in dup)
             + " Each one adds or removes shares (and cost) or sales, which makes your gains wrong.",
             [{"label": "Fix: remove the duplicates", "post": "/api/fix-duplicates", "primary": True,
               "confirm": f"Fix these {len(dup)} duplicate(s)? Each change is kept in the change log."},
-             {"label": "View transactions", "href": "/transactions?view=rows"}])
+             {"label": "View transactions", "href": rows_link([t for x in dup for t in x["rows"]], dup=1)}])
+    lost = store.vests_to_restore(rows_now)
+    if lost:
+        n = len(lost)
+        kinds = {(t.symbol, t.date, dedupe.received(t)): (a, b) for t, a, b in lost}
+        add("error", f"{n} vest{'s were' if n > 1 else ' was'} removed by mistake",
+            " ".join(f"{sym}: Schwab lists {a} vests of {_q(q)} shares on {d}, but only {b} {'is' if b == 1 else 'are'} "
+                     "counted." for (sym, d, q), (a, b) in kinds.items())
+            + " They're separate awards of the same size, and the app took one for a copy of the other. Your share count is "
+            "too low until you restore it.",
+            [{"label": "Restore the vest" + ("s" if n > 1 else ""), "post": "/api/restore-vests/restore", "primary": True,
+              "confirm": "Put back " + ", ".join(f"{_q(dedupe.received(t))} {t.symbol} shares ({t.date})" for t, _, _ in lost)
+              + "? Your share count, ACB and gains are recalculated. It's kept in the change log."},
+             {"label": "View transactions", "href": rows_link([t for t, _, _ in lost])},
+             {"label": "It's not missing", "post": "/api/restore-vests/keep-out",
+              "confirm": "Leave your transactions as they are, and stop showing this?"}])
     for level, title, detail, actions in schwab_checks(snap.txns):
         add(level, title, detail, actions)
     gaps = [g for g in coverage(snap.txns) if g["espp"] and "borrowed" not in g["text"]]
@@ -538,23 +555,61 @@ def _q(x: Decimal) -> str:
     return f"{x.normalize():f}"
 
 
-def duplicates(txns: list[Txn]) -> list[str]:
-    """One line per real-world event that the journal holds twice: Schwab's copy of a vest from another broker, 
-    summary sales that still count shares their trade confirmations count too, and ESPP purchases rebuilt from sales next
-    to the full purchase."""
-    out = [f"{c.symbol} vest of {_q(dedupe.received(c))} shares on {o.date}: in from {dedupe.broker_of(o)} and again "
-           f"from Schwab's copy of the plan history ({c.date})." for c, o in dedupe.copied_vests(txns, txns)]
+REMOVES, STAYS = "Counted twice: the fix removes this", "Counted twice: this one stays"
+
+
+def duplicate_items(txns: list[Txn], out: list[Txn] = ()) -> list[dict]:
+    """The real-world events that the journal holds twice: Schwab's copy of a vest from another broker, summary sales that
+    still count shares their trade confirmations count too, and ESPP purchases rebuilt from sales next to the full
+    purchase. Each: what to say about it, and its rows with a label for each. `out`: see dedupe.copied_vests."""
+    items = []
+
+    def add(text, *rows):
+        items.append({"text": text, "rows": [t for t, _ in rows], "labels": {t.source: label for t, label in rows}})
+
+    for c, o in dedupe.copied_vests(txns, txns, out=out):
+        add(f"{c.symbol} vest of {_q(dedupe.received(c))} shares on {o.date}: in from {dedupe.broker_of(o)} and again "
+            f"from Schwab's copy of the plan history ({c.date}).", (c, REMOVES), (o, STAYS))
     for s, confs in dedupe.summary_overlaps(txns):
         q = sum((c.qty for c in confs), Decimal(0))
-        out.append(f"{s.symbol} sale on {s.date}: the {dedupe.summary_name(s)}'s {_q(s.qty)} shares and trade confirmation(s) "
-                   f"for {_q(q)} of them are both counted.")
+        add(f"{s.symbol} sale on {s.date}: the {dedupe.summary_name(s)}'s {_q(s.qty)} shares and trade confirmation(s) "
+            f"for {_q(q)} of them are both counted.",
+            (s, REMOVES if dedupe.remainder(s, confs) is None else f"Counted twice: the fix keeps {_q(s.qty - q)} shares here"),
+            *((c, STAYS) for c in confs))
     for s, missing, _ in dedupe.lost_confirmations(txns):
-        out.append(f"{s.symbol} sale on {s.date}: {_q(missing)} sold shares are counted nowhere (the "
-                   f"{dedupe.summary_name(s)} row was cut down for a trade confirmation that isn't in your transactions).")
+        add(f"{s.symbol} sale on {s.date}: {_q(missing)} sold shares are counted nowhere (the "
+            f"{dedupe.summary_name(s)} row was cut down for a trade confirmation that isn't in your transactions).",
+            (s, f"{_q(missing)} shares left out: the fix puts them back"))
     for r, whole in fidelity.rebuilt_twice(txns):
-        out.append(f"{r.symbol} ESPP purchase of {r.date}: {_q(r.qty)} shares rebuilt from your sales are counted on top of "
-                   "the full purchase from the year-end report or purchase confirmation.")
-    return out
+        add(f"{r.symbol} ESPP purchase of {r.date}: {_q(r.qty)} shares rebuilt from your sales are counted on top of "
+            "the full purchase from the year-end report or purchase confirmation.", (r, REMOVES), (whole, STAYS))
+    return items
+
+
+def duplicates(txns: list[Txn], out: list[Txn] = ()) -> list[str]:
+    """One line per event of duplicate_items."""
+    return [x["text"] for x in duplicate_items(txns, out)]
+
+
+def duplicate_labels(store: Store) -> dict[str, str]:
+    """{source: label} of the rows that the dashboard says are counted twice, for the Transactions pages."""
+    txns = store.txns()
+    labels = {}
+    for a, b in dedupe.acbca_copies(txns):
+        labels[a.source] = "Probably counted twice: the dashboard can remove this"
+        labels.update({x.source: STAYS for x in b})
+    for x in duplicate_items(txns, store.schwab_vests_out(txns)):
+        labels.update(x["labels"])
+    return labels
+
+
+def rows_link(rows: list[Txn], **extra) -> str:
+    """The Transactions page with the filters these rows have in common: security, year and month."""
+    same = {"symbol": {t.symbol for t in rows}, "year": {t.date.year for t in rows},
+            "month": {t.date.month for t in rows}}
+    if len(same["year"]) > 1:
+        del same["month"]
+    return "/transactions?" + urlencode({k: v.pop() for k, v in same.items() if len(v) == 1} | extra)
 
 
 def skipped_eac_sales(store: Store) -> str:
@@ -634,9 +689,9 @@ def fix_duplicates(store: Store) -> int:
     """Remove what duplicates() lists: Schwab's copies go, summary sales keep only the shares no confirmation has."""
     txns = store.txns()
     n = 0
-    pairs = dedupe.copied_vests(txns, txns)
+    pairs = dedupe.copied_vests(txns, txns, out=store.schwab_vests_out(txns))
     for c, o in pairs:
-        store.delete(c.source, f"Schwab's copy of a vest that happened at {dedupe.broker_of(o)} ({o.source})")
+        store.delete(c.source, f"{store.COPY_REASON} {dedupe.broker_of(o)} ({o.source})")
         n += 1
     store.note_copies([(o, c.date) for c, o in pairs])
     changes = []

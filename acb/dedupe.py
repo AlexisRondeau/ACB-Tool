@@ -51,10 +51,17 @@ def broker_of(t: Txn) -> str:
     return t.account or t.source.split(":")[0]
 
 
-def copied_vests(candidates: list[Txn], originals: list[Txn], days: int = DAYS) -> list[tuple[Txn, Txn]]:
-    """(Schwab copy, vest where it happened) pairs, one to one, closest dates first."""
+def copied_vests(candidates: list[Txn], originals: list[Txn], days: int = DAYS, out: list[Txn] | None = None
+                 ) -> list[tuple[Txn, Txn]]:
+    """(Schwab copy, vest where it happened) pairs, one to one, closest dates first.
+
+    `out`: Schwab's vests that aren't in the transactions (Store.schwab_vests_out). Each one already answers for a vest
+    from another broker, which then can't make a second one a copy: two awards of the same size often vest the same day."""
     copies = [t for t in candidates if t.kind == Kind.VEST and is_copy_source(t.source)]
     real = [t for t in originals if t.kind == Kind.VEST and not is_copy_source(t.source)]
+    if out:
+        taken = {id(o) for _, o in copied_vests(out, real, days)}
+        real = [o for o in real if id(o) not in taken]
     options = sorted(((abs((c.date - o.date).days), i, j) for i, c in enumerate(copies) for j, o in enumerate(real)
                       if c.symbol == o.symbol and abs((c.date - o.date).days) <= days and received(c) == received(o)
                       and received(c) > 0), key=lambda x: x[0])
@@ -66,6 +73,28 @@ def copied_vests(candidates: list[Txn], originals: list[Txn], days: int = DAYS) 
         used_o.add(j)
         out.append((copies[i], real[j]))
     return out
+
+
+def award_key(t: Txn) -> str:
+    """One Schwab vest, whichever export it was read from: its award and day, or its row when there's no award number."""
+    return t.lot if t.lot and not t.lot.startswith("@") else t.source
+
+
+def removed_by_mistake(txns: list[Txn], out: list[tuple[Txn, bool]], days: int = DAYS) -> list[tuple[Txn, int, int]]:
+    """Schwab vests that the app left out as copies although no vest from another broker is left for them to be a copy of:
+    (vest, how many like it Schwab lists, how many are counted). `out`: (vest not in the transactions, left out by the app).
+    Only when another vest like it is counted: if none is, the vest it was a copy of was deleted or corrected since."""
+    gone = [t for t, _ in out]
+    paired = {id(c) for c, _ in copied_vests(gone, txns, days)}
+    like = lambda a, b: (a.kind == Kind.VEST and a.symbol == b.symbol and received(a) == received(b)
+                         and abs((a.date - b.date).days) <= days)
+    found = []
+    for t, by_app in out:
+        counted = sum(like(x, t) for x in txns)
+        listed = sum(like(x, t) for x in gone) + sum(like(x, t) and is_copy_source(x.source) for x in txns)
+        if by_app and id(t) not in paired and 0 < counted < listed:
+            found.append((t, listed, counted))
+    return found
 
 
 COPY_NOTE = "Schwab lists this vest on"

@@ -38,6 +38,8 @@ from .store import IMAGE_EXT, YEAR_STATUSES, Store
 
 HERE = Path(__file__).parent
 KINDS = [k.value for k in Kind]
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+          "December"]
 
 
 def script_json(obj) -> str:
@@ -242,7 +244,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                     usd=services.usd_view(snap, fx), sellable=services.sellable(snap), this_year=date.today().year, YEAR_STATUSES=YEAR_STATUSES,
                     daily={sym: services.daily_ledger(snap, sym) for sym, r in snap.results.items() if r.shares})
 
-    def filter_rows(year=None, symbol="", kind="", undocumented=0, q="", stc=0, until="") -> dict:
+    def filter_rows(year=None, symbol="", kind="", undocumented=0, q="", stc=0, until="", month=None, dup=0) -> dict:
         """The broker rows that the raw view shows (and exports) with these filters, newest first."""
         all_txns = store.txns()
         txns = sorted(all_txns, key=lambda t: (t.date, t.symbol), reverse=True)
@@ -260,6 +262,11 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         linked = {t.source: by_source.get(t.source, []) for t in txns}
         if year:
             txns = [t for t in txns if t.date.year == year]
+        if month:
+            txns = [t for t in txns if t.date.month == month]
+        labels = services.duplicate_labels(store)
+        if dup:
+            txns = [t for t in txns if t.source in labels]
         if symbol:
             txns = [t for t in txns if t.symbol == symbol.upper()]
         if kind:
@@ -284,15 +291,15 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         if q:
             ql = q.lower()
             txns = [t for t in txns if ql in " ".join((t.symbol, t.kind.value, t.note, t.account, t.source)).lower()]
-        return {"txns": txns, "all": all_txns, "linked": linked, "stc_sell": stc_sell, "deposited": deposited}
+        return {"txns": txns, "all": all_txns, "linked": linked, "stc_sell": stc_sell, "deposited": deposited, "labels": labels}
 
     @app.get("/transactions", response_class=HTMLResponse)
     def transactions(request: Request, year: int | None = None, symbol: str = "", kind: str = "",
                      undocumented: int = 0, q: str = "", stc: int = 0, view: str = "events",
-                     transfers: int = 0, ev: str = "", until: str = ""):
+                     transfers: int = 0, ev: str = "", until: str = "", month: int | None = None, dup: int = 0):
         if view != "rows":
-            return events_page(request, year, symbol, q, stc, transfers, ev)
-        r = filter_rows(year, symbol, kind, undocumented, q, stc, until)
+            return events_page(request, year, symbol, q, stc, transfers, ev, month, dup)
+        r = filter_rows(year, symbol, kind, undocumented, q, stc, until, month, dup)
         txns, all_txns = r["txns"], r["all"]
         snap = services.snapshot(store, fx)   # holding after each row, as the calculation counts it (whole history)
         holding = {row.txn.source: row.shares_after for r_ in snap.results.values() for row in r_.ledger}
@@ -300,12 +307,13 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         return page(request, "transactions.html", txns=txns, linked=linked,
                     years=sorted({t.date.year for t in all_txns}, reverse=True),
                     symbols=sorted({t.symbol for t in all_txns}),
-                    f={"year": year, "symbol": symbol, "kind": kind, "undocumented": undocumented, "q": q, "stc": stc, "until": until},
+                    f={"year": year, "symbol": symbol, "kind": kind, "undocumented": undocumented, "q": q, "stc": stc, "until": until,
+                       "month": month, "dup": dup}, labels=r["labels"], MONTHS=MONTHS,
                     stc_sell=stc_sell, deposited=deposited, holding=holding,
                     marks=split_marks((t.date, t.symbol) for t in txns),
                     docs=sorted(store.documents().values(), key=lambda d: d["uploaded_at"], reverse=True))
 
-    def filter_events(snap, year=None, symbol="", q="", stc=0, transfers=0, ev_kind="") -> tuple[list, list[int]]:
+    def filter_events(snap, year=None, symbol="", q="", stc=0, transfers=0, ev_kind="", month=None, dup=0) -> tuple[list, list[int]]:
         """The events that the Transactions page shows (and exports) with these filters, oldest first, and all years."""
         evs = events_mod.events(snap)
         all_years = sorted({e.date.year for e in evs}, reverse=True)
@@ -313,6 +321,11 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             evs = [e for e in evs if e.kind != "transfer"]
         if year:
             evs = [e for e in evs if e.date.year == year]
+        if month:
+            evs = [e for e in evs if e.date.month == month]
+        if dup:
+            labels = services.duplicate_labels(store)
+            evs = [e for e in evs if any(src in labels for src in e.sources)]
         if symbol:
             evs = [e for e in evs if e.symbol == symbol.upper()]
         if stc:
@@ -323,9 +336,9 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             evs = [e for e in evs if services.event_matches(e, q)]
         return evs, all_years
 
-    def events_page(request, year, symbol, q, stc, transfers, ev_kind):
+    def events_page(request, year, symbol, q, stc, transfers, ev_kind, month=None, dup=0):
         snap = services.snapshot(store, fx)
-        evs, all_years = filter_events(snap, year, symbol, q, stc, transfers, ev_kind)
+        evs, all_years = filter_events(snap, year, symbol, q, stc, transfers, ev_kind, month, dup)
         evs.reverse()
         for e in evs:
             e.rates = services.event_rates(e, fx, snap)
@@ -333,7 +346,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         return page(request, "events.html", snap=snap, evs=evs, years=all_years,
                     marks=split_marks((e.date, e.symbol) for e in evs if e.symbol),
                     symbols=sorted({t.symbol for t in snap.txns}), evdocs=docs,
-                    f={"year": year, "symbol": symbol, "q": q, "stc": stc, "transfers": transfers, "ev": ev_kind},
+                    f={"year": year, "symbol": symbol, "q": q, "stc": stc, "transfers": transfers, "ev": ev_kind,
+                       "month": month, "dup": dup}, labels=services.duplicate_labels(store), MONTHS=MONTHS,
                     alldocs=sorted(store.documents().values(), key=lambda d: d["uploaded_at"], reverse=True))
 
     @app.get("/compare", response_class=HTMLResponse)
@@ -488,7 +502,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
 
     @app.get("/export/transactions.{ext}")
     def export_transactions(ext: str, year: int | None = None, symbol: str = "", kind: str = "", undocumented: int = 0,
-                            q: str = "", stc: int = 0, view: str = "events", transfers: int = 0, ev: str = "", until: str = ""):
+                            q: str = "", stc: int = 0, view: str = "events", transfers: int = 0, ev: str = "", until: str = "",
+                            month: int | None = None, dup: int = 0):
         """The Transactions page as a file: the rows it shows with the same filters."""
         makers = {"xlsx": (export.transactions_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
                   "csv": (export.transactions_csv, "text/csv; charset=utf-8")}
@@ -496,15 +511,15 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             raise HTTPException(404)
         snap = services.snapshot(store, fx)
         if view == "rows":
-            wanted = {t.source for t in filter_rows(year, symbol, kind, undocumented, q, stc, until)["txns"]}
+            wanted = {t.source for t in filter_rows(year, symbol, kind, undocumented, q, stc, until, month, dup)["txns"]}
         else:                                       # moves between own accounts only when the page shows them
-            wanted = {t.source for e in filter_events(snap, year, symbol, q, stc, transfers, ev)[0] for t in e.children
+            wanted = {t.source for e in filter_events(snap, year, symbol, q, stc, transfers, ev, month, dup)[0] for t in e.children
                       if t.kind != Kind.TRANSFER or transfers or ev == "transfer"}
         fn, mt = makers[ext]
         rows = export.transaction_rows(snap, fx, wanted)
         data = fn(rows)
         store.log("export", what="transactions", format=ext, rows=len(rows))
-        parts = ["DEMO_ACB_transactions" if store.is_demo else "ACB_transactions", str(year or ""),
+        parts = ["DEMO_ACB_transactions" if store.is_demo else "ACB_transactions", str(year or ""), f"{month:02d}" if month else "",
                  "".join(c for c in symbol.upper() if c.isascii() and (c.isalnum() or c in ".-")), f"{date.today()}"]
         name = "_".join(p for p in parts if p) + f".{ext}"
         return Response(data, media_type=mt, headers={"Content-Disposition": f'attachment; filename="{name}"'})
@@ -815,6 +830,13 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
     @app.post("/api/fix-duplicates")
     async def fix_duplicates():
         return {"ok": True, "fixed": guard(services.fix_duplicates, store)}
+
+    @app.post("/api/restore-vests/{what}")
+    def restore_vests(what: str):
+        """Dashboard: vests that the app removed as copies by mistake: put them back, or leave them out."""
+        if what not in ("restore", "keep-out"):
+            raise HTTPException(404)
+        return {"ok": True, "changed": guard(store.restore_vests, what == "keep-out")}
 
     @app.post("/api/split-basis/{symbol}/{what}")
     def split_basis(symbol: str, what: str):

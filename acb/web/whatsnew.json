@@ -2,6 +2,8 @@
   {
     "date": "2026-12-22",
     "items": [
+      "Fixed: when two awards of the same size vest on the same day, the app could take the second for a copy of the first and remove it, which made your share count too low. If that happened to you, the dashboard says which vest is missing, with a button to restore it.",
+      "Duplicates are easier to find: View transactions opens the Transactions page on the right security, year and month, both entries are labelled with what the fix will do, and you can show duplicates only. There's also a month filter, and filtering the raw broker rows no longer sends you back to the events.",
       "A vest from Fidelity now has priority over Schwab's copy of it. If Schwab's copy is already in, drop the Fidelity file: the app keeps one vest with Fidelity's date and market value, links the file as proof and tells you it's already added.",
       "Files waiting for your review are easier to find: “to review” in the list of files opens the review directly, the Imported files list shows them at the top, and the Import page stays on the broker you were on.",
       "Clearer duplicates when you import a file. A possible duplicate is shown next to the transaction it looks like, with the file that one came from and what differs, and two buttons: same or different. Rows already there are folded by the file they came from. The list of imported files says how many rows were added, already there or skipped, with a Details link.",

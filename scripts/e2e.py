@@ -316,6 +316,14 @@ def browser_edition(p) -> None:
               "Remove it: the file is gone, still on the Import page")
 
         pg.evaluate("acbGo('/transactions?view=rows')")
+        pg.wait_for_selector("form.filters select[name=month]")
+        pg.select_option("form.filters select[name=month]", "6")
+        pg.click("form.filters button")
+        pg.wait_for_function("location.hash.includes('month=6')", timeout=30_000)
+        pg.wait_for_selector("form.filters")
+        check("view=rows" in pg.url and pg.input_value("form.filters select[name=month]") == "6",
+              "filtering the raw broker rows stays on the raw broker rows")
+        pg.evaluate("acbGo('/transactions?view=rows')")
         pg.wait_for_selector("td >> text=Edit")
         pg.click("td >> text=Edit")
         pg.wait_for_function("document.querySelector('#txn-dialog').open && "

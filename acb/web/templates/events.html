@@ -5,13 +5,13 @@
 {% set COMMON = [("vest", "RSU vests"), ("espp", "ESPP"), ("sale", "Sales"), ("buy", "Purchases"), ("dividend", "Dividends"), ("drip", "DRIP")] %}
 {% set RARE = [("transfer","Transfers"),("opening","Opening balances"),("split","Splits"),("roc","Return of capital"),("rcgd","Reinvested distributions")] %}
 {% set TONE = {"vest": "info", "espp": "ok", "buy": "ok", "drip": "ok", "sale": "error", "dividend": "violet"} %}
-{% macro chip(k, label) %}{% set qs = {"year": f.year, "symbol": f.symbol, "q": f.q, "stc": f.stc, "transfers": f.transfers, "ev": k}|dictsort|selectattr(1)|list %}<a class="chip{{ ' on' if (f.ev or '') == k }}" href="/transactions?{{ qs|urlencode }}"{% if (f.ev or '') == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endmacro %}
+{% macro chip(k, label) %}{% set qs = {"year": f.year, "symbol": f.symbol, "q": f.q, "stc": f.stc, "transfers": f.transfers, "month": f.month, "dup": f.dup, "ev": k}|dictsort|selectattr(1)|list %}<a class="chip{{ ' on' if (f.ev or '') == k }}" href="/transactions?{{ qs|urlencode }}"{% if (f.ev or '') == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endmacro %}
 <div class="page-head">
   <div><h1>Transactions</h1>
     <p class="sub">{{ evs|length }} event{{ "s" if evs|length != 1 }} · one line per real event, click a line to see the broker rows behind it ·
-      <a href="/transactions?view=rows">show raw broker rows</a></p></div>
+      <a href="/transactions?{{ {"view": "rows", "year": f.year, "month": f.month, "symbol": f.symbol, "q": f.q, "stc": f.stc, "dup": f.dup}|dictsort|selectattr(1)|list|urlencode }}">show raw broker rows</a></p></div>
   <div class="row"><details class="menu"><summary class="btn">{{ icon("download") }}Export</summary><div class="menu-list">
-      {% set xq = {"year": f.year, "symbol": f.symbol, "q": f.q, "stc": f.stc, "transfers": f.transfers, "ev": f.ev}|dictsort|selectattr(1)|list %}<a href="/export/transactions.xlsx?{{ xq|urlencode }}">Excel (.xlsx)</a><a href="/export/transactions.csv?{{ xq|urlencode }}">CSV (.csv)</a>
+      {% set xq = {"year": f.year, "symbol": f.symbol, "q": f.q, "stc": f.stc, "transfers": f.transfers, "month": f.month, "dup": f.dup, "ev": f.ev}|dictsort|selectattr(1)|list %}<a href="/export/transactions.xlsx?{{ xq|urlencode }}">Excel (.xlsx)</a><a href="/export/transactions.csv?{{ xq|urlencode }}">CSV (.csv)</a>
       <span class="muted">{% if xq %}Only the {{ evs|length }} event{{ "s" if evs|length != 1 }} shown with these filters{% else %}All your transactions{% endif %}, one row per broker transaction.</span></div></details>
     <a class="btn" href="/compare">Compare with AdjustedCostBase.ca</a>
     <button class="primary" onclick="openTxn()">{{ icon("plus") }}Add transaction</button></div>
@@ -25,11 +25,13 @@
       {% for k, label in COMMON if f.ev == k %}<option value="{{ k }}" selected hidden>{{ label }}</option>{% endfor %}
       {% for k, label in RARE %}<option value="{{ k }}" {{ "selected" if f.ev == k }}>{{ label }}</option>{% endfor %}</select>
     <select name="year" onchange="this.form.requestSubmit()" aria-label="Year"><option value="">All years</option>{% for y in years %}<option {{ "selected" if f.year == y }}>{{ y }}</option>{% endfor %}</select>
+    <select name="month" onchange="this.form.requestSubmit()" aria-label="Month"><option value="">All months</option>{% for m in MONTHS %}<option value="{{ loop.index }}" {{ "selected" if f.month == loop.index }}>{{ m }}</option>{% endfor %}</select>
     <select name="symbol" onchange="this.form.requestSubmit()" aria-label="Security"><option value="">All securities</option>{% for s in symbols %}<option {{ "selected" if f.symbol == s }}>{{ s }}</option>{% endfor %}</select>
   </div>
   <div class="row filter-opts">
     <label class="inline"><input type="checkbox" name="stc" value="1" {{ "checked" if f.stc }} onchange="this.form.requestSubmit()"> Sell-to-cover vests only</label>
     <label class="inline" title="Moves between your own accounts don't change your ACB"><input type="checkbox" name="transfers" value="1" {{ "checked" if f.transfers }} onchange="this.form.requestSubmit()"> Show transfers between my accounts</label>
+    {% if labels or f.dup %}<label class="inline" title="Transactions that the dashboard says are counted twice"><input type="checkbox" name="dup" value="1" {{ "checked" if f.dup }} onchange="this.form.requestSubmit()"> Duplicates only</label>{% endif %}
     <button class="small">Filter</button> <a href="/transactions" style="font-size:13px">Reset</a>
   </div>
 </form>
@@ -48,7 +50,8 @@
     <td style="white-space:nowrap" class="muted" title="{{ e.date }}">{{ e.date.strftime("%b %d") }}</td>
     <td><div class="ev-type"><span class="ev-icon {{ TONE.get(e.kind, 'gray') }}">{{ icon(EVENT_ICONS.get(e.kind, "list"), 15) }}</span>
       <div><b>{{ e.title }}</b>{% if e.symbol %}<div class="muted" style="font-size:12px">{{ e.symbol }}</div>{% endif %}</div></div>
-      {% if e.stc %}<div style="margin-top:6px"><span class="pill info">Sell-to-cover</span></div>{% endif %}</td>
+      {% if e.stc %}<div style="margin-top:6px"><span class="pill info">Sell-to-cover</span></div>{% endif %}
+      {% for src in e.sources if labels[src] %}<div style="margin-top:6px"><span class="pill error dup-label">{{ labels[src] }}</span></div>{% endfor %}</td>
     <td>{{ e.summary|summary }}
       <div class="muted" style="font-size:12px">{{ e.accounts|join(" · ") }} · {{ e.children|length }} broker row{{ "s" if e.children|length != 1 }} ▸</div>
       {% for n in e.notes %}<div><span class="pill warn" title="{{ n }}">Denied loss → added to ACB</span> <span class="muted" style="font-size:12px">{{ n }}</span></div>{% endfor %}</td>
@@ -67,7 +70,7 @@
       {% for t in e.children %}<tr><td>{{ t.date }}</td><td>{{ t.kind.value }}</td><td>{{ t.account }}</td>
         <td class="n">{{ t.qty|qty if t.qty else "" }}</td><td class="n">{{ t.price|money if t.price else "" }}</td>
         <td class="n">{{ t.fees|money if t.fees else "" }}</td><td class="n">{{ t.amount|money if t.amount else "" }} {{ t.currency if t.amount or t.price }}</td>
-        <td>{{ t.note }}</td>
+        <td>{% if labels[t.source] %}<div><span class="pill error dup-label">{{ labels[t.source] }}</span></div>{% endif %}{{ t.note }}</td>
         <td><button class="small" onclick="openTxn({{ t.source|tojson|forceescape }})">Edit</button></td></tr>{% endfor %}
     </table></td></tr>
   {% else %}<tr><td colspan="8"><div class="empty">{{ icon("list", 28) }}<b>No events match</b><span class="muted">Try another event type or year, or <a href="/transactions">reset the filters</a>.</span></div></td></tr>{% endfor %}

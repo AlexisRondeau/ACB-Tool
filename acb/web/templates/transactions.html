@@ -3,19 +3,22 @@
 {% include "_backup_warn.html" %}
 <div class="row"><h1>Transactions</h1><span class="spacer"></span>
   <details class="menu"><summary class="btn">{{ icon("download") }}Export</summary><div class="menu-list">
-      {% set xq = {"view": "rows", "year": f.year, "symbol": f.symbol, "kind": f.kind, "undocumented": f.undocumented, "q": f.q, "stc": f.stc, "until": f.until}|dictsort|selectattr(1)|list %}<a href="/export/transactions.xlsx?{{ xq|urlencode }}">Excel (.xlsx)</a><a href="/export/transactions.csv?{{ xq|urlencode }}">CSV (.csv)</a>
+      {% set xq = {"view": "rows", "year": f.year, "symbol": f.symbol, "kind": f.kind, "undocumented": f.undocumented, "q": f.q, "stc": f.stc, "until": f.until, "month": f.month, "dup": f.dup}|dictsort|selectattr(1)|list %}<a href="/export/transactions.xlsx?{{ xq|urlencode }}">Excel (.xlsx)</a><a href="/export/transactions.csv?{{ xq|urlencode }}">CSV (.csv)</a>
       <span class="muted">{% if xq|length > 1 %}Only the {{ txns|length }} row{{ "s" if txns|length != 1 }} shown with these filters.{% else %}All your transactions.{% endif %}</span></div></details>
   <button class="primary" onclick="openTxn()">{{ icon("plus") }}Add transaction</button></div>
-<p class="sub"><a href="/transactions">← Back to the events view</a> · raw broker rows, one per line. Every change is recorded in the <a href="/history">change log</a> with before/after values and your reason.</p>
+<p class="sub"><a href="/transactions?{{ {"year": f.year, "month": f.month, "symbol": f.symbol, "q": f.q, "stc": f.stc, "dup": f.dup}|dictsort|selectattr(1)|list|urlencode }}">← Back to the events view</a> · raw broker rows, one per line. Every change is recorded in the <a href="/history">change log</a> with before/after values and your reason.</p>
 
 <form class="filters" method="get">
+  <input type="hidden" name="view" value="rows">{% if f.until %}<input type="hidden" name="until" value="{{ f.until }}">{% endif %}
   <select name="year"><option value="">All years</option>{% for y in years %}<option {{ "selected" if f.year == y }}>{{ y }}</option>{% endfor %}</select>
+  <select name="month" aria-label="Month"><option value="">All months</option>{% for m in MONTHS %}<option value="{{ loop.index }}" {{ "selected" if f.month == loop.index }}>{{ m }}</option>{% endfor %}</select>
   <select name="symbol"><option value="">All securities</option>{% for s in symbols %}<option {{ "selected" if f.symbol == s }}>{{ s }}</option>{% endfor %}</select>
   <select name="kind"><option value="">All types</option>{% for k in KINDS %}<option {{ "selected" if f.kind == k }}>{{ k }}</option>{% endfor %}</select>
   <label><input type="checkbox" name="undocumented" value="1" {{ "checked" if f.undocumented }}> No document</label>
   <label><input type="checkbox" name="stc" value="1" {{ "checked" if f.stc }}> Sell-to-cover only</label>
+  {% if labels or f.dup %}<label title="Transactions that the dashboard says are counted twice"><input type="checkbox" name="dup" value="1" {{ "checked" if f.dup }}> Duplicates only</label>{% endif %}
   <input name="q" value="{{ f.q }}" placeholder="Search notes / account">
-  <button>Filter</button> <a href="/transactions">Reset</a>
+  <button>Filter</button> <a href="/transactions?view=rows">Reset</a>
   <span class="spacer"></span><span class="muted">{{ txns|length }} shown</span>
 </form>
 
@@ -29,7 +32,8 @@
     <span class="muted">Rows below are before the split: shares are on today's basis (×{{ mk.ratio }}), with your broker's count at the time beside them. ACB and gains are the same either way.</span></td></tr>{% endfor %}
   <tr><td>{{ t.date }}</td><td>{{ t.kind.value }}{% if t.superficial %} <span class="pill info" title="Superficial loss flag">SL</span>{% endif %}
     {% if t.source in stc_sell %}<div><span class="pill info" title="Shares sold to pay the tax on the vest of {{ stc_sell[t.source] }}">Sell-to-cover · vest {{ stc_sell[t.source] }}</span></div>{% endif %}
-    {% if t.kind.value == "VEST" and t.sell_to_cover_qty %}<div><span class="pill gray">{{ t.sell_to_cover_qty|qty }} sold to cover</span></div>{% endif %}</td>
+    {% if t.kind.value == "VEST" and t.sell_to_cover_qty %}<div><span class="pill gray">{{ t.sell_to_cover_qty|qty }} sold to cover</span></div>{% endif %}
+    {% if labels[t.source] %}<div><span class="pill error dup-label">{{ labels[t.source] }}</span></div>{% endif %}</td>
     <td>{{ t.symbol }}</td><td class="n">{{ t.qty|qty if t.qty else "" }}{% set b = presplit(t.qty, t.symbol, t.date) if t.qty else "" %}{% if b %}<div class="muted presplit">{{ b }}</div>{% endif %}</td>
     <td class="n">{% set h = holding.get(t.source) %}{{ h|qty if h is not none else "—" }}{% set b = presplit(h, t.symbol, t.date) if h else "" %}{% if b %}<div class="muted presplit">{{ b }}</div>{% endif %}</td><td class="n">{{ t.price|money if t.price else "" }}</td>
     <td class="n">{{ t.fees|money if t.fees else "" }}</td><td class="n">{{ t.amount|money if t.amount else "" }}</td>

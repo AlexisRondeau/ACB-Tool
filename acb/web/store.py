@@ -393,7 +393,10 @@ class Store:
                 if fmt:
                     txns, warnings = PARSERS[fmt](path)
                     if fmt == "schwab-eac":
-                        copies = dedupe.copied_vests(txns, existing)
+                        have = {x.source for x in existing}
+                        here = {dedupe.award_key(t) for t in txns}
+                        copies = dedupe.copied_vests([t for t in txns if t.source not in have], existing, out=[
+                            t for t in self.schwab_vests_out(existing) if dedupe.award_key(t) not in here])
                         for c, o in copies:
                             m.known[c.source] = dedupe.copy_why(o)
                             m.match[c.source] = [o.source]
@@ -666,7 +669,7 @@ class Store:
                     m.leave_out(t, [x for x in existing if x.kind == Kind.ESPP and (x.symbol, x.date) == (t.symbol, t.date)],
                                 "This ESPP purchase is already in: the file completes it or confirms it.")
             have = {x.source for x in existing}
-            pairs = dedupe.copied_vests(existing, vests)     # Schwab's copies: replaced when these are accepted
+            pairs = Store._copies_to_replace(existing, vests)     # Schwab's copies: replaced when these are accepted
             copies, replacing = {c.source for c, _ in pairs}, {o.source for _, o in pairs}
             for t, x in fidelity.already_vested([t for t in vests if t.source not in have | replacing],
                                              [x for x in existing if x.source not in copies]):
@@ -739,6 +742,84 @@ class Store:
     def deleted(self) -> list[dict]:
         return self._read_json("deleted.json", [])
 
+    COPY_REASON = "Schwab's copy of a vest that happened at"     # how the change log starts when the app removes one
+
+    def _schwab_vests_seen(self) -> list[tuple[Txn, bool, str]]:
+        """(Schwab vest, left out by the app as a copy, document) for those that a file or the change log shows were left
+        out or deleted, oldest first. Remembered until the imports or the deletions change."""
+        stamp = self._stamp("imports.json", "deleted.json")
+        cached = getattr(self, "_vests_seen", None)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        out = []
+        for imp in self.imports():
+            if imp.get("format") != "schwab-eac" or imp["status"] != "accepted":
+                continue
+            try:
+                rec = self.staged(imp["id"])
+            except (KeyError, ValueError):
+                continue
+            for r in rec["rows"]:
+                if r["row"].get("kind") != "VEST" or r["status"] == "before_opening" or r["row"].get("source") in rec["added"]:
+                    continue
+                copy = (r.get("why") or "").startswith("History copied by Schwab") or r.get("result") == "already" and any(
+                    not dedupe.is_copy_source(x) for x in r.get("match", []))
+                out.append((journal.row_to_txn(r["row"]), copy, rec["doc"]))
+        if any(str(d["source"]).startswith(dedupe.COPY_PREFIX) for d in self.deleted()):
+            for e in reversed(self.audit()):
+                if e.get("action") == "txn.delete" and str(e.get("source")).startswith(dedupe.COPY_PREFIX) \
+                        and e["before"].get("kind") == "VEST":
+                    out.append((journal.row_to_txn(e["before"]), (e.get("reason") or "").startswith(self.COPY_REASON), ""))
+        self._vests_seen = (stamp, out)
+        return out
+
+    def _schwab_out(self, txns: list[Txn]) -> list[tuple[Txn, bool, str]]:
+        here = {k for t in txns if dedupe.is_copy_source(t.source) for k in (t.source, dedupe.award_key(t))}
+        last = {}                       # (the change log's version of a row is the latest one)
+        for t, by_app, doc in self._schwab_vests_seen():
+            k = dedupe.award_key(t)
+            if t.source not in here and k not in here:
+                before = last.pop(k, None)
+                last[k] = (t, by_app, doc or (before[2] if before else ""))
+        return list(last.values())
+
+    def schwab_vests_out(self, txns: list[Txn]) -> list[Txn]:
+        """Schwab's vests, from its files or deleted since, that aren't in these transactions."""
+        return [t for t, _, _ in self._schwab_out(txns)]
+
+    def vests_to_restore(self, txns: list[Txn]) -> list[tuple[Txn, int, int]]:
+        """Vests that an earlier version of the app took for copies by mistake (dedupe.removed_by_mistake), except those
+        an opening balance covers or that the person said aren't missing."""
+        out = [(t, by_app) for t, by_app, _ in self._schwab_out(txns)]
+        if not any(by_app for _, by_app in out):
+            return []
+        said = set(self._read_json("meta.json", {}).get("vests_not_missing", []))
+        until = {}
+        for sym, d in [(t.symbol, t.date) for t in txns if t.kind == Kind.OPENING] + [
+                (sym, date.fromisoformat(d)) for sym, d in self.locks().items() if d]:
+            until[sym] = max(d, until.get(sym, d))
+        return [(t, a, b) for t, a, b in dedupe.removed_by_mistake(txns, out)
+                if t.source not in said and not (t.symbol in until and t.date <= until[t.symbol])]
+
+    def restore_vests(self, keep_out: bool = False) -> int:
+        """Dashboard: put back the vests removed by mistake (or, with keep_out, stop saying they're missing)."""
+        txns = self.txns()
+        found = [t for t, _, _ in self.vests_to_restore(txns)]
+        if keep_out:
+            meta = self._read_json("meta.json", {})
+            meta["vests_not_missing"] = sorted(set(meta.get("vests_not_missing", [])) | {t.source for t in found})
+            self._write_json("meta.json", meta)
+            self.log("vests.not_missing", sources=[t.source for t in found])
+            return len(found)
+        docs = {t.source: doc for t, _, doc in self._schwab_out(txns)}
+        for t in found:
+            self.add(journal.txn_to_row(t), "restored: the app had taken it for a copy by mistake")
+            if docs.get(t.source) in self.documents():
+                self.link(docs[t.source], [t.source])
+        gone = {t.source for t in found}
+        self._write_json("deleted.json", [d for d in self.deleted() if d["source"] not in gone])
+        return len(found)
+
     def note_copies(self, pairs: list[tuple[Txn, date]]) -> None:
         """(vest kept, date on Schwab's copy of it): say on the kept vest when Schwab lists it on another day."""
         changes = [(o.source, {"note": n}, "Schwab's copy of this vest has another date")
@@ -786,12 +867,21 @@ class Store:
                             "Schwab's copy of the other. Accept both files in any order: the copy is left out.")
 
     @staticmethod
+    def _copies_to_replace(existing: list[Txn], vests: list[Txn]) -> list[tuple[Txn, Txn]]:
+        """(Schwab's copy in the journal, vest of the file). A vest that the journal already has from the broker's other
+        files doesn't replace a copy again: that one is another award of the same size."""
+        have = {x.source for x in existing}
+        fresh = [t for t in vests if t.source not in have]
+        there = {t.source for t, _ in fidelity.already_vested(
+            fresh, [x for x in existing if not dedupe.is_copy_source(x.source)])}
+        return dedupe.copied_vests(existing, [t for t in fresh if t.source not in there])
+
+    @staticmethod
     def _replace_copies(vests: list[Txn], existing: list[Txn], replaces: dict[str, str],
                         copy_dates: dict[str, str]) -> None:
         """Vests from the broker where they happened that Schwab's copy of the plan history already put in the
         journal: the broker's own file has priority (see _take_over)."""
-        pairs = dedupe.copied_vests(existing, vests)
-        for c, o in pairs:
+        for c, o in Store._copies_to_replace(existing, vests):
             replaces[o.source] = c.source
             copy_dates[o.source] = c.date.isoformat()
 
@@ -825,7 +915,7 @@ class Store:
         self._save(journal_rows)
         self.link(doc, list(out))
         for s in out:
-            self.delete(replaces.pop(s), f"Schwab's copy of a vest that happened at another broker: replaced by {filename}")
+            self.delete(replaces.pop(s), f"{self.COPY_REASON} another broker: replaced by {filename}")
         self.note_copies(noted)
         self.log("import.take_over", filename=filename, added=list(out))
         return out
@@ -1026,7 +1116,12 @@ class Store:
         # time: each was checked before the other was in. Whichever comes second, the copy is left out.
         new = set(added)
         late_copies, noted = [], []
-        for c, o in dedupe.copied_vests(txns, txns):
+        out = self.schwab_vests_out(txns)
+        if rec["format"] == "schwab-eac":         # and the rows of this file that aren't added
+            keys = {dedupe.award_key(t) for t in [*out, *txns] if dedupe.is_copy_source(t.source)}
+            out += [t for r, t in ((r, journal.row_to_txn(r["row"])) for r in rec["rows"])
+                    if t.kind == Kind.VEST and r["status"] != "before_opening" and dedupe.award_key(t) not in keys]
+        for c, o in dedupe.copied_vests(txns, txns, out=out):
             if c.source in new:                   # the copy is in this file: the real vest is already there
                 txns.remove(c)
                 added.remove(c.source)
@@ -1043,7 +1138,7 @@ class Store:
         gone = {t.source for t in txns}
         copies = {rec.get("replaces", {}).get(src) for src in added} | {c for c, _ in late_copies}
         for copy in sorted(c for c in copies if c and c in gone):
-            self.delete(copy, f"Schwab's copy of a vest that happened at another broker: replaced by {rec['filename']}")
+            self.delete(copy, f"{self.COPY_REASON} another broker: replaced by {rec['filename']}")
         by_src = {t.source: t for t in txns}
         noted += [(by_src[s], date.fromisoformat(d)) for s, d in rec.get("copy_dates", {}).items()
                   if s in added and s in by_src]
