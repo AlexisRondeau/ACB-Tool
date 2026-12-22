@@ -35,6 +35,7 @@ body { margin: 0; font: 14px/1.5 "Inter", system-ui, -apple-system, "Segoe UI", 
        font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
 a { color: var(--accent); text-decoration: none; } a:hover { color: var(--accent-hover); text-decoration: underline; }
 code { font-size: 12px; }
+[id] { scroll-margin-top: 14px; }        /* a link to a section leaves a little room above it */
 .icon { flex: none; vertical-align: -3px; }
 .cents { color: var(--cents); font-size: .72em; font-weight: 600; }
 /* layout: sidebar + content; on a phone the sidebar becomes a top bar */

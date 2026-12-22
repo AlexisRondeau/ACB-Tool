@@ -233,10 +233,18 @@ window.fetch = async (input, init = {}) => {
 };
 
 // ---------- pages (address kept after "#", e.g. #/transactions?year=2026) ----------
-const currentUrl = () => location.hash.slice(1) || "/";
+// An address may end with a section to scroll to (#/settings#drip). Only a section (#health): it's on the dashboard.
+const currentUrl = () => { const h = location.hash.slice(1); return h.startsWith("/") ? h : h ? "/#" + h : "/"; };
+
+function scrollToSection(id) {
+  const el = id && document.getElementById(id);
+  if (el) el.scrollIntoView({ block: "start" });
+  return !!el;
+}
 
 async function render(url, { scroll = true } = {}) {
-  const r = await call("GET", url);
+  const [path, section] = url.split("#");
+  const r = await call("GET", path || "/");
   const html = new TextDecoder().decode(r.body);
   const doc = new DOMParser().parseFromString(html, "text/html");
   document.title = doc.title || "ACB Tracker";
@@ -250,7 +258,7 @@ async function render(url, { scroll = true } = {}) {
   }
   window.acbInit();
   if (newerVersion) showUpdateBanner();
-  if (scroll) window.scrollTo(0, 0);
+  if (scroll && !scrollToSection(section)) window.scrollTo(0, 0);
   if (r.status >= 500) toast("Something went wrong on this page.", true);
 }
 
@@ -334,6 +342,11 @@ document.addEventListener("click", (e) => {
   const a = e.target.closest("a[href]");
   if (!a) return;
   const href = a.getAttribute("href");
+  if (href.length > 1 && href.startsWith("#")) {                        // a section of this page: the address stays
+    e.preventDefault();
+    scrollToSection(href.slice(1));
+    return;
+  }
   if (!href.startsWith("/") || href.startsWith("//")) return;          // external links behave normally
   e.preventDefault();
   if (/^\/(export|documents\/|backup)/.test(href)) {
@@ -350,7 +363,7 @@ document.addEventListener("submit", (e) => {
   e.preventDefault();
   const qs = new URLSearchParams();
   for (const [k, v] of new FormData(f)) if (v !== "") qs.append(k, v);
-  const action = f.getAttribute("action") || currentUrl().split("?")[0];
+  const action = f.getAttribute("action") || currentUrl().split(/[?#]/)[0];
   window.acbGo(action + (qs.toString() ? "?" + qs : ""));
 });
 

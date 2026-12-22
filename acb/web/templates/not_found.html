@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} · ACB Tracker{% endblock %}
+{% block content %}
+<h1>{{ heading }}</h1>
+<p class="sub">{% if status == 404 %}The link may be old, or the item it opened was deleted or discarded.{% else %}{{ message }}{% endif %}
+  Your data hasn't changed.</p>
+<p><a class="btn primary" href="/">Back to dashboard</a></p>
+{% endblock %}

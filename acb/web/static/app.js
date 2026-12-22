@@ -3,8 +3,8 @@ const $ = (s, el = document) => el.querySelector(s);
 // Navigation helpers: the same script runs from the local server and in the browser-only edition
 // (where pages are rendered in-browser and the address lives in location.hash).
 const inBrowserEdition = () => !!window.ACB_BROWSER;
-function acbPath() { return inBrowserEdition() ? (location.hash.slice(1) || "/").split("?")[0] : location.pathname; }
-function acbQuery() { return new URLSearchParams(inBrowserEdition() ? (location.hash.split("?")[1] || "") : location.search); }
+function acbPath() { return inBrowserEdition() ? (location.hash.slice(1) || "/").split(/[?#]/)[0] : location.pathname; }
+function acbQuery() { return new URLSearchParams(inBrowserEdition() ? (location.hash.slice(1).split("#")[0].split("?")[1] || "") : location.search); }
 // Where a review returns once accepted or discarded: the page the file was uploaded from (?from=...).
 const RETURN_TO = { start: "/start", import: "/import", dashboard: "/" };
 function reviewBack() { return RETURN_TO[acbQuery().get("from")] || "/import"; }

@@ -11,7 +11,8 @@
       "An AdjustedCostBase.ca export next to broker files: the rows that repeat each other are flagged, even when several vests were added together.",
       "E*TRADE vests, Questrade and TD rows from before a stock split (Broadcom, NVIDIA and others) are converted to today's shares.",
       "Tax years: a reminder about form T1135 when your foreign shares cost more than C$100,000, US dividends paid in Canadian dollars are shown as foreign, and settlement dates are dates again in the Excel file.",
-      "VMware merger: the page now says that a tax deferral might be possible on the shares exchanged for Broadcom shares, to check with a tax professional. The calculation hasn't changed."
+      "VMware merger: the page now says that a tax deferral might be possible on the shares exchanged for Broadcom shares, to check with a tax professional. The calculation hasn't changed.",
+      "Fixed: the dashboard's Data health check tile opened a Not Found page in the browser version. It now scrolls to the details, links to a section open at that section, and a wrong address shows a way back to the dashboard."
     ]
   },
   {

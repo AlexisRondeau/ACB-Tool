@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Request
+from starlette.exceptions import HTTPException as BaseHTTPException
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -824,12 +825,15 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             raise HTTPException(404)
         return {"row": journal.txn_to_row(t), "docs": store.documents_for(source)}
 
-    @app.exception_handler(HTTPException)
+    @app.exception_handler(BaseHTTPException)          # also raised for an address that matches no page
     async def http_err(request: Request, exc: HTTPException):
         if request.url.path.startswith("/api/"):
-            return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
-        return HTMLResponse(f"<h1>{exc.status_code}</h1><p>{escape(exc.detail)}</p><p><a href='/'>Home</a></p>",
-                            status_code=exc.status_code)
+            return JSONResponse({"error": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+        resp = page(request, "not_found.html", status=exc.status_code, message=exc.detail,
+                    heading="Page not found" if exc.status_code == 404 else "This page can't be shown")
+        resp.status_code = exc.status_code
+        resp.headers.update(exc.headers or {})
+        return resp
 
     @app.exception_handler(JournalError)
     async def journal_err(request: Request, exc: JournalError):

@@ -117,6 +117,37 @@ def browser_edition(p) -> None:
         pg.wait_for_selector(".demo-banner", timeout=180_000)
         check(pg.is_visible("text=Realized gains by tax year"), "demo portfolio dashboard")
         pg.screenshot(path=str(OUT / "browser-2-demo.png"))
+        in_view = """id => { const e = document.getElementById(id); if (!e) return false;
+            const y = e.getBoundingClientRect().top; return y >= -1 && y < innerHeight - 40; }"""
+        pg.set_viewport_size({"width": 1280, "height": 500})
+        for link in ("/settings#backup", "/settings#about", "/import#history"):
+            pg.evaluate("u => acbGo(u)", link)
+            pg.wait_for_function(in_view, arg=link.split("#")[1], timeout=15_000)
+        step("links to a section of a page open at that section")
+        pg.evaluate("acbGo('/no-such-page')")
+        pg.wait_for_selector("h1:text-is('Page not found')", timeout=15_000)
+        pg.click("text=Back to dashboard")
+        pg.wait_for_selector("h1:text-is('Dashboard')", timeout=15_000)
+        step("a wrong address shows a page with the menu and a way back")
+        dead = pg.evaluate("""async () => {
+            const seen = new Set(["/"]), queue = ["/"], dead = [], kinds = {};
+            while (queue.length) {
+                const from = queue.shift(), r = await fetch(from);
+                if (r.status !== 200) { dead.push(from); continue; }
+                const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+                for (const a of doc.querySelectorAll("a[href]")) {
+                    const [path, id] = a.getAttribute("href").split("#");
+                    if (!path && id && !doc.getElementById(id)) dead.push(from + " -> #" + id);
+                    if (!path.startsWith("/") || path.startsWith("//") || /^\\/(export|documents\\/|backup)/.test(path)) continue;
+                    const kind = path.split("?")[0];                     // a few of each page: filters make many links
+                    if (seen.has(path) || (kinds[kind] = (kinds[kind] || 0) + 1) > 3) continue;
+                    seen.add(path); queue.push(path);
+                }
+            }
+            return { dead, n: seen.size };
+        }""")
+        check(not dead["dead"] and dead["n"] > 10, f"no dead links ({dead['n']} pages followed) {dead['dead'] or ''}")
+        pg.set_viewport_size({"width": 1280, "height": 900})
         pg.click(".sidebar >> text=Transactions")
         pg.wait_for_selector("text=One line per real event")
         check(pg.url.endswith("#/transactions"), "navigation by link")
@@ -169,6 +200,17 @@ def browser_edition(p) -> None:
         pg.reload()
         ready()
         check(pg.locator("tr.ev-row").count() == events, "data is kept after a reload")
+
+        pg.evaluate("acbGo('/')")
+        pg.wait_for_selector("h1:text-is('Dashboard')", timeout=30_000)
+        pg.set_viewport_size({"width": 1280, "height": 500})
+        pg.click("a.tile")
+        pg.wait_for_function(in_view, arg="health", timeout=10_000)
+        check(pg.is_visible(".sidebar") and "#health" not in pg.url, "the health check tile scrolls to the details")
+        pg.evaluate("location.hash = '#health'")
+        pg.wait_for_timeout(500)
+        check(pg.locator("#health").count() == 1, "an old #health address opens the dashboard")
+        pg.set_viewport_size({"width": 1280, "height": 900})
 
         pg.evaluate("acbGo('/import')")
         pg.wait_for_selector("#dropzone")
