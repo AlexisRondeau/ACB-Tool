@@ -14,6 +14,7 @@
   {% if counts.get("already_imported") %}<span class="pill gray">{{ counts.already_imported }} already in your transactions</span>{% endif %}
   {% if counts.get("before_opening") %}<span class="pill gray">{{ counts.before_opening }} covered by earlier history</span>{% endif %}
   {% if counts.get("possible_duplicate") %}<span class="pill warn">{{ counts.possible_duplicate }} possible duplicate{{ "s" if counts.possible_duplicate != 1 }}: check</span>{% endif %}
+  {% if odd %}<span class="pill warn">{{ odd }} look{{ "s" if odd == 1 }} odd: check</span>{% endif %}
   {% if counts.get("deleted_before") %}<span class="pill gray">{{ counts.deleted_before }} deleted earlier</span>{% endif %}
   <div class="muted" style="font-size:12px; margin-top:4px">Only the new rows are ticked. Files that overlap earlier imports are fine:
     transactions already in your journal are recognised by their content (date, type, quantity, price, amounts), not by the file.</div>

@@ -1020,6 +1020,16 @@ class Store:
                     out.setdefault(row["symbol"], []).append({**row, "_doc": rec["doc"]})
         return out
 
+    def odd_ok(self) -> set[str]:
+        """Odd transactions the person said are correct (see acb/oddities.py)."""
+        return set(self._read_json("meta.json", {}).get("odd_ok", []))
+
+    def mark_odd_ok(self, keys: list[str]) -> None:
+        meta = self._read_json("meta.json", {})
+        meta["odd_ok"] = sorted(set(meta.get("odd_ok", [])) | set(keys))
+        self._write_json("meta.json", meta)
+        self.log("odd.correct", keys=keys, note="looked odd, marked as correct")
+
     def dismiss_skipped(self, symbol: str) -> None:
         meta = self._read_json("meta.json", {})
         meta["dismissed_skips"] = sorted(set(meta.get("dismissed_skips", [])) | {symbol})

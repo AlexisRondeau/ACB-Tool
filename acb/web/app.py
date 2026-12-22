@@ -230,6 +230,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
             year_cards.append({"year": y, "level": services.year_level(items),
                                "status": ystat.get(str(y), {}).get("status", "Not started"),
                                "filed": services.filed_state(store, snap, fx, y),
+                               "t1135": services.t1135(store, snap, y),
                                "empty": services.nothing_to_report(snap, y, items),
                                "issues": [i for i in items if i["level"] in ("error", "warn")]})
         return page(request, "dashboard.html", snap=snap, gains=services.gains_by_year(snap),
@@ -384,7 +385,8 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         for r in rec["rows"]:
             counts[r["status"]] = counts.get(r["status"], 0) + 1
         dates = sorted(r["row"]["date"] for r in rec["rows"])
-        return page(request, "review.html", rec=rec, doc=doc, is_image=is_image, counts=counts,
+        odd = services.mark_odd_rows(store, fx, rec)
+        return page(request, "review.html", rec=rec, odd=odd, doc=doc, is_image=is_image, counts=counts,
                     span=(dates[0], dates[-1]) if dates else None,
                     rows_json=script_json(rec["rows"]))
 
@@ -396,7 +398,7 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
                     disp=services.dispositions(snap, year), inc=services.income(snap, fx, year),
                     ystat=store.years().get(str(year), {"status": "Not started", "notes": ""}),
                     settings=snap.settings, notes=export.method_notes(snap, year),
-                    filed=services.filed_state(store, snap, fx, year), today=date.today())
+                    filed=services.filed_state(store, snap, fx, year), t1135=services.t1135(store, snap, year), today=date.today())
 
     @app.get("/holdings/{symbol}", response_class=HTMLResponse)
     def holdings_page(request: Request, symbol: str, broker: str = ""):
@@ -601,6 +603,20 @@ def create_app(data_dir: str | Path = "data", fx=None, password: str | None = No
         """The numbers of a filed year changed, and the person accepts the new ones as those on file."""
         guard(services.set_year, store, fx, year, keep=True)
         return {"ok": True, "message": "New numbers kept"}
+
+    @app.post("/api/years/{year}/t1135")
+    async def t1135_year(year: int, request: Request):
+        guard(services.set_t1135, store, year, str((await body(request)).get("said", "")))
+        return {"ok": True, "message": "Saved"}
+
+    @app.post("/api/odd/ok")
+    async def odd_ok(request: Request):
+        """Dashboard: transactions that looked odd are correct."""
+        keys = (await body(request)).get("keys")
+        if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and len(k) < 500 for k in keys):
+            raise HTTPException(400, "Nothing to mark")
+        store.mark_odd_ok(keys)
+        return {"ok": True, "message": "Marked as correct"}
 
     @app.post("/api/years/{year}/review")
     async def review_year(year: int, request: Request):

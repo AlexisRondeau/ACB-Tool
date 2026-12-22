@@ -9,13 +9,15 @@ from functools import cached_property
 from datetime import date, timedelta
 from decimal import Decimal
 
-from .. import dedupe, deposits
+from .. import dedupe, deposits, journal, oddities
 from .. import drip as drip_plan
 from ..engine import Options, SecurityResult, compute, fx_date, link_sell_to_cover
 from ..fx import FIRST_DAILY_SERIES_DATE, BankOfCanadaFx, FxError
 from ..importers import etrade, fidelity, splits
 from ..income import summarize as income_summary
 from ..models import ACQUISITIONS, Kind, Txn
+from ..oddities import PLAN_DATES
+from ..oddities import day_text as _day
 from .store import DONE_STATUSES, Store
 
 ZERO = Decimal(0)
@@ -31,6 +33,7 @@ class Snapshot:
     designation_effect: list[dict] = field(default_factory=list)   # per tax year, gains without vs with s.47(3)
     provisional: list[tuple[Txn, date]] = field(default_factory=list)  # converted at an estimated rate (not published yet)
     rate_errors: list[tuple[Txn | None, str]] = field(default_factory=list)  # (transaction, why): its security is left out
+    fx: object = None                                               # the rates it was calculated with
 
 
 SYMBOLS = {"USD": "US$", "CAD": "C$", "EUR": "€", "GBP": "£"}
@@ -108,7 +111,7 @@ def snapshot(store: Store, fx: BankOfCanadaFx) -> Snapshot:
             effect = [{"year": y, "now": now[y], "designated": then[y]}
                       for y in sorted(set(now) | set(then), reverse=True) if alt and abs(now[y] - then[y]) >= 1]
     return Snapshot(txns, results, fallbacks, s, [m for _, m in rate_errors], effect,
-                    provisional_rates(txns, fx, opt.fx_settlement), rate_errors)
+                    provisional_rates(txns, fx, opt.fx_settlement), rate_errors, fx)
 
 
 def rate_problems(snap: Snapshot, year: int | None = None) -> list[dict]:
@@ -509,6 +512,18 @@ def health(store: Store, snap: Snapshot, data: PageData | None = None) -> list[d
              {"label": "The values are right", "post": "/api/espp-values/confirm",
               "confirm": f"Mark the market value of these {len(borrowed)} ESPP purchase(s) as checked?"},
              {"label": "View ESPP purchases", "href": "/transactions?view=rows&kind=ESPP"}])
+    odd = oddities.find(store.txns(), snap.fx, ok=store.odd_ok())
+    for o in odd[:5]:
+        fix = ({"label": "Fix it", "edit": o.txn.source, "primary": True} if o.txn else
+               {"label": "Import a file", "href": "/import", "primary": True})
+        add("warn", o.title, o.detail, [fix, {"label": "It's correct" if o.txn else "Nothing that day",
+                                              "post": "/api/odd/ok", "body": {"keys": [o.key]}}])
+    if len(odd) > 5:
+        add("warn", f"{len(odd) - 5} more transaction(s) look odd", "; ".join(o.title for o in odd[5:25])
+            + (f"; and {len(odd) - 25} more" if len(odd) > 25 else "") + ". They show here one by one as you go through the "
+            "others.", [{"label": "View transactions", "href": "/transactions?view=rows"},
+                        {"label": "They're all correct", "post": "/api/odd/ok", "body": {"keys": [o.key for o in odd[5:]]},
+                         "confirm": f"Mark these {len(odd) - 5} as correct without opening them?"}])
     if snap.provisional:
         add("warn", f"{len(snap.provisional)} transaction(s) use an estimated exchange rate",
             provisional_detail(snap.provisional), [{"label": "View transactions", "href": "/transactions?view=rows"}])
@@ -975,6 +990,41 @@ def nothing_to_report(snap: Snapshot, year: int, items: list[dict]) -> str:
     return "Nothing to report so far" if year >= date.today().year else "Nothing to report"
 
 
+def t1135(store: Store, snap: Snapshot, year: int) -> dict | None:
+    """Form T1135 for the year, when the foreign shares in the app cost more than the limit: the cost, and what the
+    person said of it ("filed", "not needed" or "")."""
+    cost = foreign_cost(snap, year)
+    if not cost or cost["total"] <= T1135_LIMIT:
+        return None
+    said = store.years().get(str(year), {}).get("t1135", {})
+    return {**cost, "limit": T1135_LIMIT, "url": T1135_URL, "day": _day(cost["date"]), "said": said.get("said", ""),
+            "on": _day(date.fromisoformat(said["on"])) if said else ""}
+
+
+def set_t1135(store: Store, year: int, said: str) -> None:
+    if said not in ("filed", "not needed", ""):
+        raise ValueError("Unknown answer")
+    store.set_year(year, t1135={"said": said, "on": date.today().isoformat()} if said else None)
+
+
+def mark_odd_rows(store: Store, fx, rec: dict) -> int:
+    """Before an import: add what looks odd to its new rows ("odd": texts). Returns how many rows have something."""
+    rows = {}
+    for r in rec["rows"]:
+        if r["status"] in ("new", "possible_duplicate"):
+            try:
+                t = journal.row_to_txn(r["row"])
+            except (ValueError, ArithmeticError):
+                continue                        # refused with its own message when it's added
+            rows[t.source] = (t, r)
+    if rec["status"] != "staged" or not rows:
+        return 0
+    new = [t for t, _ in rows.values()]
+    for o in oddities.find(store.txns(), fx, new=new, ok=store.odd_ok()):
+        rows[o.txn.source][1].setdefault("odd", []).append(o.detail)
+    return sum(1 for _, r in rows.values() if r.get("odd"))
+
+
 def year_level(items: list[dict]) -> str:
     for lvl in ("error", "warn"):
         if any(i["level"] == lvl for i in items):
@@ -1010,8 +1060,6 @@ def refresh_rates(fx) -> str:
             else f"Rates are up to date. Newest: {day}.")
 
 
-# Usual vest days of plans we know: (month, day) of the RSU vests, and the months that are also ESPP purchases.
-PLAN_DATES = {"AVGO": ([(3, 15), (6, 15), (9, 15), (12, 15)], (3, 9))}
 WINDOW = timedelta(days=30)             # superficial loss: acquired from 30 days before to 30 days after the sale
 
 
@@ -1048,10 +1096,6 @@ def full_loss_dates(acquired: list[date], expected: list[date], today: date) -> 
             return start, end, d
         start = max(start, d + WINDOW + timedelta(days=1))
     return start, None, None
-
-
-def _day(d: date) -> str:
-    return f"{d:%b} {d.day}, {d.year}"
 
 
 def _loss_notes(store: Store, txns: list[Txn], symbol: str, today: date, denied: Decimal, sells_all: bool) -> list:

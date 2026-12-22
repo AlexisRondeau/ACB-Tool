@@ -187,6 +187,7 @@
       {% else %}{{ status("ok", "No issues") }}{% endif %}</div>
     <div class="steps" title="{{ y.status }}" aria-label="{{ y.status }}: step {{ [step, 2]|min + 1 }} of 3">{% for i in range(3) %}<span class="{{ 'done' if i <= step and step > 0 else '' }}{{ ' filed' if step >= 2 else '' }}"></span>{% endfor %}</div>
     <div class="muted" style="font-size:13px">{{ y.empty if y.empty and step == 0 else y.status }}{% if y.filed and y.filed.date %} {{ y.filed.date }}{% endif %}{% if g and not (y.filed and y.filed.changes) %} · {{ "loss" if g.gain < 0 else "gain" }} C${{ g.gain|abs|money }}{% endif %}</div>
+    {% if y.t1135 and not y.t1135.said %}<div style="margin-top:8px"><span class="pill yellow">{{ icon("alert") }}T1135 probably required</span></div>{% endif %}
     {% if y.filed and y.filed.changes %}{% set c = y.filed.changes[0] %}
     <div style="font-size:13px; margin-top:6px"><b>{{ c.label }}</b><br>Filed: C${{ c.filed|money }}<br>Now: C${{ c.now|money }}</div>
     <div class="muted" style="font-size:12px; margin-top:4px">You may need to amend your return.</div>

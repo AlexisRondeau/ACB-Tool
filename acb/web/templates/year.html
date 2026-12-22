@@ -8,6 +8,18 @@
   <a class="btn primary" href="/export/{{ year }}.zip">Audit package (.zip)</a></div>
 <p class="sub">Federal Schedule 3 · Québec Schedule G (TP-1) · amounts in CAD</p>
 
+{% if t1135 and not t1135.said %}<div class="card t1135" id="t1135">
+  <span class="pill yellow">{{ icon("alert") }}Form T1135 is probably required</span>
+  <p style="margin:10px 0 4px">Your foreign shares cost <b>C${{ t1135.total|money }}</b> on {{ t1135.day }}{% if t1135.by|length > 1 %} ({% for s, v in t1135.by.items() %}{{ s }} C${{ v|money }}{{ ", " if not loop.last }}{% endfor %}){% endif %}. The limit is C$100,000.
+    The form is due with your return, and there's a penalty for filing it late.</p>
+  <p class="muted" style="font-size:13px; margin:0 0 10px">The app sees only the shares in it. Add your other foreign property, such as cash in a US account.
+    Shares in an RRSP, TFSA or other registered account don't count, nor do shares of Canadian companies.</p>
+  <div class="row" style="gap:6px; flex-wrap:wrap">
+    <button type="button" class="btn small" data-post="/api/years/{{ year }}/t1135" data-body="{{ {"said": "filed"}|tojson|forceescape }}" data-confirm="">T1135 filed</button>
+    <button type="button" class="btn small" data-post="/api/years/{{ year }}/t1135" data-body="{{ {"said": "not needed"}|tojson|forceescape }}" data-confirm="">Not needed</button>
+    <a class="btn small" href="{{ t1135.url }}" target="_blank" rel="noopener noreferrer">About it (CRA)</a></div>
+</div>{% elif t1135 %}<p class="muted" id="t1135" style="font-size:13px">Form T1135: marked as {{ t1135.said }} on {{ t1135.on }} ·
+  <button type="button" class="linkish" data-post="/api/years/{{ year }}/t1135" data-body="{{ {"said": ""}|tojson|forceescape }}" data-confirm="">Undo</button></p>{% endif %}
 {% if filed and filed.changes %}<div class="card" id="filed-changes" style="margin-bottom:12px">
   <div class="row">{{ status("warn", "Changed since filed") }}</div>
   <p style="margin:8px 0">These numbers changed since you {{ "amended" if filed.status == "Amended" else "filed" }} your return on {{ filed.date }}. You may need to amend it.</p>
@@ -26,7 +38,7 @@
 
 <div class="grid g2" style="margin-top:12px">
   <div class="card"><b>Checklist before you file</b>
-    {% for i in items %}{% if i.level == "reviewed" %}<div class="check">{{ status("ok", "Reviewed") }}
+    {% for i in items if "T1135" not in i.title %}{% if i.level == "reviewed" %}<div class="check">{{ status("ok", "Reviewed") }}
       <div class="muted" style="font-size:13px">{{ i.reviewed }}: {{ i.title }} · <button type="button" class="linkish" data-post="/api/years/{{ year }}/review" data-body="{{ {"key": i.key, "undo": true}|tojson|forceescape }}" data-confirm="">Undo</button></div></div>
     {% else %}<div class="check">
       {{ status(i.level, {"error": "Fix", "warn": "Review", "info": "Note", "ok": "OK"}[i.level]) }}

@@ -287,6 +287,11 @@ function initReview() {
       inp.value = val; inp.title = val; inp.dataset.col = c; inp.dataset.i = i; td.append(inp); tr.append(td);
     }
     tbody.append(tr);
+    if (r.odd) {                              // looks odd next to the other transactions: said under the row
+      const p = document.createElement("span"); p.className = "pill warn"; p.style.marginLeft = "4px"; p.textContent = "Looks odd"; cs.append(p);
+      const t2 = document.createElement("tr"); t2.className = "odd-note"; const td = document.createElement("td");
+      td.colSpan = cols.length + 2; td.textContent = r.odd.join(" "); t2.append(td); tbody.append(t2);
+    }
   });
   $("#accept-btn")?.addEventListener("click", async () => {
     const picked = [];
