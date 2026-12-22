@@ -230,12 +230,24 @@ def test_confirmations_are_recommended_for_the_vests_that_use_schwabs_copy(clien
     _imports(st, {"format": "schwab-eac", "filename": "e.csv", "status": "accepted", "years": [2026]})
     c.post("/api/quickstart", json={"brokers": ["schwab", "fidelity"]})
     row = lambda: next(f for f in quickstart.files(Store(data), ["fidelity"])[0]["files"] if f["format"] == "fidelity-rsu-confirmation")
-    days = lambda: [(d.isoformat(), n) for d, n in row()["left"]]
+    days = lambda: [(d.isoformat(), n) for d, n, _ in row()["left"]]
     # not E*TRADE's, not 2025's (its year-end report is asked for instead), not Schwab's own of June 2026
     assert days() == [("2024-09-16", 2), ("2024-12-16", 1)]
     page = c.get("/import?broker=fidelity").text
     assert "Recommended</p>" in page and "3 vests still use Schwab's copy" in page and "Sep 16, 2024 (2 vests)" in page
     assert "Not needed" not in page and "Recommended</p>" in c.get("/start").text
+    # a grant fully withheld for tax put no share in the account: nothing to confirm
+    st.add({"date": "2024-06-17", "kind": "VEST", "symbol": "ACME", "qty": "0", "price": "100", "currency": "USD",
+            "source": "schwab-eac:withheld", "note": "10 vested; 10 withheld for tax"})
+    assert "2024-06-17" not in [d.isoformat() for d, _, _ in row()["left"]]
+    # each date opens the vests of these days, Schwab's copy and any other, to compare them
+    st.add({"date": "2024-12-15", "kind": "VEST", "symbol": "ACME", "qty": "44", "price": "100", "currency": "USD", "source": "fidelity:rsu:near"})
+    links = [h for _, _, h in row()["left"]]
+    assert links == [f"/transactions?symbol=ACME&year=2024&month={m}&view=rows&kind=VEST" for m in (9, 12)]
+    assert all(h.replace("&", "&amp;") in c.get("/import?broker=fidelity").text for h in links)
+    shown = c.get(links[1]).text
+    assert "2024-12-15" in shown and "2024-12-16" in shown and "2024-09-16" not in shown
+    st.delete("fidelity:rsu:near", "test")
 
     text = _rsu_conf("100", "54", "ACME", "DEC/15/2024", "$100.00000", "G4") + "REF # 24350-AAAAAA\nPARTICIPANT NO.\n"
     c.post("/api/upload", content=text.encode(), headers={"x-filename": "conf.pdf"})

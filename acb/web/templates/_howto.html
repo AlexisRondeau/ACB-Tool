@@ -31,9 +31,9 @@
     {% if f.skip %}<div class="when"><b>Nothing to confirm:</b> none of your Fidelity vests rely on Schwab's copy.</div>
     {% elif f.left %}{% set n = f.left|sum(attribute=1) %}
     <div class="when">{{ n }} vest{{ " still uses" if n == 1 else "s still use" }} Schwab's copy, whose date can be a day or two off. Get the
-      confirmation of {{ "this one" if n == 1 else "these" }}, by Schwab's date:</div>
-    <div class="when left-days">{% for d, k in f.left[:6] %}<span class="pill warn">{{ d.strftime("%b") }} {{ d.day }}, {{ d.year }}{% if k > 1 %} ({{ k }} vests){% endif %}</span> {% endfor %}
-      {% if f.left|length > 6 %}<details><summary>and {{ f.left|length - 6 }} more day{{ "s" if f.left|length > 7 }}</summary>{% for d, k in f.left[6:] %}<span class="pill warn">{{ d.strftime("%b") }} {{ d.day }}, {{ d.year }}{% if k > 1 %} ({{ k }} vests){% endif %}</span> {% endfor %}</details>{% endif %}</div>
+      confirmation of {{ "this one" if n == 1 else "these" }}, by Schwab's date (click a date to see its transactions):</div>
+    <div class="when left-days">{% for d, k, href in f.left[:6] %}<a class="pill warn" href="{{ href }}" title="See the vests of these days">{{ d.strftime("%b") }} {{ d.day }}, {{ d.year }}{% if k > 1 %} ({{ k }} vests){% endif %}</a> {% endfor %}
+      {% if f.left|length > 6 %}<details><summary>and {{ f.left|length - 6 }} more day{{ "s" if f.left|length > 7 }}</summary>{% for d, k, href in f.left[6:] %}<a class="pill warn" href="{{ href }}" title="See the vests of these days">{{ d.strftime("%b") }} {{ d.day }}, {{ d.year }}{% if k > 1 %} ({{ k }} vests){% endif %}</a> {% endfor %}</details>{% endif %}</div>
     {% elif f.left is defined %}<div class="muted">Every Fidelity vest now uses Fidelity's own documents.</div>
     {% elif f.only_if %}<div class="when"><b>Only if</b> {{ f.only_if }}.</div>
     {% else %}<div class="muted">Gives your {{ f.why }}.</div>{% endif %}

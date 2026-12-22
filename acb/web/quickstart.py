@@ -182,8 +182,10 @@ def _year_gaps(store, imports: list[dict], specs: list[dict], rows: list[dict]) 
 
 def _vests_to_confirm(store, r: dict, reports: list[int]) -> None:
     """Fidelity's own documents have priority over Schwab's copy of the plan history, whose date can be off: the trade
-    confirmations are recommended for the vests that still use the copy. r["left"]: [(day, vests of that day)]. Not those
+    confirmations are recommended for the vests that still use the copy. r["left"]: [(day, vests of that day, link to them
+    and to the other vests of these days, to compare)]. Not those
     of a year whose year-end report lists them (2025 on): that report is asked for already."""
+    from . import services                        # (it imports the store, which imports this file)
     txns = store.txns()
     old = deposits.from_before_schwab(txns)
     if old is None:                               # no way to tell which vests are Schwab's own
@@ -191,9 +193,16 @@ def _vests_to_confirm(store, r: dict, reports: list[int]) -> None:
                         "two off")
         return
     before = max((t.date for t in txns if t.kind in (Kind.VEST, Kind.ESPP) and t.source.startswith("etrade:")), default=date.min)
-    days = Counter(t.date for t in old if t.date > before + timedelta(days=deposits.DAYS)
-                   and not (2025 <= t.date.year < date.today().year and t.date.year not in reports))
-    r["left"] = sorted(days.items())
+    # (a vest fully withheld for tax put no share in the account: its date changes nothing)
+    copies = [t for t in old if deposits.received(t) > 0 and t.date > before + timedelta(days=deposits.DAYS)
+              and not (2025 <= t.date.year < date.today().year and t.date.year not in reports)]
+    days = Counter(t.date for t in copies)
+    vests = [t for t in txns if t.kind == Kind.VEST]
+    r["left"] = []
+    for day, n in sorted(days.items()):
+        symbols = {t.symbol for t in copies if t.date == day}
+        near = [t for t in vests if t.symbol in symbols and abs((t.date - day).days) <= deposits.DAYS]
+        r["left"].append((day, n, services.rows_link(near, view="rows", kind="VEST")))
     r["skip"] = not days and r["state"] == "missing"
     r["complete"] = r["complete"] and not days
 
