@@ -1,6 +1,7 @@
 """Accountant / audit exports: Excel workbook, PDF summary, and a zip 'audit package'."""
 from __future__ import annotations
 
+import csv
 import html
 import io
 import json
@@ -12,9 +13,9 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from .. import journal
+from .. import journal, provinces
 from ..engine import fx_date
-from ..fx import FIRST_DAILY_SERIES_DATE
+from ..fx import FIRST_DAILY_SERIES_DATE, FxError
 from ..importers import splits
 from ..models import Kind
 from . import services
@@ -27,6 +28,7 @@ HEAD = PatternFill("solid", fgColor="E8EEF7")
 
 def method_notes(snap, year: int) -> list[str]:
     s = snap.settings
+    names = provinces.forms(s["province"])
     notes = [
         "Method: adjusted cost base (ACB) by the average-cost method, identical shares pooled across all of the "
         "taxpayer's non-registered accounts (Income Tax Act s.47).",
@@ -38,9 +40,9 @@ def method_notes(snap, year: int) -> list[str]:
         + (" Before 2017, when the Bank of Canada published a noon rate instead, its legacy noon rate (series "
            "IEXE0101 for USD) is used the same way." if any(t.date < FIRST_DAILY_SERIES_DATE and t.currency != "CAD"
                                                             and t.fx is None for t in snap.txns) else ""),
-        "RSU vests: cost = fair market value on the vest date (amount included in employment income, T4/RL-1). "
+        f"RSU vests: cost = fair market value on the vest date (amount included in employment income, {names['t4']}). "
         "Shares withheld for tax are never received; sell-to-cover shares are acquired then sold.",
-        "ESPP purchases: cost = fair market value on the purchase date; the discount is employment income (T4/RL-1).",
+        f"ESPP purchases: cost = fair market value on the purchase date; the discount is employment income ({names['t4']}).",
         f"Superficial loss rule (s.54): {'applied' if s['superficial_loss'] else 'NOT applied'}; a denied loss is "
         "added to the ACB of the identical shares still held."
         + (" The part denied is the smallest of the shares sold at a loss that day, the shares acquired within 30 days "
@@ -48,7 +50,7 @@ def method_notes(snap, year: int) -> list[str]:
            if s["superficial_loss"] else ""),
         f"Capital gains inclusion rate used: {Decimal(str(s['inclusion_rate'])):.0%}. Tax year of a sale = year of "
         "its settlement date.",
-        "Dividends are reported as (foreign) income from the T5 / RL-3 / 1042-S slips, not as capital gains; "
+        f"Dividends are reported as (foreign) income from the {names['slips']} slips, not as capital gains; "
         "reinvested dividends (DRIP) add to ACB.",
     ]
     if s["designate_47_3"]:
@@ -100,6 +102,77 @@ def _docs_by_source(store: Store) -> dict[str, list[str]]:
     return {s: [d["name"] for d in ds] for s, ds in store.documents_by_source().items()}
 
 
+TRANSACTION_COLUMNS = [
+    "Date", "Type", "Security", "Shares", "Price", "Currency", "Share price (USD)", "Fees", "Value (qty × price, or amount)",
+    "FX rate (to CAD)", "FX date used", "Price CAD", "Fees CAD", "Value CAD", "Shares held after", "ACB after (CAD)",
+    "ACB per share (CAD)", "Gain/(loss) CAD", "Superficial loss denied CAD", "Broker", "Notes"]
+
+
+def transaction_rows(snap, fx, sources: set[str]) -> list[list]:
+    """One row per transaction, oldest first, for the Transactions page's export: as calculated, with its CAD amounts, the
+    security's running ACB and the gain of each sale."""
+    after, order, sold = {}, {}, {}
+    for r in snap.results.values():
+        for i, x in enumerate(r.ledger):
+            after[x.txn.source], order[x.txn.source] = x, i
+        for d in r.dispositions:
+            gain, denied = sold.get(d.source, (ZERO, ZERO))
+            sold[d.source] = (gain + d.gain, denied + d.denied_loss)
+    cents = lambda v: None if v is None else v.quantize(Decimal("0.01"))
+    out = []
+    for t in sorted((t for t in snap.txns if t.source in sources), key=lambda t: (t.date, t.symbol, order.get(t.source, 0))):
+        info = services.rate_info(t, fx, snap)
+        rate = Decimal(1) if t.currency == "CAD" else info["rate"] if info else None
+        usd = None
+        if t.price and t.kind not in services.NO_MONEY:
+            if t.currency == "USD":
+                usd = t.price
+            elif rate is not None:
+                try:
+                    usd = (t.price * rate / fx.rate("USD", t.date)).quantize(Decimal("0.0001"))
+                except (FxError, KeyError):
+                    pass
+        money = t.kind not in services.NO_MONEY
+        value = (t.qty * t.price if t.qty and t.price else t.amount) if money else None
+        cad = lambda v: cents(v * rate) if rate is not None and v else None
+        x, (gain, denied) = after.get(t.source), sold.get(t.source, (None, None))
+        out.append([t.date, services.DAY_LABELS.get(t.kind, t.kind.value.lower()).capitalize() if t.kind not in (Kind.VEST, Kind.ESPP, Kind.DRIP)
+                    else services.DAY_LABELS[t.kind],
+                    t.symbol, t.qty or None, t.price or None, t.currency, usd, t.fees or None, value or None,
+                    rate if money else None, (info["date"] or info["source"]) if info else "",
+                    cad(t.price) if money else None, cad(t.fees), cad(value),
+                    x.shares_after if x else None, cents(x.acb_after) if x else None,
+                    x.acb_per_share.quantize(Decimal("0.0001")) if x and x.shares_after else None,
+                    cents(gain), cents(denied) or None, t.account, t.note])
+    return out
+
+
+def transactions_xlsx(rows: list[list]) -> bytes:
+    wb = Workbook()
+    wb.remove(wb.active)
+    ws = _sheet(wb, "Transactions", TRANSACTION_COLUMNS, rows, money_cols=(8, 9, 12, 13, 14, 16, 18, 19), widths={2: 20, 20: 24, 21: 60})
+    ws.auto_filter.ref = ws.dimensions
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def transactions_csv(rows: list[list]) -> bytes:
+    """Starts with a byte-order mark so Excel reads the accents. Text that a spreadsheet would run as a formula gets a
+    leading apostrophe."""
+    def cell(v):
+        if isinstance(v, Decimal):
+            return f"{v.normalize():f}" if v else "0"
+        if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+            return "'" + v
+        return "" if v is None else v
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(TRANSACTION_COLUMNS)
+    w.writerows([cell(v) for v in r] for r in rows)
+    return buf.getvalue().encode("utf-8-sig")
+
+
 def excel(store: Store, fx, year: int, snap=None) -> bytes:
     snap = snap or services.snapshot(store, fx)
     gby = {g["year"]: g for g in services.gains_by_year(snap)}.get(year)
@@ -115,7 +188,7 @@ def excel(store: Store, fx, year: int, snap=None) -> bytes:
         ("Province", snap.settings["province"]),
         ("Year status", ystat.get("status", "Not started")),
         ("", ""),
-        ("Capital gains (Schedule 3 federal / Schedule G Québec)", ""),
+        (f"Capital gains ({provinces.forms(snap.settings['province'])['schedule_long']})", ""),
         ("Number of dispositions", gby["sales"] if gby else 0),
         ("Proceeds of disposition (CAD)", gby["proceeds"] if gby else ZERO),
         ("Adjusted cost base (CAD)", gby["acb"] if gby else ZERO),
@@ -164,7 +237,7 @@ def excel(store: Store, fx, year: int, snap=None) -> bytes:
             return [t.currency if t else "", 1 if t else None, "", ""]
         return [t.currency, info["rate"] if info else None, info["date"] if info and info["date"] else "",
                 info["source"] if info else "no rate"]
-    _sheet(wb, "Sales (Sched 3-G)",
+    _sheet(wb, provinces.forms(snap.settings["province"])["sheet"],
            ["Security", "Shares", "Shares on broker slip (before split)", "Trade date", "Settlement date", "Proceeds", "ACB", "Outlays (selling fees)", "Gain/(loss) before SL",
             "Superficial loss denied", "Reported gain/(loss)", "s.47(3) designated", "Type", "Notes",
             "Currency", "FX rate (to CAD)", "FX date used", "Rate source"],
@@ -273,12 +346,12 @@ def summary_html(store: Store, fx, year: int, autoprint: bool = False, snap=None
       <div class=kpi>Dispositions<b>{g['sales'] if g else 0}</b></div>
       <div class=kpi>Superficial losses denied<b>{m(g['denied']) if g else '0.00'}</b></div>
     </div>
-    <h2>Dispositions (Schedule 3 / Schedule G)</h2>
+    <h2>Dispositions ({provinces.forms(snap.settings['province'])['schedule_short']})</h2>
     <table><tr><th>Security</th><th>Trade date</th><th>Settled</th><th class=n>Shares</th><th class=n>Proceeds</th>
       <th class=n>ACB</th><th class=n>Outlays (selling fees)</th><th class=n>Superficial denied</th><th class=n>Gain/(loss)</th><th></th></tr>{rows}{tot}</table>
     <h2>Dividend income and foreign tax (CAD)</h2>
     <table><tr><th>Security</th><th>Type</th><th class=n>Gross</th><th class=n>Foreign tax withheld</th></tr>{divs or '<tr><td colspan=4>None</td></tr>'}</table>
-    <p class=muted>Only dividends recorded in this tool (imported broker files). Report dividend income from your T5 / RL-3 / 1042-S slips, which also cover accounts not imported here.</p>
+    <p class=muted>Only dividends recorded in this tool (imported broker files). Report dividend income from your {provinces.forms(snap.settings['province'])['slips']} slips, which also cover accounts not imported here.</p>
     <h2>Method</h2><ul>{notes}</ul>
     {'<h2>Notes</h2><p>' + e(ystat['notes']) + '</p>' if ystat.get('notes') else ''}
     <p class=muted>Full detail (ACB ledger with FX rates, every transaction, document index, change log) is in the accompanying Excel workbook.</p>

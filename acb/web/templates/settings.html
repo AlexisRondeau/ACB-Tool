@@ -18,11 +18,13 @@
       AdjustedCostBase.ca do. Vests, ESPP purchases and dividends always use their own date. Pick one method and keep it.</span></span></label>
   </div>
   <div class="form-grid" style="margin-top:12px">
-    <label>Marginal tax rate (for estimates)<input name="marginal_rate" value="{{ s.marginal_rate|pct }}" inputmode="decimal" placeholder="e.g. 53.31%"></label>
+    <label>Province or territory<select name="province" id="province">{% for p, name in provinces.items() %}<option value="{{ p }}" data-top="{{ top_rates[p]|pct }}" {{ "selected" if s.province == p }}>{{ name }}</option>{% endfor %}</select></label>
+    <label>Marginal tax rate<input name="marginal_rate" id="marginal-rate" value="{{ s.marginal_rate|pct }}" inputmode="decimal" placeholder="e.g. {{ top_rates[s.province]|pct }}"></label>
     <label>Capital gains inclusion rate<input name="inclusion_rate" value="{{ s.inclusion_rate|pct }}" inputmode="decimal" placeholder="e.g. 50%"></label>
-    <label>Province<select name="province">{% for p in ["QC","ON","BC","AB","MB","SK","NS","NB","NL","PE","YT","NT","NU"] %}<option {{ "selected" if s.province == p }}>{{ p }}</option>{% endfor %}</select></label>
   </div>
-  <p class="muted" style="font-size:12px">Defaults: 53.31% is the 2025 top combined Québec + federal rate; inclusion rate 50%.</p>
+  <p class="muted" style="font-size:12px"><span id="rate-note"></span>
+    <button type="button" class="linkish" id="rate-reset" hidden></button><br>
+    The tax rate is only for estimates. Top rates are for {{ rates_year }}: federal and provincial tax together. The province also decides which tax forms the app names.</p>
   <button class="primary">Save settings</button>
 </form>
 

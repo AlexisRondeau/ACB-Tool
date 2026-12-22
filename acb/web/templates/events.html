@@ -10,7 +10,10 @@
   <div><h1>Transactions</h1>
     <p class="sub">{{ evs|length }} event{{ "s" if evs|length != 1 }} · one line per real event, click a line to see the broker rows behind it ·
       <a href="/transactions?view=rows">show raw broker rows</a></p></div>
-  <div class="row"><a class="btn" href="/compare">Compare with AdjustedCostBase.ca</a>
+  <div class="row"><details class="menu"><summary class="btn">{{ icon("download") }}Export</summary><div class="menu-list">
+      {% set xq = {"year": f.year, "symbol": f.symbol, "q": f.q, "stc": f.stc, "transfers": f.transfers, "ev": f.ev}|dictsort|selectattr(1)|list %}<a href="/export/transactions.xlsx?{{ xq|urlencode }}">Excel (.xlsx)</a><a href="/export/transactions.csv?{{ xq|urlencode }}">CSV (.csv)</a>
+      <span class="muted">{% if xq %}Only the {{ evs|length }} event{{ "s" if evs|length != 1 }} shown with these filters{% else %}All your transactions{% endif %}, one row per broker transaction.</span></div></details>
+    <a class="btn" href="/compare">Compare with AdjustedCostBase.ca</a>
     <button class="primary" onclick="openTxn()">{{ icon("plus") }}Add transaction</button></div>
 </div>
 

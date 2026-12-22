@@ -9,7 +9,7 @@ from functools import cached_property
 from datetime import date, timedelta
 from decimal import Decimal
 
-from .. import dedupe, deposits, journal, oddities
+from .. import dedupe, deposits, journal, oddities, provinces
 from .. import drip as drip_plan
 from ..engine import Options, SecurityResult, compute, fx_date, link_sell_to_cover
 from ..fx import FIRST_DAILY_SERIES_DATE, BankOfCanadaFx, FxError
@@ -904,7 +904,7 @@ def checklist(store: Store, snap: Snapshot, year: int, data: PageData | None = N
     divs = [t for t in snap.txns if t.date.year == year and t.kind == Kind.DIVIDEND]
     if divs:
         add("info", "Dividends: compare with your slips",
-            "Check the income report against your T5 / RL-3 / 1042-S slips; dividends are income, not capital gains.",
+            f"Check the income report against your {provinces.forms(snap.settings['province'])['slips']} slips; dividends are income, not capital gains.",
             f"/years/{year}#income")
     if not any(i["level"] in ("error", "warn") for i in items):
         add("ok", "No blocking issues found")
@@ -1172,7 +1172,7 @@ def whatif(store: Store, fx, symbol: str, qty: Decimal, price: Decimal, currency
         if s["superficial_loss"]:
             notes += _loss_notes(store, txns, symbol, today, d.denied_loss, qty >= held)
         notes.append(("info", "A capital loss only offsets capital gains: this year's, those of the 3 previous years "
-                              "(form T1A / TP-1012.A) or future ones. It doesn't reduce tax on your salary."))
+                              f"({provinces.forms(s['province'])['carry_back']}) or future ones. It doesn't reduce tax on your salary."))
     return {"symbol": symbol, "held": f"{held.normalize():f}", "proceeds": f"{d.proceeds:,.2f}",
             "acb": f"{d.acb:,.2f}", "gain": f"{d.gain:,.2f}", "loss": d.raw_gain < 0,
             "denied": f"{d.denied_loss:,.2f}", "taxable": f"{taxable:,.2f}",

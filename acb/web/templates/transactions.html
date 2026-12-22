@@ -2,6 +2,9 @@
 {% block content %}
 {% include "_backup_warn.html" %}
 <div class="row"><h1>Transactions</h1><span class="spacer"></span>
+  <details class="menu"><summary class="btn">{{ icon("download") }}Export</summary><div class="menu-list">
+      {% set xq = {"view": "rows", "year": f.year, "symbol": f.symbol, "kind": f.kind, "undocumented": f.undocumented, "q": f.q, "stc": f.stc, "until": f.until}|dictsort|selectattr(1)|list %}<a href="/export/transactions.xlsx?{{ xq|urlencode }}">Excel (.xlsx)</a><a href="/export/transactions.csv?{{ xq|urlencode }}">CSV (.csv)</a>
+      <span class="muted">{% if xq|length > 1 %}Only the {{ txns|length }} row{{ "s" if txns|length != 1 }} shown with these filters.{% else %}All your transactions.{% endif %}</span></div></details>
   <button class="primary" onclick="openTxn()">{{ icon("plus") }}Add transaction</button></div>
 <p class="sub"><a href="/transactions">← Back to the events view</a> · raw broker rows, one per line. Every change is recorded in the <a href="/history">change log</a> with before/after values and your reason.</p>
 

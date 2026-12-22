@@ -409,6 +409,21 @@ async function fileYear(year) {
   await api("POST", `/api/years/${year}`, { status: "Filed", notes: $("#year-notes").value, filed_on: $("#year-filed").value || null });
   toast(`${year} marked as filed`); reloadPage();
 }
+// Settings: the tax rate follows the province, unless the person typed their own.
+function initProvince() {
+  const sel = $("#province"), rate = $("#marginal-rate"); if (!sel) return;
+  const num = (v) => { const n = parseFloat(String(v).replace(",", ".")); return n > 0 && n <= 1 && !String(v).includes("%") ? n * 100 : n; };
+  const top = () => sel.selectedOptions[0].dataset.top, name = () => sel.selectedOptions[0].textContent;
+  let own = num(rate.value) !== num(top());
+  const show = () => {
+    $("#rate-note").textContent = own ? "Your own rate." : `Top combined rate in ${name()}. Lower income? Type your own rate.`;
+    const b = $("#rate-reset"); b.hidden = !own; b.textContent = `Use ${name()}'s ${top()}`;
+  };
+  sel.addEventListener("change", () => { if (!own) rate.value = top(); else own = num(rate.value) !== num(top()); show(); });
+  rate.addEventListener("input", () => { own = num(rate.value) !== num(top()); show(); });
+  $("#rate-reset").addEventListener("click", () => { rate.value = top(); own = false; show(); });
+  show();
+}
 async function saveSettings(ev) {
   ev.preventDefault(); const f = ev.target;
   await api("POST", "/api/settings", { designate_47_3: f.designate_47_3.checked, superficial_loss: f.superficial_loss.checked, fx_settlement: f.fx_settlement.checked,
@@ -578,7 +593,7 @@ function initQuickstart() {
 window.acbInit = () => {
   initDropzone(); initQuickstart(); initReview(); initCharts(); initSymbolTabs(); localTimes(); versionTag(); whatsNew();
   $("#reset-form")?.addEventListener("submit", acbReset);
-  initWhatif();
+  initWhatif(); initProvince();
   const of = $("#opening-form");
   if (of) { of.addEventListener("input", openingPreview); of.addEventListener("submit", saveOpening); openingPreview(); }
   $("#vest-values-form")?.addEventListener("submit", async (ev) => {
@@ -880,3 +895,13 @@ function initLockPanel() {
   const init = window.acbInit;
   window.acbInit = () => { init(); initLockPanel(); };
 }
+// Drop-down menus (Export): open towards the side with room.
+document.addEventListener("toggle", (ev) => {
+  const list = ev.target.matches?.("details.menu[open]") && $(".menu-list", ev.target); if (!list) return;
+  list.classList.remove("from-right");
+  list.classList.toggle("from-right", list.getBoundingClientRect().right > document.documentElement.clientWidth - 8);
+}, true);
+// Drop-down menus: close when something else is clicked, or an item is chosen.
+document.addEventListener("click", (ev) => {
+  for (const m of $$("details.menu[open]")) if (!m.contains(ev.target) || ev.target.closest(".menu-list a")) m.open = false;
+});

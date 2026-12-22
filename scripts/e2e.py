@@ -305,6 +305,17 @@ def browser_edition(p) -> None:
         with pg.expect_download(timeout=60_000) as d:
             pg.click("a.btn:has-text('Excel workbook')")
         check(d.value.path().read_bytes()[:2] == b"PK", f"Excel export ({d.value.suggested_filename})")
+        pg.evaluate("acbGo('/transactions?ev=sale')")
+        pg.click("details.menu summary:has-text('Export')")
+        with pg.expect_download(timeout=60_000) as d:
+            pg.click("text=CSV (.csv)")
+        lines = d.value.path().read_text(encoding="utf-8-sig").splitlines()
+        check(len(lines) > 1 and all(",Sale," in x for x in lines[1:]), f"transactions export follows the filters ({d.value.suggested_filename})")
+        pg.evaluate("acbGo('/settings')")
+        pg.select_option("#province", "ON")
+        check(pg.input_value("#marginal-rate") == "53.53%", "the tax rate follows the province")
+        pg.evaluate("acbGo('/years/2025')")
+        pg.wait_for_selector("text=Audit package")
         with pg.expect_popup(timeout=60_000):
             pg.click("a.btn:has-text('PDF summary')")
         step("PDF summary opens a printable page")

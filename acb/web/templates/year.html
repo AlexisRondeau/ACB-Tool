@@ -6,7 +6,7 @@
   <a class="btn" href="/export/{{ year }}.pdf">PDF summary</a>
   <a class="btn" href="/export/{{ year }}.xlsx">Excel workbook</a>
   <a class="btn primary" href="/export/{{ year }}.zip">Audit package (.zip)</a></div>
-<p class="sub">Federal Schedule 3 · Québec Schedule G (TP-1) · amounts in CAD</p>
+<p class="sub">{{ forms.schedule }} · amounts in CAD</p>
 
 {% if t1135 and not t1135.said %}<div class="card t1135" id="t1135">
   <span class="pill yellow">{{ icon("alert") }}Form T1135 is probably required</span>
@@ -84,7 +84,7 @@
     <td class="n">{{ l.gross_cad|money }}</td><td class="n">{{ l.withheld_cad|money }}</td></tr>
   {% else %}<tr><td colspan="5" class="muted">No dividends recorded for {{ year }}.</td></tr>{% endfor %}
 </table></div>
-<p class="muted" style="font-size:12px">Dividends are income (from your T5 / RL-3 / 1042-S), not capital gains. Foreign tax → federal T2209 and Québec Schedule E.</p>
+<p class="muted" style="font-size:12px">Dividends are income (from your {{ forms.slips }}), not capital gains. Foreign tax → {{ forms.foreign_tax }}.</p>
 
 <h2>Method (included in every export)</h2>
 <ul class="card" style="padding-left:28px">{% for n in notes %}<li style="margin:4px 0">{{ n }}</li>{% endfor %}</ul>

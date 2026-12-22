@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from .. import drip as drip_plan
+from .. import drip as drip_plan, provinces
 from .. import journal
 from .. import dedupe
 from ..importers import PARSERS, acbca, schwab
@@ -31,7 +31,7 @@ from ..importers import etrade, fidelity, pdf_text, questrade, td
 from ..models import Kind, Txn
 from . import quickstart
 
-DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": "0.5331",
+DEFAULT_SETTINGS = {"designate_47_3": False, "hide_47_3_hint": False, "superficial_loss": True, "fx_settlement": False, "marginal_rate": provinces.AUTO,
                     "province": "QC", "inclusion_rate": "0.5"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"}
 _HASHED_ACCOUNT = re.compile(r"^Schwab [0-9a-f]{16}-")
@@ -203,22 +203,34 @@ class Store:
         p = self.root / "settings.toml"
         if p.exists():
             s.update(tomllib.loads(p.read_text()))
+        if s["province"] not in provinces.TOP_RATES:
+            s["province"] = "QC"
+        top = f"{provinces.top_rate(s['province']).normalize():f}"
+        if str(s["marginal_rate"]) in (provinces.AUTO, "0.5331"):    # (0.5331 was saved for every province before Dec 2026)
+            s["marginal_rate"] = top
         for k in ("marginal_rate", "inclusion_rate"):     # saved as 53.31 before rates were checked: 53.31 %
             try:
                 v = Decimal(str(s[k]))
                 if 1 < v <= 100:
                     s[k] = f"{(v / 100).normalize():f}"
                 elif not 0 <= v <= 1:
-                    s[k] = DEFAULT_SETTINGS[k]
+                    s[k] = top if k == "marginal_rate" else DEFAULT_SETTINGS[k]
             except ArithmeticError:
-                s[k] = DEFAULT_SETTINGS[k]
+                s[k] = top if k == "marginal_rate" else DEFAULT_SETTINGS[k]
         return s
 
     def save_settings(self, new: dict) -> None:
         old = self.settings()
         merged = {**old, **{k: v for k, v in new.items() if k in DEFAULT_SETTINGS}}
+        was_top = Decimal(old["marginal_rate"]) == provinces.top_rate(old["province"])
+        if merged["province"] not in provinces.TOP_RATES:
+            raise ValueError("Unknown province")
+        if was_top and "marginal_rate" not in new:              # the province's rate, not the person's: it follows
+            merged["marginal_rate"] = f"{provinces.top_rate(merged['province']).normalize():f}"
+        saved = {**merged, **({"marginal_rate": provinces.AUTO} if Decimal(merged["marginal_rate"])
+                              == provinces.top_rate(merged["province"]) else {})}
         lines = ["# Personal defaults (private). Edited from the web app."]
-        for k, v in merged.items():
+        for k, v in saved.items():
             lines.append(f"{k} = {str(v).lower() if isinstance(v, bool) else json.dumps(str(v))}")
         p = self.root / "settings.toml"
         tmp = p.with_name(p.name + ".tmp")          # swap in whole: a crash mid-save can't leave it half-written

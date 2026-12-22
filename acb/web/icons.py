@@ -25,6 +25,7 @@ PATHS = {
     "sparkle": '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2'
                'L16 19l2.2-.8z"/>',
     "search": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+    "download": '<path d="M12 4v11m0 0 4-4m-4 4-4-4M5 19h14"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
     "save": '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>',
     "trend": '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
