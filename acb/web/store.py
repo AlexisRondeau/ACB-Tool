@@ -205,6 +205,8 @@ class Store:
         for sub in ("staging", "documents"):
             (self.root / sub).mkdir(parents=True, exist_ok=True)
         self.journal_path = self.root / "journal.csv"
+        self._journal: tuple[bytes, list[Txn]] | None = None                 # see txns
+        self._waiting: dict[str, tuple[bytes, str, list[Txn]]] = {}          # see _waiting_vests
 
     @property
     def is_demo(self) -> bool:
@@ -283,11 +285,24 @@ class Store:
 
     # ---------- journal ----------
     def txns(self) -> list[Txn]:
-        txns = journal.read(self.journal_path)
-        for t in txns:                    # older imports named the account after the stored file ("Schwab 7fc1…-Individual")
-            if t.account and _HASHED_ACCOUNT.match(t.account):
-                t.account = _HASHED_ACCOUNT.sub("Schwab ", t.account)
-        return txns
+        """The journal's rows, each time as new copies that the caller may change. An upload or a page asks for them several
+        times: the file is read again only when its content isn't what it was (also after an edit outside the app)."""
+        try:
+            data = self.journal_path.read_bytes()
+        except FileNotFoundError:
+            return []
+        if not self._journal or self._journal[0] != data:
+            txns = journal.read(self.journal_path)
+            for t in txns:                # older imports named the account after the stored file ("Schwab 7fc1…-Individual")
+                if t.account and _HASHED_ACCOUNT.match(t.account):
+                    t.account = _HASHED_ACCOUNT.sub("Schwab ", t.account)
+            self._journal = (data, txns)
+        out = []
+        for t in self._journal[1]:
+            c = object.__new__(Txn)                     # like copy.copy, but much faster (the values are immutable)
+            c.__dict__.update(t.__dict__)
+            out.append(c)
+        return out
 
     def _save(self, txns: list[Txn]) -> None:
         journal.write(self.journal_path, txns)
@@ -1031,29 +1046,44 @@ class Store:
             "This row is Schwab's copy of that vest: whichever file you accept second, the copy is left out."
             if copy else "That row is Schwab's copy of this vest: whichever file you accept second, the copy is left out.")
 
+    def _waiting_vests(self) -> list[tuple[str, str, list[Txn]]]:
+        """(import, file name, its vests) for each file waiting for review. Each record is read again only when its content
+        changed: with many files uploaded at once, every file meets all the earlier ones."""
+        now = {}
+        for rec in self.pending_imports():
+            try:
+                data = (self.root / "staging" / f"{rec['id']}.json").read_bytes()
+                known = self._waiting.get(rec["id"])
+                if not known or known[0] != data:
+                    other = json.loads(data)
+                    known = (data, other["filename"],
+                             [journal.row_to_txn(r["row"]) for r in other.get("rows", []) if r["row"].get("kind") == "VEST"])
+                now[rec["id"]] = known
+            except Exception:
+                continue
+        self._waiting = now
+        return [(i, name, vests) for i, (_, name, vests) in now.items()]
+
     def _mark_pending_copies(self, rows: list[dict], txns: list[Txn], warnings: list[str], filename: str) -> None:
         """Vests that another upload waiting for review also has (Schwab's copy on one side, the vest where it
         happened on the other): flagged, since accept leaves the copy out whichever file is accepted second."""
         hits = {}
-        for rec in self.pending_imports():
-            try:
-                other = self.staged(rec["id"])
-            except Exception:
-                continue
-            theirs = [journal.row_to_txn(r["row"]) for r in other.get("rows", []) if r["row"].get("kind") == "VEST"]
-            mine = [t for t, r in zip(txns, rows) if t.kind == Kind.VEST and r["status"] != "already_imported"]
-            ours = {t.source for t in mine}
+        mine = [t for t, r in zip(txns, rows) if t.kind == Kind.VEST and r["status"] != "already_imported"]
+        ours = {t.source for t in mine}
+        for import_id, name, theirs in self._waiting_vests() if mine else []:
             back = {}                             # the same flag on the other upload's row
             for c, o in dedupe.copied_vests(mine, theirs) + dedupe.copied_vests(theirs, mine):
-                hits[c.source if c.source in ours else o.source] = (other["filename"], c.source in ours)
+                hits[c.source if c.source in ours else o.source] = (name, c.source in ours)
                 back[o.source if c.source in ours else c.source] = c.source not in ours
+            if not back:
+                continue
+            other = self.staged(import_id)
             for r in other.get("rows", []):
                 if r["row"].get("source") in back and not r.get("also_pending"):
                     r["why"] = ((r.get("why") + " ") if r.get("why") else "") + self._pending_why(
                         filename, back[r["row"]["source"]])
                     r["also_pending"] = filename
-            if back:
-                self._write_json(f"staging/{other['id']}.json", other)
+            self._write_json(f"staging/{import_id}.json", other)
         for r, t in zip(rows, txns):
             if t.source in hits:
                 name, copy = hits[t.source]
@@ -1234,22 +1264,26 @@ class Store:
 
     def _confirmations_read(self) -> list[tuple[Txn, str]]:
         """(transaction, document) for each one in the confirmations already imported, read again from their text: earlier
-        versions didn't note the transaction number. Remembered until the imports change."""
+        versions didn't note the transaction number. Each file's are remembered: an added file's text doesn't change."""
         stamp = self._stamp("imports.json")
         cached = getattr(self, "_confs_read", None)
         if not cached or cached[0] != stamp:
+            before, now = cached[2] if cached else {}, {}
             parsers = {"fidelity-rsu-confirmation": fidelity.parse_rsu_confirmation,
                        "fidelity-trade-confirmation": fidelity.parse_sale_confirmation,
                        "etrade-trade-confirmation": etrade.parse_trade_confirmation}
             out = []
             for imp in self.imports():
                 if imp.get("format") in parsers and imp["status"] == "accepted":
-                    try:
-                        found = parsers[imp["format"]](self.staged(imp["id"])["text"], imp["filename"])[0]
-                    except Exception:           # an old or damaged record: nothing to learn from it
-                        continue
+                    key = (imp["id"], imp["format"], imp["filename"], imp["doc"])
+                    if (found := before.get(key)) is None:
+                        try:
+                            found = parsers[imp["format"]](self.staged(imp["id"])["text"], imp["filename"])[0]
+                        except Exception:       # an old or damaged record: nothing to learn from it
+                            continue
+                    now[key] = found
                     out += [(t, imp["doc"]) for t in found]
-            cached = self._confs_read = (stamp, out)
+            cached = self._confs_read = (stamp, out, now)
         return cached[1]
 
     def with_numbers(self, txns: list[Txn]) -> list[Txn]:

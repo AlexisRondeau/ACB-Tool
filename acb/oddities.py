@@ -40,8 +40,8 @@ def _money(t: Txn, v: Decimal) -> str:
     return f"{'C$' if t.currency == 'CAD' else 'US$' if t.currency == 'USD' else t.currency + ' '}{v:,.2f}"
 
 
-def _limit(days: int) -> Decimal | None:
-    return next((r for d, r in PRICE_STEPS if days <= d), None)
+# The largest normal ratio between two prices, by the days between them.
+_LIMITS = [next(r for d, r in PRICE_STEPS if days <= d) for days in range(PRICE_STEPS[-1][0] + 1)]
 
 
 def odd_prices(txns: list[Txn], new: set[str]) -> list[Odd]:
@@ -66,32 +66,35 @@ def odd_prices(txns: list[Txn], new: set[str]) -> list[Odd]:
                     price /= ratio
             points[(t.date, price, t.kind)].append(t)
         pts = sorted(points, key=lambda p: (p[0], p[1]))
-        clash, near = defaultdict(set), defaultdict(set)
-        for i, a in enumerate(pts):
-            for b in pts[i + 1:]:
-                limit = _limit((b[0] - a[0]).days)
-                if limit is None:
+        days, prices = [p[0].toordinal() for p in pts], [p[1] for p in pts]
+        clash, near = {}, defaultdict(set)      # the places in pts, not the points: every pair of close dates is compared
+        for i, price in enumerate(prices):
+            for j in range(i + 1, len(pts)):
+                apart = days[j] - days[i]
+                if apart >= len(_LIMITS):
                     break
-                near[a].add(b)
-                near[b].add(a)
-                if max(a[1], b[1]) / min(a[1], b[1]) > limit:
-                    clash[a].add(b)
-                    clash[b].add(a)
+                near[i].add(j)
+                near[j].add(i)
+                other = prices[j]
+                if (price / other if price > other else other / price) > _LIMITS[apart]:
+                    clash.setdefault(i, set()).add(j)
+                    clash.setdefault(j, set()).add(i)
         while any(clash.values()):
-            worst = max(clash, key=lambda p: (len(clash[p]) / len(near[p]) if clash[p] else -1, len(clash[p]),
-                                              any(t.source in new for t in points[p]), p[0]))
-            against = sorted(near[worst], key=lambda p: abs((p[0] - worst[0]).days))[:3]
-            for t in points[worst]:
-                usual = sorted(p[1] for p in against)[len(against) // 2] * t.price / worst[1]
+            worst = max(clash, key=lambda k: (len(clash[k]) / len(near[k]) if clash[k] else -1, len(clash[k]),
+                                              any(t.source in new for t in points[pts[k]]), days[k]))
+            against = sorted(near[worst], key=lambda k: (abs(days[k] - days[worst]), k))[:3]
+            for t in points[pts[worst]]:
+                usual = sorted(prices[k] for k in against)[len(against) // 2] * t.price / prices[worst]
                 hint = (" If this is the discounted price you paid, use the market value on the purchase date."
                         if t.kind == Kind.ESPP and t.price < usual else "")
                 out.append(Odd(f"price|{t.source}|{t.price.normalize():f}|{t.currency}",
                                f"{sym}: price of the {day_text(t.date)} {NAMES[t.kind]} looks odd",
                                f"It's {_money(t, t.price)}, but {sym} was about {_money(t, usual)} around that date in your "
                                f"other transactions.{hint}", t.date, sym, t))
-            for p in near.pop(worst):
-                near[p].discard(worst)
-                clash[p].discard(worst)
+            for k in near.pop(worst):
+                near[k].discard(worst)
+                if k in clash:
+                    clash[k].discard(worst)
             clash.pop(worst)
     return out
 

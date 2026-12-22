@@ -139,7 +139,8 @@ dialog .body { padding: 16px; max-height: 70vh; overflow: auto; } dialog .foot {
 .update-banner .muted { font-size: 12px; }
 .dropzone.results { cursor: default; border-color: var(--warn, #b7791f); background: var(--surface); }
 .upload-results .up-item + .up-item { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
-.upload-results .up-file { font-size: 12px; overflow-wrap: anywhere; }
+.up-tally { font-size: 13px; margin-bottom: 4px; }
+.upload-progress .up-file { font-size: 12px; overflow-wrap: anywhere; }
 .upload-results .up-msg { margin: 6px 0 10px; }
 .upload-results .up-actions { gap: 6px; flex-wrap: wrap; }
 .upload-results .up-waiting { margin: 0 0 10px; font-weight: 600; }

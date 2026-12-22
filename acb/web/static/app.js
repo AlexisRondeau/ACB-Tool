@@ -107,19 +107,31 @@ function uploadBusy(on) {
   if (on) window.addEventListener("beforeunload", warnBeforeLeaving);
   else window.removeEventListener("beforeunload", warnBeforeLeaving);
 }
-function uploadPanel(i, n, name, done = false) {
+const uploadTally = ({ review, there, bad }) =>
+  [review && `${review} to review`, there && `${there} with nothing to add`, bad && `${bad} can't be read`].filter(Boolean).join(" · ");
+// Let the browser draw the progress, at most 10 times a second. (A hidden tab doesn't draw: never wait for it.)
+let lastDrawn = 0;
+async function drawProgress() {
+  if (document.hidden || performance.now() - lastDrawn < 100) return;
+  await new Promise((r) => { requestAnimationFrame(() => setTimeout(r)); setTimeout(r, 200); });
+  lastDrawn = performance.now();
+}
+function uploadPanel(i, n, name, tally, done = false) {
   const dz = $("#dropzone"); if (!dz) return;
   let p = $(".upload-progress", dz);
   if (!p) {
     p = document.createElement("div"); p.className = "upload-progress"; p.setAttribute("role", "status");
     p.setAttribute("aria-live", "polite");
-    p.innerHTML = '<div class="up-title"></div><div class="up-bar"><span></span></div>' +
-      '<div class="muted up-note">Don\'t close or leave this page until it\'s finished.</div>';
+    p.innerHTML = '<div class="up-title"></div><div class="up-file muted"></div><div class="up-bar"><span></span></div>' +
+      '<div class="up-tally"></div><div class="muted up-note">Don\'t close or leave this page until it\'s finished.</div>';
     dz.append(p);
   }
   dz.classList.add("busy");
-  $(".up-title", p).textContent = done ? "Upload finished, opening the review…" : n > 1 ? `Uploading file ${i + 1} of ${n}: ${name}` : `Uploading ${name}`;
-  $(".up-bar span", p).style.width = `${Math.max(6, Math.round(100 * (done ? n : i + 0.5) / n))}%`;
+  $(".up-title", p).textContent = done ? (n > 1 ? `All ${n} files read. Opening the list…` : "File read. Opening the review…")
+    : n > 1 ? `Reading file ${i + 1} of ${n}` : "Reading the file and looking for duplicates";
+  $(".up-file", p).textContent = done ? "" : name;
+  $(".up-tally", p).textContent = n > 1 ? uploadTally(tally) : "";
+  $(".up-bar span", p).style.width = `${Math.max(6, Math.round(100 * (done ? n : n > 1 ? i : 0.5) / n))}%`;
   $(".up-bar", p).classList.toggle("done", done);
 }
 function uploadPanelClose() { const dz = $("#dropzone"); if (!dz) return; dz.classList.remove("busy"); $(".upload-progress", dz)?.remove(); }
@@ -187,19 +199,22 @@ async function uploadFiles(files, symbol = "") {
   window.acbCheckVersion?.();                  // quietly: shows the reload banner if a newer version was published
   uploadBusy(true);
   let last = null, failed = 0;
-  const done = [];
+  const done = [], tally = { review: 0, there: 0, bad: 0 };
   try {
     for (const [i, f] of files.entries()) {
-      uploadPanel(i, files.length, f.name);
+      uploadPanel(i, files.length, f.name, tally);
+      await drawProgress();
       try {
         const r = await fetch("/api/upload", { method: "POST", body: f,
           headers: { "x-acb": "1", "x-filename": encodeURIComponent(f.name), "x-symbol": symbol } });
         const j = await r.json().catch(() => ({}));
-        if (!r.ok) { failed++; toast(`${f.name}: ${j.error || r.status}`, true, j.report ? reportControl("App error while uploading a file", { error: j.report }) : null); continue; }
+        if (!r.ok) { failed++; tally.bad++; toast(`${f.name}: ${j.error || r.status}`, true, j.report ? reportControl("App error while uploading a file", { error: j.report }) : null); continue; }
         last = j; done.push(j);
-      } catch (e) { failed++; toast(`${f.name}: ${e.message || e}`, true); }
+        tally[!j.kind || j.kind === "rows" ? "review" : j.kind === "read" || j.kind === "completed" ? "there" : "bad"]++;
+      } catch (e) { failed++; tally.bad++; toast(`${f.name}: ${e.message || e}`, true); }
     }
-    uploadPanel(files.length - 1, files.length, "", true);
+    uploadPanel(files.length - 1, files.length, "", tally, true);
+    await drawProgress();
   } finally {
     uploadBusy(false);
   }

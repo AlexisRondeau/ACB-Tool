@@ -54,6 +54,7 @@
       }
     ],
     "smaller": [
+      "Uploading many files at once is quicker again, and the upload box shows how many are left and what was found so far.",
       "A file the app can't read, or an error in the app, now has a \"Report this problem\" button. It opens the feedback form with a few technical details to send: never names, amounts, file names or file contents, and nothing is sent until you submit the form.",
       "This list is shorter: after an update you see only the important changes that are new to you. The rest is here.",
       "Uploading a file that needs your review no longer changes your sales or purchases before you add it, and Discard leaves them as they were. An E*TRADE confirmation for one trade of a day no longer adds its fees again when another PDF already had them. Two awards of the same size vesting the same day keep their own confirmations.",
