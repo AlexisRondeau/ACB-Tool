@@ -54,6 +54,7 @@
       }
     ],
     "smaller": [
+      "The US$ column of your holdings is now called Break-even: the estimated share price above which a sale is a capital gain.",
       "Fidelity vests now come only from your Fidelity files, no longer mixed with Schwab's copy. If one is missing, the Dashboard asks for its confirmation.",
       "A grant that only Schwab lists, with every share withheld for tax, is explained on the Dashboard: it changes nothing, and one click removes it.",
       "In the Fidelity file list, click a vest date to see its transactions.",

@@ -121,3 +121,14 @@ def test_a_trade_from_an_earlier_version_keeps_its_number(st, monkeypatch):
     assert [r["status"] for r in rec["rows"]] == ["new"]
     take(st, rec)
     assert sum(t.qty for t in st.txns() if t.kind == K.SELL) == 60
+
+
+def test_the_break_even_price_is_explained(st):
+    """C$135 a share at 1.35 is US$100: the title says what it is (no mouse on a tablet), hovering says how it's estimated."""
+    from fastapi.testclient import TestClient
+    from acb.web.app import create_app
+    add(st, "2024-01-02", "BUY", 10, 100)
+    page = " ".join(TestClient(create_app(st.root, FX)).get("/").text.split())
+    text = "Estimate of your current break-even price: selling above it is a capital gain, below it a capital loss, before fees."
+    assert "Break-even<br>(≈ US$)</th>" in page and page.count(text) == 2 and "(1.3500), so it moves a little every day." in page
+    assert ">US$100.00</span>" in page

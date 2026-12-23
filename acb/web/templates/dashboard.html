@@ -88,11 +88,12 @@
 {% endif %}
 
 {% if held %}
+{% macro breakeven(rate) %}Estimate of your current break-even price: selling above it is a capital gain, below it a capital loss, before fees. It's your ACB per share at the latest Bank of Canada rate{% if rate %} ({{ "%.4f"|format(rate) }}){% endif %}, so it moves a little every day.{% endmacro %}
 <div class="section-head"><h2>Holdings</h2>{% set u0 = (usd.values()|list)[0] if usd else {} %}
-  {% if u0.rate %}<span class="muted" style="font-size:13px">US$ column at today's Bank of Canada rate, {{ "%.4f"|format(u0.rate) }}</span>{% endif %}</div>
+  {% if u0.rate %}<span class="muted" style="font-size:13px">Break-even price at the latest Bank of Canada rate, {{ "%.4f"|format(u0.rate) }}</span>{% endif %}</div>
 <div class="tablewrap" id="holdings-table"><table>
   <tr><th>Security</th><th class="n">Shares</th><th class="n">Total ACB (CAD)</th><th class="n">ACB / share (CAD)</th>
-    <th class="n" title="Your CAD ACB per share at the latest Bank of Canada rate, to compare with the share price in USD">≈ US$ / share</th>
+    <th class="n" title="{{ breakeven(u0.rate) }}">Break-even<br>(≈ US$)</th>
     <th>ACB / share over time</th><th></th></tr>
   {% for sym, r in held %}{% set u = usd.get(sym, {}) %}
   <tr data-tab-row="{{ sym }}"{% if held|length > 1 %} class="pickable" title="Show {{ sym }} over time"{% endif %}><td><a href="#" data-tab-link="{{ sym }}" class="sym-link" aria-controls="sym-charts">{{ badge(sym, loop.index0) }}<span><b>{{ sym }}</b>
@@ -100,7 +101,7 @@
     {% if r.missing_shares %}<td class="n neg" title="In the red: {{ r.missing_shares|qty }} sold share(s) have no recorded purchase, so ACB is understated and gains overstated. See the health check above.">{{ r.net_shares|qty }} {{ icon("error", 14, "missing history") }}</td>
     {% else %}<td class="n">{{ r.shares|qty }}</td>{% endif %}
     <td class="n"><b>{{ r.acb|money }}</b></td><td class="n">{{ r.acb_per_share|money }}</td>
-    <td class="n muted">{% if u.now_ps is not none %}<span title="At {{ "%.4f"|format(u.rate) }} USD/CAD (Bank of Canada)">US${{ u.now_ps|money }}</span>{% else %}—{% endif %}</td>
+    <td class="n muted">{% if u.now_ps is not none %}<span title="{{ breakeven(u.rate) }}">US${{ u.now_ps|money }}</span>{% else %}—{% endif %}</td>
     <td class="spark-cell">{{ sparkline(r.ledger|map(attribute="acb_per_share")|list, label=sym ~ " ACB per share over time") }}</td>
     <td class="n" style="white-space:nowrap"><a href="/holdings/{{ sym }}">Check vs broker</a> · <a href="/ledger/{{ sym }}">Ledger</a></td></tr>
   {% endfor %}
