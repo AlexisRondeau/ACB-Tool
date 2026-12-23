@@ -2,40 +2,46 @@
 
     python3 -m acb.web --demo --port 8766      # in another terminal
     python3 scripts/demo_screenshots.py [http://localhost:8766]
+
+Uses Playwright's own Chromium (python -m playwright install chromium), or the one named in CHROMIUM.
 """
+import os
 import sys
 from pathlib import Path
 
+from PIL import Image
 from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8766"
 OUT = Path(__file__).resolve().parents[1] / "docs" / "screenshots"
 OUT.mkdir(parents=True, exist_ok=True)
-PAGES = [("1-dashboard", "/", False), ("2-tax-year", "/years/2025", True), ("3-transactions", "/transactions?year=2025", False),
-         ("4-ledger", "/ledger/ACMX", False), ("5-import", "/import", False), ("6-documents", "/documents", False)]
+PAGES = [("1-dashboard", "/"), ("2-quick-start", "/start"), ("3-import", "/import"), ("4-transactions", "/transactions?year=2025"),
+         ("5-tax-year", "/years/2025"), ("6-ledger", "/ledger/ACMX"), ("7-what-if", "/")]
+
+
+def shoot(what, name: str) -> None:                       # what: the page, or one part of it
+    path = OUT / f"{name}.png"
+    what.screenshot(path=str(path))
+    Image.open(path).convert("RGB").quantize(256).save(path, optimize=True)      # about a third of the size
+
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path="/usr/bin/chromium", args=["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"])
-    pg = b.new_page(viewport={"width": 1300, "height": 900})
+    b = p.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
+    pg = b.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=2)
     pg.goto(BASE + "/")
     if "DEMO MODE" not in pg.content():
         sys.exit("Refusing: the app at this address is not running in --demo mode (real data could be captured).")
-    for name, url, full in PAGES:
+    for name, url in PAGES:
         pg.goto(BASE + url)
-        pg.wait_for_timeout(400)
-        if name == "1-dashboard":
-            box = pg.locator("[data-chart=acb_per_share] svg").first.bounding_box()
-            pg.mouse.move(box["x"] + box["width"] * 0.75, box["y"] + 90)
-            pg.wait_for_timeout(200)
-        pg.screenshot(path=str(OUT / f"{name}.png"), full_page=full)
-    pg.goto(BASE + "/transactions")
-    pg.click("text=+ Add transaction")
-    pg.select_option("#txn-dialog select[name=kind]", "ESPP")
-    pg.wait_for_timeout(200)
-    pg.screenshot(path=str(OUT / "7-add-transaction.png"))
+        if name == "7-what-if":
+            pg.fill("#whatif-form [name=qty]", "100")
+            pg.fill("#whatif-form [name=price]", "300")
+            pg.click("#whatif-form button.primary")
+        pg.wait_for_timeout(600)
+        shoot(pg.locator("#whatif-form") if name == "7-what-if" else pg, name)
     pg.emulate_media(color_scheme="dark")
     pg.goto(BASE + "/")
-    pg.wait_for_timeout(400)
-    pg.screenshot(path=str(OUT / "8-dashboard-dark.png"))
+    pg.wait_for_timeout(600)
+    shoot(pg, "8-dashboard-dark")
     b.close()
 print(f"Screenshots written to {OUT}")
