@@ -15,10 +15,6 @@ Your files and numbers stay on your device. To look around first, choose **Or ex
 
 ![Dashboard with fictional demo data](docs/screenshots/1-dashboard.png)
 
-**On this page:** [Get started](#get-started) · [Supported brokers](#supported-brokers) · [What it does](#what-it-does) ·
-[Your data and backups](#your-data-and-backups) · [Run it on your computer](#run-it-on-your-computer) ·
-[Command line](#command-line) · [For contributors](#for-contributors) · [License](#license)
-
 ## Get started
 
 1. [Open the app](https://alexisrondeau.github.io/ACB-Tool/) in Chrome, Edge, Firefox or Safari, on a computer or a phone.
@@ -31,8 +27,6 @@ Your files and numbers stay on your device. To look around first, choose **Or ex
 **Missing your older history?** Choose **Start from a known ACB**: enter your shares and their total cost on a date, then
 import your files from that date on.
 
-![Quick start guide](docs/screenshots/2-quick-start.png)
-
 ## Supported brokers
 
 | Broker | Files | What they give |
@@ -44,6 +38,7 @@ import your files from that date on.
 | | Trade confirmations (PDF) | RSU vests, ESPP purchases, sales with exact fees |
 | **E\*TRADE** | Benefit History (Excel) | RSU vests, ESPP purchases |
 | | Gains & Losses (Excel) | Sales |
+| | October–November 2023 statement (PDF) | VMware → Broadcom merger |
 | | Trade confirmations (PDF) | Exact price and fees |
 | **Questrade** | Account activity (Excel) | Trades, dividends, tax withheld (registered accounts are skipped) |
 | **TD Direct Investing** | Monthly statement (PDF) | Trades, dividends, tax withheld |
@@ -56,46 +51,20 @@ You can import the same file twice, or files that overlap: duplicates are skippe
 
 ## What it does
 
-**Calculations**
+- **Calculates your ACB and gains** in Canadian dollars across all your non-registered accounts, with the Bank of Canada rate
+  shown for each transaction.
+- **Handles employee shares:** RSU vests, shares withheld or sold for tax, ESPP purchases, and the VMware → Broadcom merger.
+- **Handles the rest:** dividends, DRIP, return of capital, stock splits and superficial losses.
+- **Checks your data:** finds missing history and duplicates, and compares with your broker or AdjustedCostBase.ca.
+- **Answers "What if I sell?"** with the estimated gain and tax for your province.
+- **Prepares your tax year:** a checklist, a T1135 reminder, and PDF, Excel or zip files for your accountant.
 
-- Average cost in Canadian dollars, pooled across all your non-registered accounts, as the Canadian rules require.
-- Bank of Canada exchange rate for each transaction, with the rate and its date shown on every line.
-- RSU vests (shares withheld or sold to cover tax), ESPP purchases, dividends and US tax withheld, reinvested dividends
-  (DRIP), return of capital, and stock splits.
-- Superficial losses, found and added back to your ACB automatically.
-- Optional s.47(3) / s.7(1.31) designation for shares sold within 30 days of a vest.
-- VMware → Broadcom merger (November 2023): a page records the cash and share parts from your E\*TRADE statement.
+It doesn't cover registered accounts (TFSA, RRSP, FHSA), options, bonds or crypto, and it doesn't file your return.
 
-**Checks**
-
-- **Data health check:** missing history, duplicates, shares without a cost and prices that look wrong, most with a button
-  to fix them.
-- **Check vs broker:** compares your share count with your broker's.
-- **Compare with AdjustedCostBase.ca:** row by row, with the reason for each difference.
-
-**Decisions and taxes**
-
-- **What if I sell?** Estimates the gain and tax of a sale today, and warns you if a loss would be denied.
-- **Tax years:** a checklist before you file and a reminder about form T1135. Mark a year as filed, and the app tells you if
-  its numbers change later.
-- **Your province:** sets the tax rate used for estimates (the top rate, which you can change) and the forms named:
-  Schedule 3 everywhere, plus Schedule G in Québec.
-
-![What if I sell? with fictional demo data](docs/screenshots/7-what-if.png)
-
-**For your accountant**
-
-- **Tax year page:** a PDF summary, an Excel workbook (sales, full ACB ledger, dividends, documents, change log), or an
-  **audit package** (zip) that adds your original files.
-- **Transactions page:** export to Excel or CSV, with the filters you've set.
-- **Change log:** every change, in plain words, with its before and after values.
-
-![Tax year page with fictional demo data](docs/screenshots/5-tax-year.png)
-
-More images: [import](docs/screenshots/3-import.png) · [transactions](docs/screenshots/4-transactions.png) ·
-[ACB ledger](docs/screenshots/6-ledger.png) · [dark mode](docs/screenshots/8-dashboard-dark.png)
-
-**What it doesn't do:** registered accounts (TFSA, RRSP, FHSA), options, bonds, crypto, or filing your return.
+More images, all with fictional data: [quick start](docs/screenshots/2-quick-start.png) ·
+[import](docs/screenshots/3-import.png) · [transactions](docs/screenshots/4-transactions.png) ·
+[tax year](docs/screenshots/5-tax-year.png) · [ledger](docs/screenshots/6-ledger.png) ·
+[what if I sell](docs/screenshots/7-what-if.png) · [dark mode](docs/screenshots/8-dashboard-dark.png)
 
 ## Your data and backups
 
@@ -110,96 +79,9 @@ More images: [import](docs/screenshots/3-import.png) · [transactions](docs/scre
 - **A forgotten passphrase can't be recovered.** Keep it somewhere safe.
 - **Showing your screen?** **Hide amounts** in the menu hides amounts, share counts and account numbers.
 
-## Run it on your computer
+## Run it yourself or contribute
 
-Most people don't need this: the [online app](https://alexisrondeau.github.io/ACB-Tool/) does the same job. This edition
-keeps your data in a folder instead of a browser. It needs Python 3.11 or newer.
-
-```bash
-git clone https://github.com/AlexisRondeau/ACB-Tool.git
-cd ACB-Tool
-pip install -e ".[web]"
-python3 -m acb.web            # then open http://localhost:8765
-```
-
-PDF summaries also need the Pango library (on Ubuntu: `sudo apt-get install libpango-1.0-0 libpangoft2-1.0-0`).
-
-Your data is in the `data/` folder. `data/journal.csv` holds every transaction and can be opened in Excel.
-
-### Demo mode
-
-```bash
-python3 -m acb.web --demo --port 8766     # fictional portfolio, http://localhost:8766
-python3 -m acb.web --demo --regenerate    # start the demo over
-```
-
-Demo mode never reads `data/`. It uses three made-up securities: **ACMX** (a US employer with RSUs, ESPP, a 10-for-1 split
-and dividends), **MPLB** (a Canadian bank with a DRIP) and **NRTH** (a Canadian ETF with return of capital). Every page shows
-a **DEMO MODE** banner, and exports are named `DEMO_…`.
-
-### Security
-
-- **Run it on your own computer** (`python3 -m acb.web`): it only answers this computer, no password needed.
-- **On your home network** (`--host 0.0.0.0`): a password is required (`ACB_PASSWORD`; use 12+ characters).
-  Wrong guesses are limited to 5 per 15 minutes. The password travels unencrypted on the network, so for
-  access away from home use HTTPS, e.g. [Tailscale](https://tailscale.com) `tailscale serve 8765`.
-- The app only answers when reached by IP address, `localhost` or a `*.local` name. If you use another name
-  (e.g. `mynas` or a Tailscale name), list it: `ACB_ALLOWED_HOSTS=mynas,mynas.tail1234.ts.net`.
-- Changes are only accepted from the app's own pages (protection against other websites sending commands),
-  uploaded documents are never run as web pages, and financial pages aren't kept in the browser cache.
-
-## Command line
-
-The command line reads Schwab and AdjustedCostBase.ca files only. For the other brokers, import in the app: both use the same
-`data/journal.csv`.
-
-```bash
-acb import EquityAwardsCenter_Transactions_*.csv Individual_*_Transactions_*.csv
-acb holdings
-acb ledger XYZ --csv xyz_ledger.csv
-acb gains --year 2026
-acb income --year 2026
-acb --designate-47-3 gains --year 2026    # compare with the s.47(3) designation
-```
-
-Import **both** Schwab files: one has the vest values (your cost), the other has the sales.
-
-To start from a known ACB, add an `OPENING` row to `data/journal.csv`:
-
-```csv
-date,kind,symbol,qty,price,fees,amount,currency,fx,account,lot,sell_to_cover_qty,dividend_type,source,note
-2025-12-31,OPENING,XYZ,100,,,25000,CAD,,,,,,manual-1,ACB from 2025 records
-```
-
-## For contributors
-
-**Privacy first.** Never commit real broker files or real figures, not even in tests, examples or commit messages. Git
-ignores `data/`, `demo-data/` and `private_samples/`. After cloning, also turn on the hook that refuses private files:
-
-```bash
-git config core.hooksPath scripts/git-hooks
-```
-
-**Tests**
-
-```bash
-pip install -e ".[web,dev]"
-python -m pytest                                  # unit and web tests
-python -m playwright install chromium             # once
-python scripts/e2e.py                             # both editions in a real browser
-```
-
-GitHub runs both on every push to `main`.
-
-**Publishing.** `python3 scripts/build_web.py` builds the online app into `web/dist/`. Python (through
-[Pyodide](https://pyodide.org)) and every library are bundled with the site, so nothing else is downloaded while it runs,
-except exchange rates. After the tests pass on `main`, `.github/workflows/pages.yml` publishes it to GitHub Pages, if Pages is
-enabled and the repository variable `PAGES_ENABLED` is `true`.
-
-**Release notes.** When users should know about a change, add a plain-language entry at the top of `acb/web/whatsnew.json`.
-Each user sees it once, as a "What's new" banner.
-
-**Screenshots.** Run the app in demo mode, then `python3 scripts/demo_screenshots.py`. It refuses to run on real data.
+See the [technical guide](docs/technical.md): installing it on your computer, the command line, tests and publishing.
 
 ## License
 
