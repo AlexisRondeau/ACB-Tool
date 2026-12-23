@@ -59,12 +59,13 @@ def etrade_until(txns: list[Txn]) -> date:
 
 def happened_at_fidelity(vests: list[Txn], txns: list[Txn]) -> list[Txn]:
     """The Schwab Equity Awards vests that Fidelity's own files should have: before the first deposit to the Individual
-    account and not after the last vest or ESPP purchase of the Fidelity files in `txns`. Both, because an Individual file that
-    starts too late would make Schwab's own vests look like Fidelity's. None when either is unknown."""
+    account and not after the last RSU vest of the Fidelity files in `txns`. Both, because an Individual file that starts too
+    late would make Schwab's own vests look like Fidelity's. (Not ESPP purchases: they may have gone on at Fidelity after the
+    RSUs moved.) None when either is unknown."""
     first = min((t.date for t in txns if is_deposit(t)), default=None)
     last = {}
     for t in txns:
-        if t.kind in (Kind.VEST, Kind.ESPP) and t.source.startswith("fidelity:"):
+        if t.kind == Kind.VEST and t.source.startswith("fidelity:"):
             last[t.symbol] = max(t.date, last.get(t.symbol, t.date))
     if first is None:
         return []

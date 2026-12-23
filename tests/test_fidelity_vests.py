@@ -166,6 +166,25 @@ def test_schwabs_vests_stay_when_it_isnt_sure_they_happened_at_fidelity(case, fi
     assert sum(q for _, q, _ in vests(st)) == sum(q for _, q, _ in ALL) and not said(st)
 
 
+@pytest.mark.parametrize("deposits", [None, [("12/16/2025", "20")], [("12/16/2025", "20"), ("09/16/2025", "30"), ("06/17/2025", "37")]])
+@pytest.mark.parametrize("espp", [False, True])
+def test_after_the_move_vests_are_only_at_schwab_and_never_flagged(tmp_path, monkeypatch, deposits, espp):
+    """Whatever the Individual file covers (none, only the end, all), even with ESPP purchases still made at Fidelity."""
+    own = [OWN, lapse("06/16/2025", "G3", "10", "10", "0"), lapse("09/15/2025", "G1", "60", "30", "30"), lapse("12/15/2025", "G1", "50", "30", "20")]
+    head = IND.split("\n")[0] + "\n"
+    rows = "".join(IND.split("\n")[1].format(day=d, qty=q) + "\n" for d, q in deposits or [])
+    c = Case(tmp_path, monkeypatch, FILES | {"schwab": eac([r for x in [*COPIES, *own] for r in x]),
+                                             "individual": ("Individual_XXX1_Transactions_1.csv", (head + rows).encode())})
+    st = c.store()
+    if espp:
+        st.add({"date": "2025-09-15", "kind": "ESPP", "symbol": "AVGO", "qty": "10", "price": "150", "amount": "1000",
+                "currency": "USD", "source": "fidelity:espp:1"})
+    for f in [*FIDELITY, *(["individual"] if deposits else []), "schwab"]:
+        c.accept(st, c.up(st, f)["id"])
+    assert [v[:2] for v in vests(st) if v[2] == "schwab-eac"] == [("2025-06-16", 0), ("2025-06-16", 37), ("2025-09-15", 30), ("2025-12-15", 20)]
+    assert not any(st.fidelity_vests(st.txns()).values())
+
+
 def test_a_vest_bought_in_acbca_or_before_an_opening_balance_isnt_missing(case):
     st = load(case, "sep.pdf", "dec1.pdf", "mar.pdf", "individual", "schwab")
     st.add({"date": "2024-12-15", "kind": "BUY", "symbol": "AVGO", "qty": "25", "price": "150", "currency": "USD", "source": "acbca:1"})
