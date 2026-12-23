@@ -138,12 +138,17 @@ def test_fidelity_and_schwab(tmp_path, monkeypatch, part):
         rnd, st = random.Random(n), c.store()
         use = pick(rnd, FIDELITY, [{"report.pdf"}, {"schwab"}], [{"summary.pdf"}, {"sale30.pdf", "sale20.pdf"}])
         steps = n, c.random_order(st, rnd, use)
-        assert sum(received(t) for t in st.txns() if t.kind == K.VEST) == 129, steps
+        # a vest that only Schwab's copy has isn't counted, but it's always shown as missing
+        found = st.fidelity_vests(st.txns())
+        assert sum(received(t) for t in st.txns() if t.kind == K.VEST) + sum(map(received, found["missing"])) == 129, steps
+        assert not found["differ"] and any("missing" in p for p in problems(st)) == bool(found["missing"]), steps
+        if "report.pdf" in use:                                 # Fidelity's report has them all
+            assert not found["missing"], steps
         assert sum(t.qty for t in sold(st, 2024)) == 50, steps
         assert abs(sum(t.qty * t.price for t in sold(st, 2024)) - 7500) < D("0.01"), steps
         if {"conf1.pdf", "conf2.pdf"} <= set(use) or "both.pdf" in use:
             assert sum(t.source.startswith("fidelity:rsu:") for t in st.txns()) == 2, steps
-        assert [p for p in problems(st) if "market value" not in p] == [], steps
+        assert [p for p in problems(st) if "market value" not in p and "missing" not in p] == [], steps
 
 
 @pytest.mark.parametrize("part", range(2))
@@ -279,9 +284,12 @@ def test_a_vest_lost_by_an_earlier_version_is_found_and_added(tmp_path, monkeypa
     st = damaged()
     st.add_missed_trades(keep_out=True)
     assert len(awards(st)) == 2 and not said(st)
-    st = damaged()                                                                 # in from Schwab's copy: not missing
-    c.accept(st, c.up(st, "schwab")["id"])
-    assert sum(q for _, q in awards(st)) == 129 and not said(st)
+    for answer in ("add", "schwab"):                                               # Schwab's copy has it too: counted once
+        st = damaged()
+        c.accept(st, c.up(st, "schwab")["id"])
+        assert len(awards(st)) == 2 and said(st) and len(st.fidelity_vests(st.txns())["missing"]) == 1
+        assert (st.add_missed_trades() if answer == "add" else st.settle_fidelity_vests("missing", True)) == 1
+        assert sum(q for _, q in awards(st)) == 129 and not said(st) and not st.fidelity_vests(st.txns())["missing"]
     st = c.store()                                                                 # you deleted it: your decision
     c.accept(st, c.up(st, "report.pdf")["id"])
     st.delete(next(t.source for t in st.txns() if t.lot.startswith("G2@")), "not mine")

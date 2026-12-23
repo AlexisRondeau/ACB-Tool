@@ -7,6 +7,7 @@ import random
 import pytest
 from fastapi.testclient import TestClient
 
+from acb import deposits
 from acb.importers import schwab
 from acb.models import Kind as K
 from acb.web import quickstart, services
@@ -159,30 +160,47 @@ def test_data_already_in_the_app_changes_only_when_you_say_so(tmp_path, monkeypa
     assert ("2024-12-16", 25, "schwab-eac") in vests(st) and not said(st, "warn")
 
 
-@pytest.mark.parametrize("files", [["schwab", "individual"], ["sep.pdf", "schwab"], ["sep.pdf", "individual", "schwab"]])
-def test_schwabs_vests_stay_when_it_isnt_sure_they_happened_at_fidelity(case, files):
-    """No Fidelity file, no first deposit known, or after the last vest of the Fidelity files (the Individual file may start late)."""
+@pytest.mark.parametrize("files, known", [(["schwab", "individual"], True), (["sep.pdf", "schwab"], False), (["sep.pdf", "individual", "schwab"], False)])
+def test_schwabs_vests_stay_when_it_isnt_sure_they_happened_at_fidelity(case, monkeypatch, files, known):
+    """No Fidelity vest; or for a plan whose move isn't known, no first deposit, or after the last vest of the Fidelity files (the
+    Individual file may start late)."""
+    if not known:
+        monkeypatch.setattr(deposits, "LAST_AT_FIDELITY", {})
     st = load(case, *files)
     assert sum(q for _, q, _ in vests(st)) == sum(q for _, q, _ in ALL) and not said(st)
 
 
-@pytest.mark.parametrize("deposits", [None, [("12/16/2025", "20")], [("12/16/2025", "20"), ("09/16/2025", "30"), ("06/17/2025", "37")]])
+@pytest.mark.parametrize("moved", [None, [("12/16/2025", "20")], [("12/16/2025", "20"), ("09/16/2025", "30"), ("06/17/2025", "37")]])
 @pytest.mark.parametrize("espp", [False, True])
-def test_after_the_move_vests_are_only_at_schwab_and_never_flagged(tmp_path, monkeypatch, deposits, espp):
+@pytest.mark.parametrize("known", [True, False])
+def test_after_the_move_vests_are_only_at_schwab_and_never_flagged(tmp_path, monkeypatch, moved, espp, known):
     """Whatever the Individual file covers (none, only the end, all), even with ESPP purchases still made at Fidelity."""
+    if not known:
+        monkeypatch.setattr(deposits, "LAST_AT_FIDELITY", {})
     own = [OWN, lapse("06/16/2025", "G3", "10", "10", "0"), lapse("09/15/2025", "G1", "60", "30", "30"), lapse("12/15/2025", "G1", "50", "30", "20")]
     head = IND.split("\n")[0] + "\n"
-    rows = "".join(IND.split("\n")[1].format(day=d, qty=q) + "\n" for d, q in deposits or [])
+    rows = "".join(IND.split("\n")[1].format(day=d, qty=q) + "\n" for d, q in moved or [])
     c = Case(tmp_path, monkeypatch, FILES | {"schwab": eac([r for x in [*COPIES, *own] for r in x]),
                                              "individual": ("Individual_XXX1_Transactions_1.csv", (head + rows).encode())})
     st = c.store()
     if espp:
         st.add({"date": "2025-09-15", "kind": "ESPP", "symbol": "AVGO", "qty": "10", "price": "150", "amount": "1000",
                 "currency": "USD", "source": "fidelity:espp:1"})
-    for f in [*FIDELITY, *(["individual"] if deposits else []), "schwab"]:
+    for f in [*FIDELITY, *(["individual"] if moved else []), "schwab"]:
         c.accept(st, c.up(st, f)["id"])
     assert [v[:2] for v in vests(st) if v[2] == "schwab-eac"] == [("2025-06-16", 0), ("2025-06-16", 37), ("2025-09-15", 30), ("2025-12-15", 20)]
     assert not any(st.fidelity_vests(st.txns()).values())
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_the_known_move_needs_no_individual_file(case, monkeypatch, known):
+    """Broadcom's last vest at Fidelity was on March 15, 2025: Schwab dates it on Monday the 17th."""
+    if not known:
+        monkeypatch.setattr(deposits, "LAST_AT_FIDELITY", {})
+    st = load(case, "sep.pdf", "dec1.pdf", "schwab")
+    missing = [t.date.isoformat() for t in st.fidelity_vests(st.txns())["missing"]]
+    assert missing == (["2024-12-16", "2025-03-17"] if known else [])
+    assert ("2025-06-16", 37, "schwab-eac") in vests(st)
 
 
 def test_a_vest_bought_in_acbca_or_before_an_opening_balance_isnt_missing(case):

@@ -12,6 +12,8 @@ from .models import Kind, Txn
 DAYS = 5
 EAC_PREFIX = "schwab-eac:"
 BROKERAGE_PREFIX = "schwab-brk:"
+# Plans whose move from Fidelity to Schwab is known: the last vest day at Fidelity. Later vests are only at Schwab.
+LAST_AT_FIDELITY = {"AVGO": date(2025, 3, 15)}
 
 
 def is_deposit(t: Txn) -> bool:
@@ -43,12 +45,15 @@ def match(txns: list[Txn]) -> tuple[dict[tuple[str, date], list[Txn]], dict[str,
 
 
 def from_before_schwab(txns: list[Txn]) -> list[Txn] | None:
-    """Schwab Equity Awards vests that happened before the plan moved to Schwab (its copy of another broker's history):
-    those before the first deposit to the Individual account. None when no deposit is known: they can't be told apart."""
+    """Schwab Equity Awards vests that happened before the plan moved to Schwab (its copy of another broker's history): up to
+    the plan's last vest at Fidelity when it's known, else those before the first deposit to the Individual account. None when
+    neither is known: they can't be told apart."""
     first = min((t.date for t in txns if is_deposit(t)), default=None)
-    if first is None:
+    vests = [t for t in txns if t.kind == Kind.VEST and t.source.startswith(EAC_PREFIX)]
+    if first is None and not any(t.symbol in LAST_AT_FIDELITY for t in vests):
         return None
-    return [t for t in txns if t.kind == Kind.VEST and t.source.startswith(EAC_PREFIX) and t.date < first - timedelta(days=DAYS)]
+    return [t for t in vests if (t.date <= LAST_AT_FIDELITY[t.symbol] + timedelta(days=DAYS) if t.symbol in LAST_AT_FIDELITY
+                                 else first is not None and t.date < first - timedelta(days=DAYS))]
 
 
 def etrade_until(txns: list[Txn]) -> date:
@@ -58,20 +63,22 @@ def etrade_until(txns: list[Txn]) -> date:
 
 
 def happened_at_fidelity(vests: list[Txn], txns: list[Txn]) -> list[Txn]:
-    """The Schwab Equity Awards vests that Fidelity's own files should have: before the first deposit to the Individual
-    account and not after the last RSU vest of the Fidelity files in `txns`. Both, because an Individual file that starts too
-    late would make Schwab's own vests look like Fidelity's. (Not ESPP purchases: they may have gone on at Fidelity after the
-    RSUs moved.) None when either is unknown."""
+    """The Schwab Equity Awards vests that Fidelity's own files should have, for someone with RSU vests from Fidelity's files
+    in `txns`: up to the plan's last vest at Fidelity when it's known. Else, those before the first deposit to the Individual
+    account and not after the last RSU vest of the Fidelity files. Both, because an Individual file that starts too late would
+    make Schwab's own vests look like Fidelity's. (Not ESPP purchases: they may have gone on at Fidelity after the move.)"""
     first = min((t.date for t in txns if is_deposit(t)), default=None)
     last = {}
     for t in txns:
         if t.kind == Kind.VEST and t.source.startswith("fidelity:"):
             last[t.symbol] = max(t.date, last.get(t.symbol, t.date))
-    if first is None:
-        return []
     days, start = timedelta(days=DAYS), etrade_until(txns)
-    return [t for t in vests if t.kind == Kind.VEST and t.source.startswith(EAC_PREFIX) and t.symbol in last
-            and start < t.date < first - days and t.date <= last[t.symbol] + days]
+    def theirs(t: Txn) -> bool:
+        if t.symbol in LAST_AT_FIDELITY:
+            return t.date <= LAST_AT_FIDELITY[t.symbol] + days
+        return first is not None and t.date < first - days and t.date <= last[t.symbol] + days
+    return [t for t in vests if t.kind == Kind.VEST and t.source.startswith(EAC_PREFIX) and t.symbol in last and t.date > start
+            and theirs(t)]
 
 
 def deposited_text(deps: list[Txn]) -> str:
